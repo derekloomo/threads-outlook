@@ -209,17 +209,9 @@
       if (msg.type === 'TCO_PATCH_CONFIG') {
         applyPatch(msg.patch || {});
         reply?.({ ok: true });
-      } else if (msg.type === 'TCO_TOGGLE_WORK_VIEW') {
-        if (!config.enabled) {
-          persistConfig({ enabled: true });
-          enable();
-        }
-        view?.toggleWorkMode();
-        reply?.({ ok: true, workMode: Boolean(view?.workMode) });
       } else if (msg.type === 'TCO_GET_STATE') {
         reply?.({
           enabled: config.enabled,
-          workMode: Boolean(view?.workMode),
           itemCount: view?.feedOrder?.length || 0
         });
       }

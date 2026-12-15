@@ -117,7 +117,6 @@
   };
 
   TCO.deriveSubject = (post, cfg) => {
-    if (post.isWorkMock) return post.mockSubject || '';
     const zh = cfg.uiLang === 'zh-Hant';
     const lines = String(post.content?.text || '').split('\n').map((s) => s.trim()).filter(Boolean);
     let base = lines[0] || '';
@@ -139,7 +138,6 @@
   };
 
   TCO.derivePreview = (post, lang) => {
-    if (post.isWorkMock) return post.mockPreview || '';
     const zh = lang === 'zh-Hant';
     const lines = String(post.content?.text || '').split('\n').map((s) => s.trim()).filter(Boolean);
     const body = lines.slice(1).join(' ') || post.content?.text || '';
@@ -185,12 +183,10 @@
         readAloud: ['Read', 'Aloud'],
         grpLanguage: 'Language',
         translate: 'Translate',
-        grpPrefs: 'Preferences',
-        workOffline: ['Work', 'Offline'],
         expandRibbon: 'Expand Ribbon',
         collapseRibbon: 'Collapse Ribbon'
       },
-      rail: { mail: 'Mail', calendar: 'Calendar', people: 'People', tasks: 'Tasks (Flagged)', notes: 'Notes (Priority)', more: 'More Apps' },
+      rail: { mail: 'Mail', people: 'People', tasks: 'Tasks (Flagged)', notes: 'Notes (Priority)', more: 'More Apps' },
       folders: {
         favorites: 'Favorites',
         inbox: 'Inbox',
@@ -202,7 +198,6 @@
         attachments: '02_Attachments',
         trending: '03_Trending Topics',
         suggested: '04_Suggested Contacts',
-        notices: '00_System Notices',
         flagged: 'Flagged Items',
         contacts: 'Contacts',
         expandPane: 'Expand Folder Pane',
@@ -268,7 +263,6 @@
         imgBadge: (i) => `Image #${i} (Click to show)`,
         vidBadge: (i) => `Video #${i} (Muted)`,
         close: 'Close',
-        calendarTitle: (d) => `Today's Calendar — ${d}`,
         newMessage: 'New Message',
         saveDraft: 'Save Draft',
         toField: 'To',
@@ -318,7 +312,6 @@
         newDraft: 'New E-mail Message (Draft)',
         nativeCompose: 'Switch to Original Threads Composer',
         qsSync: 'Sync / Load More Messages',
-        qsBoss: 'Work Offline / Boss Key (Esc)',
         qsBlur: 'Toggle Media Blur',
         qsDisable: 'Disable Outlook Mode',
         fAll: 'All Messages',
@@ -334,7 +327,6 @@
         next: 'Next →',
         closeEsc: 'Close (Esc)',
         helpTitle: 'Keyboard Shortcuts & Help',
-        kBoss: 'Boss Key (Work Offline / Return)',
         kNav: 'Previous / Next message',
         kSpace: 'Reveal or hide images & videos',
         kLight: 'Previous / Next image in lightbox',
@@ -343,8 +335,6 @@
       },
       toasts: {
         synced: 'All folders synced',
-        bossOn: 'Work Offline view active (Press Esc to return)',
-        bossOff: 'Returned to live mailbox sync',
         markedRead: 'Marked as read',
         markedUnread: 'Marked as unread',
         allRead: 'All visible items marked as read',
@@ -401,12 +391,10 @@
         readAloud: ['大聲', '朗讀'],
         grpLanguage: '語言',
         translate: '翻譯',
-        grpPrefs: '喜好設定',
-        workOffline: ['離線', '工作'],
         expandRibbon: '展開功能區',
         collapseRibbon: '摺疊功能區'
       },
-      rail: { mail: '郵件', calendar: '行事曆', people: '連絡人', tasks: '工作（已標記旗標）', notes: '記事（重點追蹤）', more: '更多應用程式' },
+      rail: { mail: '郵件', people: '連絡人', tasks: '工作（已標記旗標）', notes: '記事（重點追蹤）', more: '更多應用程式' },
       folders: {
         favorites: '我的最愛',
         inbox: '收件匣',
@@ -418,7 +406,6 @@
         attachments: '02_含附件郵件',
         trending: '03_最新趨勢話題',
         suggested: '04_追蹤建議',
-        notices: '00_系統公告',
         flagged: '已標記旗標',
         contacts: '聯絡人清單',
         expandPane: '展開資料夾窗格',
@@ -484,7 +471,6 @@
         imgBadge: (i) => `圖片附件 #${i}（點擊顯示）`,
         vidBadge: (i) => `影片附件 #${i}（預設靜音）`,
         close: '關閉',
-        calendarTitle: (d) => `今日行事曆排程 — ${d}`,
         newMessage: '新郵件草稿',
         saveDraft: '儲存草稿',
         toField: '收件者',
@@ -534,7 +520,6 @@
         newDraft: '開啟偽裝撰寫草稿（工作筆記）',
         nativeCompose: '切換至原版 Threads 發文',
         qsSync: '立即同步 / 載入更多貼文',
-        qsBoss: '離線工作 / 老闆鍵 (Esc)',
         qsBlur: '切換全部圖片模糊設定',
         qsDisable: '暫時關閉 Outlook 模式',
         fAll: '全部郵件',
@@ -550,7 +535,6 @@
         next: '下一張 →',
         closeEsc: '關閉 (Esc)',
         helpTitle: '鍵盤快速鍵與操作說明',
-        kBoss: '老闆鍵（切換為模擬工作郵件 / 返回）',
         kNav: '上一封 / 下一封郵件',
         kSpace: '顯示或隱藏目前郵件的圖片與影片',
         kLight: '燈箱內切換上下張圖片',
@@ -559,8 +543,6 @@
       },
       toasts: {
         synced: '已同步最新郵件',
-        bossOn: '已切換至離線工作檢視（按 Esc 返回）',
-        bossOff: '已返回郵件同步檢視',
         markedRead: '已標記為已讀取',
         markedUnread: '已標記為未讀取',
         allRead: '已將目前清單全部標記為已讀取',

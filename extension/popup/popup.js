@@ -34,11 +34,8 @@
       accountEmail: 'Account Email',
       displayName: 'Display Name',
       tabTitle: 'Custom Tab Title',
-      workModeBtn: 'Switch to Work View (Esc)',
-      workModeExit: 'Return to Threads Inbox (Esc)',
       shortcutHint: 'Shortcut: Alt+Shift+O',
       statusActive: 'Classic Outlook active on Threads',
-      statusWork: 'Work Offline (Boss Key active)',
       statusPaused: 'Overlay paused on Threads',
       statusNoTab: 'Open threads.com to use mailbox view',
       badgeCount: (n) => `${n} items`
@@ -56,11 +53,8 @@
       accountEmail: '帳號電郵',
       displayName: '顯示名稱',
       tabTitle: '自訂分頁標題',
-      workModeBtn: '切換至離線工作模式 (Esc)',
-      workModeExit: '返回 Threads 收件匣 (Esc)',
       shortcutHint: '快速鍵：Alt+Shift+O',
       statusActive: '傳統版 Outlook 已於 Threads 啟用',
-      statusWork: '離線工作中（老闆鍵已啟用）',
       statusPaused: '已暫停套用信箱介面',
       statusNoTab: '請開啟 threads.com 以使用信箱介面',
       badgeCount: (n) => `${n} 則項目`
@@ -76,7 +70,6 @@
     email: document.getElementById('opt-email'),
     name: document.getElementById('opt-name'),
     title: document.getElementById('opt-title'),
-    workBtn: document.getElementById('btn-work-mode'),
     statusStrip: document.getElementById('status-strip'),
     statusText: document.getElementById('status-text'),
     statusBadge: document.getElementById('status-badge'),
@@ -85,8 +78,7 @@
   };
 
   let state = { ...DEFAULT_CONFIG };
-  let activeTabId = null;
-  let liveState = { connected: false, workMode: false, itemCount: 0 };
+  let liveState = { connected: false, itemCount: 0 };
   let textTimer = null;
 
   const langPack = () => STRINGS[state.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en'];
@@ -110,39 +102,23 @@
 
   function renderStatus() {
     const t = langPack();
-    els.statusStrip.classList.remove('is-active', 'is-work');
-    els.workBtn.classList.remove('is-work');
+    els.statusStrip.classList.remove('is-active');
 
     if (!liveState.connected) {
       els.statusText.textContent = t.statusNoTab;
       els.statusBadge.textContent = '';
-      els.workBtn.disabled = true;
-      els.workBtn.textContent = t.workModeBtn;
       return;
     }
-
-    els.workBtn.disabled = false;
 
     if (!state.enabled) {
       els.statusText.textContent = t.statusPaused;
       els.statusBadge.textContent = '';
-      els.workBtn.textContent = t.workModeBtn;
-      return;
-    }
-
-    if (liveState.workMode) {
-      els.statusStrip.classList.add('is-work');
-      els.statusText.textContent = t.statusWork;
-      els.statusBadge.textContent = '';
-      els.workBtn.classList.add('is-work');
-      els.workBtn.textContent = t.workModeExit;
       return;
     }
 
     els.statusStrip.classList.add('is-active');
     els.statusText.textContent = t.statusActive;
     els.statusBadge.textContent = liveState.itemCount > 0 ? t.badgeCount(liveState.itemCount) : '';
-    els.workBtn.textContent = t.workModeBtn;
   }
 
   function syncInputs() {
@@ -177,24 +153,25 @@
       /^https:\/\/(www\.)?threads\.(com|net)\//i.test(tab.url);
 
     if (!isThreads) {
-      activeTabId = null;
-      liveState = { connected: false, workMode: false, itemCount: 0 };
+      liveState = { connected: false, itemCount: 0 };
       renderStatus();
       return;
     }
 
-    activeTabId = tab.id;
     try {
       const res = await chrome.tabs.sendMessage(tab.id, { type: 'TCO_GET_STATE' });
       if (res) {
+        if (typeof res.enabled === 'boolean') {
+          state.enabled = res.enabled;
+          els.enabled.checked = res.enabled;
+        }
         liveState = {
           connected: true,
-          workMode: Boolean(res.workMode),
           itemCount: Number(res.itemCount) || 0
         };
       }
     } catch (_) {
-      liveState = { connected: false, workMode: false, itemCount: 0 };
+      liveState = { connected: false, itemCount: 0 };
     }
     renderStatus();
   }
@@ -232,23 +209,6 @@
     bindText(els.email, 'accountEmail', DEFAULT_CONFIG.accountEmail);
     bindText(els.name, 'displayName', DEFAULT_CONFIG.displayName);
     bindText(els.title, 'tabTitle', DEFAULT_CONFIG.tabTitle);
-
-    els.workBtn.addEventListener('click', async () => {
-      if (!activeTabId) return;
-      try {
-        const res = await chrome.tabs.sendMessage(activeTabId, { type: 'TCO_TOGGLE_WORK_VIEW' });
-        if (res) {
-          if (!state.enabled) {
-            state.enabled = true;
-            els.enabled.checked = true;
-          }
-          liveState.workMode = Boolean(res.workMode);
-          renderStatus();
-        }
-      } catch (_) {
-        await probeActiveTab();
-      }
-    });
   }
 
   async function init() {

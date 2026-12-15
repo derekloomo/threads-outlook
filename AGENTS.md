@@ -21,14 +21,13 @@ All extension code lives under `extension/` with **zero bundler and zero externa
 | Content Script (Stage 1) | `extension/app/preload.js` | `document_start` | Reads `localStorage['tco-preload-cache']`, applies `tco-boot` (and `tco-lang-zh`) before first paint, locks initial `document.title` if `disguiseTab` is enabled, and clears `tco-boot` after a 10s failsafe. / 於首次繪製前套用防閃爍遮罩與標題鎖定，並設 10 秒防卡死保險。 |
 | Content Script (Stage 2, #1) | `extension/app/config.js` | `document_end` | Defines `TCO.CACHE_KEY`, `TCO.DEFAULT_CONFIG`, `TCO.AVATAR_PALETTE`, pure helpers (`hashColor`, `escapeHtml`, `linkify`, `formatDuration`, `parseCompactCount`, `computeBucket`, `formatTimestamp`, `deriveSubject`, `derivePreview`), and `TCO.I18N` (`en`, `zh-Hant`). / 定義預設設定、格式化工具與完整英／繁中字典。 |
 | Content Script (Stage 2, #2) | `extension/app/schema.js` | `document_end` | Defines `TCO.Schema` (`SCHEMA_VERSION = '1.0'`, `createPostRecord`, `hasPostChanged`, `preserveVideoPosters`, `dmMessageSignature`, `mergeDmHistory`). / 定義標準貼文結構、影片海報保留與 DM 歷史合併演算法。 |
-| Content Script (Stage 2, #3) | `extension/app/workspace-data.js` | `document_end` | Defines `TCO.WorkData` (`buildWorkItems`, `buildWorkCalendar`) for bilingual Work Offline / Boss Key content. / 提供雙語離線工作模式之模擬郵件與今日行事曆資料。 |
-| Content Script (Stage 2, #4) | `extension/app/extractor.js` | `document_end` | Defines `TCO.Extractor`: DOM scrapers (`snapshotPage`, feed/detail/sidebar/DM readers) and DOM action drivers (`triggerPostAction`, `openPostDetail`, `navigateHome`, `navigateBack`, `scrollFeedDown`, `openNativeComposer`, `expandSubReplies`, `loadMoreReplies`, `openSidebarEntry`, `followSidebarEntry`, `getLiveVideo`, `navigateMessages`, `openDmThread`, `loadOlderDm`, `scrollDmLatest`, `sendDm`, `unsendDm`). / 唯一直接操作 Threads 原生 DOM 的擷取與動作驅動層。 |
-| Content Script (Stage 2, #5) | `extension/app/renderer.js` | `document_end` | Defines `TCO.MailboxView`: mounts `#tco-app-root`, renders Title Bar, Ribbon, Rail, Folders, keyed List (`reconcileChildren`), Reading Pane, DM Chat, Lightbox, Help modal, Dropdown menus, and MSE Live Video mirroring (`captureStream`). / 負責整體 Outlook 三欄介面、鍵值差異更新、燈箱與 MSE 影片鏡像。 |
-| Content Script (Stage 2, #6) | `extension/app/runtime.js` | `document_end` | Defines `TCO.Runtime` (`setEnabled`, `setOption`, `resync`, `getView`): loads `chrome.storage.sync`, syncs `tco-preload-cache`, maintains tab title & Outlook SVG favicon (`MutationObserver`), watches `document.body` mutations + 500ms `location.href` SPA polling, and handles `chrome.runtime.onMessage` + `chrome.storage.onChanged`. / 管理啟動生命週期、設定持久化、分頁偽裝、SPA 監聽與跨腳本訊息。 |
-| Action Popup | `extension/popup/popup.html`, `popup.css`, `popup.js` | On toolbar click | Bilingual Fluent Light popup reading/writing `chrome.storage.sync`, probing active Threads tab via `TCO_GET_STATE`, broadcasting `TCO_PATCH_CONFIG`, and triggering `TCO_TOGGLE_WORK_VIEW`. / 工具列設定彈窗，負責同步設定與即時切換離線工作模式。 |
+| Content Script (Stage 2, #3) | `extension/app/extractor.js` | `document_end` | Defines `TCO.Extractor`: DOM scrapers (`snapshotPage`, feed/detail/sidebar/DM readers) and DOM action drivers (`triggerPostAction`, `openPostDetail`, `navigateHome`, `navigateBack`, `scrollFeedDown`, `openNativeComposer`, `expandSubReplies`, `loadMoreReplies`, `openSidebarEntry`, `followSidebarEntry`, `getLiveVideo`, `navigateMessages`, `openDmThread`, `loadOlderDm`, `scrollDmLatest`, `sendDm`, `unsendDm`). / 唯一直接操作 Threads 原生 DOM 的擷取與動作驅動層。 |
+| Content Script (Stage 2, #4) | `extension/app/renderer.js` | `document_end` | Defines `TCO.MailboxView`: mounts `#tco-app-root`, renders Title Bar, Ribbon, Rail, Folders, keyed List (`reconcileChildren`), Reading Pane, DM Chat, Lightbox, Help modal, Dropdown menus, and MSE Live Video mirroring (`captureStream`). / 負責整體 Outlook 三欄介面、鍵值差異更新、燈箱與 MSE 影片鏡像。 |
+| Content Script (Stage 2, #5) | `extension/app/runtime.js` | `document_end` | Defines `TCO.Runtime` (`setEnabled`, `setOption`, `resync`, `getView`): loads `chrome.storage.sync`, syncs `tco-preload-cache`, maintains tab title & Outlook SVG favicon (`MutationObserver`), watches `document.body` mutations + 500ms `location.href` SPA polling, and handles `chrome.runtime.onMessage` + `chrome.storage.onChanged`. / 管理啟動生命週期、設定持久化、分頁偽裝、SPA 監聽與跨腳本訊息。 |
+| Action Popup | `extension/popup/popup.html`, `popup.css`, `popup.js` | On toolbar click | Bilingual Fluent Light popup reading/writing `chrome.storage.sync`, probing active Threads tab via `TCO_GET_STATE`, and broadcasting `TCO_PATCH_CONFIG`. / 工具列設定彈窗，負責同步設定與查詢目前分頁狀態。 |
 | Assets | `extension/assets/icon-{16,48,128}.png` | Extension icons | Extension toolbar and store icons referenced in `manifest.json` and `popup.html`. / 擴充功能圖示資產。 |
 
-> **Dependency Rule / 依賴規則**: Never reorder `document_end` scripts in `manifest.json`. `runtime.js` depends on `config.js`, `schema.js`, `workspace-data.js`, `extractor.js`, and `renderer.js` already being attached to `window.TCO`.
+> **Dependency Rule / 依賴規則**: Never reorder `document_end` scripts in `manifest.json`. `runtime.js` depends on `config.js`, `schema.js`, `extractor.js`, and `renderer.js` already being attached to `window.TCO`.
 > 嚴禁任意調動 `manifest.json` 中 `document_end` 的腳本順序；`runtime.js` 依賴前述模組皆已先行註冊至 `window.TCO`。
 
 ---
@@ -70,8 +69,7 @@ All messages travel over `chrome.tabs.sendMessage` → `chrome.runtime.onMessage
 | Message Type | Sender(s) / 發送端 | Request Payload / 請求格式 | Response / 回應格式 | Behavior (EN / 繁中) |
 |---|---|---|---|---|
 | `TCO_PATCH_CONFIG` | `worker.js`, `popup.js` | `{ type: 'TCO_PATCH_CONFIG', patch: Partial<Config> }` | `{ ok: true }` | Merges `patch`, updates `tco-preload-cache`, enables/disables or re-renders `MailboxView` and tab disguise. Also triggered via `chrome.storage.onChanged` (`sync`). / 套用部分設定更新、刷新快取與介面，並與 `chrome.storage.sync` 變更監聽互補。 |
-| `TCO_TOGGLE_WORK_VIEW` | `popup.js` | `{ type: 'TCO_TOGGLE_WORK_VIEW' }` | `{ ok: true, workMode: boolean }` | Auto-enables overlay if paused, toggles `view.toggleWorkMode()`, and returns new Boss Key state. / 若介面暫停中則先自動啟用，再切換離線工作模式並回傳最新狀態。 |
-| `TCO_GET_STATE` | `popup.js` | `{ type: 'TCO_GET_STATE' }` | `{ enabled: boolean, workMode: boolean, itemCount: number }` | Probes active Threads tab so popup renders live connection status, Boss Key button label, and synced item count. / 供彈窗查詢目前分頁連線狀態、老闆鍵狀態與已同步項目數。 |
+| `TCO_GET_STATE` | `popup.js` | `{ type: 'TCO_GET_STATE' }` | `{ enabled: boolean, itemCount: number }` | Probes active Threads tab so popup renders live connection status and synced item count. / 供彈窗查詢目前分頁連線狀態與已同步項目數。 |
 
 ### Host Scope & Commands / 網域與快速鍵契約
 - Host patterns (identical across `manifest.json`, `worker.js`, `popup.js`):
@@ -112,18 +110,18 @@ Do **not** break any of the following invariants when modifying `schema.js`, `ex
 - **中文重點**：Threads 私訊輸入框為 Lexical 編輯器。必須保留 `sendLocked` 防重複鎖、`execCommand('insertText')` 後 **等待 55ms 非同步調和** 才於空內容時觸發 `paste` 備援，以及「優先點擊原生傳送鈕、否則僅派發單次 `Enter` `keydown`」機制，避免雙重貼字或重複送出。
 
 ### 3.3 Two-Step Unsend Without Dispatching Escape / 兩段式收回且嚴禁派發 Escape
-- **Why**: `renderer.js` registers a global capture-phase `keydown` listener for `Escape` to toggle Work Offline (Boss Key). Dispatching a synthetic `Escape` event to dismiss Threads' popup menu would accidentally trigger Boss Key mode.
+- **Why**: `renderer.js` registers a global capture-phase `keydown` listener for `Escape` (to close Lightbox, Help modal, and dropdown menus), and Threads' native modal/menu stack listens for `Escape` globally. Dismissing Threads' popup menu by calling `moreBtn.click()` avoids unintended global `Escape` side effects.
 - **Invariant (`renderer.js` `dm-unsend` + `TCO.Extractor.unsendDm`)**:
   1. UI requires two clicks: first click arms `confirmUnsendId` (3.5s auto-reset timer, label flips to `Confirm Unsend?` / `確定收回？`); second click executes `unsendDm(msgId)`.
   2. `unsendDm(msgId)` dispatches `mouseover` on the cached DM row (`dmRowIndex`), clicks the row's `More` / `More options` (`更多` / `更多選項`) control, polls (up to 750ms) for the `Unsend` / `收回` menu item, clicks it, and polls (up to 650ms) for the confirmation button inside `[role="dialog"]` / `[role="alertdialog"]`.
   3. If the menu item is not found, dismiss the menu by calling `moreBtn.click()` — **NEVER** dispatch a synthetic `KeyboardEvent('keydown', { key: 'Escape' })`.
 
-- **中文重點**：收回訊息採 3.5 秒兩段式確認；原生端失敗關閉選單時只能再次點擊 `moreBtn.click()`，**絕對不可派發虛擬 `Escape` 鍵**，以免觸發全域老闆鍵監聽器。
+- **中文重點**：收回訊息採 3.5 秒兩段式確認；原生端失敗關閉選單時只能再次點擊 `moreBtn.click()`，**絕對不可派發虛擬 `Escape` 鍵**，以免干擾全域 `Escape` 鍵盤監聽器或原生彈窗狀態。
 
 ### 3.4 MSE Live Video Mirroring / MSE 即時影片串流鏡像
 - Threads `<video>` elements frequently use `blob:` MSE sources that cannot be re-fetched via URL.
 - `extractor.js` indexes live video nodes in `videoNodeIndex` (`liveKey`); `schema.js` preserves poster frames via `preserveVideoPosters`.
-- `renderer.js` mirrors streams using `orig.captureStream()` / `mozCaptureStream()` onto `.tco-live-video-el`, keeping `orig.muted = true` initially, detaching/reattaching seamlessly across same-post re-renders (`detachLiveVideo` / `attachLiveVideo`), and calling `stopLiveVideo()` on navigation, unmount, or entering Work Offline mode.
+- `renderer.js` mirrors streams using `orig.captureStream()` / `mozCaptureStream()` onto `.tco-live-video-el`, keeping `orig.muted = true` initially, detaching/reattaching seamlessly across same-post re-renders (`detachLiveVideo` / `attachLiveVideo`), and calling `stopLiveVideo()` on navigation or unmount.
 
 ### 3.5 DOM Isolation & SPA Resilience / DOM 隔離與 SPA 穩定性
 - All extension DOM MUST remain inside `#tco-app-root`. Every query in `extractor.js` MUST filter out `#tco-app-root` (`isForeign`) and `[hidden]` ancestors.
@@ -136,14 +134,14 @@ Do **not** break any of the following invariants when modifying `schema.js`, `ex
 1. **Single Theme Only / 單一主題原則**：Classic Microsoft 365 Desktop Outlook — **Windows 11 Fluent Light** only. Do not introduce alternate themes, dark mode palettes, or unrelated mail-client skins.
 2. **Official Outlook Ribbon Labels Only / 僅使用官方 Outlook 功能區標籤**：
    - Tabs: `File` (`檔案`), `Home` (`常用`), `Send / Receive` (`傳送/接收`), `Folder` (`資料夾`), `View` (`檢視`), `Help` (`說明`).
-   - Home Groups: `New` (`新增`), `Delete` (`刪除`), `Respond` (`回應`), `Quick Steps` (`快速步驟`), `Move` (`移動`), `Tags` (`標記`), `Find` (`尋找`), `Speech` (`語音`), `Language` (`語言`), `Preferences` (`喜好設定`).
+   - Home Groups: `New` (`新增`), `Delete` (`刪除`), `Respond` (`回應`), `Quick Steps` (`快速步驟`), `Move` (`移動`), `Tags` (`標記`), `Find` (`尋找`), `Speech` (`語音`), `Language` (`語言`).
    - Strictly never introduce organization-specific, internal workplace, or non-official custom Ribbon labels.
 3. **100% Clean-Room & MIT Licensed / 潔淨室原創與 MIT 授權**：All code, styles, icons, and docs must be original work licensed under MIT (`Copyright (c) 2026 derekloomo`). Never copy code from or link to unlicensed third-party repositories.
 4. **Zero Secrets & Privacy First / 零機密外洩**：Never hardcode personal accounts, tokens, cookies, or corporate identities. Never add network requests or external analytics/CDNs; keep `host_permissions` limited strictly to `threads.com` and `threads.net`.
 5. **File Hygiene / 檔案整潔**：
    - Save all text files as **UTF-8 without BOM**.
    - Never commit `dist/`, `node_modules/`, `*.old`, `*.log`, `.DS_Store`, or `Thumbs.db`.
-   - Maintain bilingual support (`en` + `zh-Hant`) for any new user-facing string in `config.js` (`TCO.I18N`), `popup.js` (`STRINGS`), and `workspace-data.js`.
+   - Maintain bilingual support (`en` + `zh-Hant`) for any new user-facing string in `config.js` (`TCO.I18N`) and `popup.js` (`STRINGS`).
 
 ---
 
@@ -168,15 +166,19 @@ npm run bump:patch   # also: bump:minor, bump:major
 
 > **Packager Exclusions / 封裝排除規則**: `tools/pack.mjs` zips `extension/` while automatically skipping `*.old`, `*.md`, dotfiles, and `Thumbs.db`.
 
+### Automated GitHub Actions Release (`.github/workflows/release.yml`) / GitHub Actions 自動發佈流程
+
+- **Triggers / 觸發條件**: Pushing any `v*` tag (`vX.Y.Z` matching `package.json` and `extension/manifest.json`) or manual `workflow_dispatch`.
+- **Pipeline / 執行流程**: Runs on `ubuntu-latest` with Node.js `22` (`permissions: contents: write`), verifies tag parity against `package.json`, runs `npm run check` and `npm run build`, uploads `dist/*.zip` as a workflow artifact (`threads-outlook-dist`), and on `v*` tags creates or updates (`--clobber`) the GitHub Release attaching `dist/threads-outlook-vX.Y.Z.zip` and `dist/threads-outlook.zip`.
+
 ### Manual Browser QA Checklist / 手動瀏覽器驗收清單
 
 Run through these checks in Chrome and/or Edge (Load Unpacked → `extension/`) before any release:
 
 - [ ] **Boot & Disguise / 啟動與分頁偽裝**：Open `https://www.threads.com/`; verify zero native-UI flash (`tco-boot` → `tco-ready`), Outlook SVG favicon, and disguised tab title.
-- [ ] **Popup & Language Switch / 彈窗與雙語切換**：Open toolbar popup; verify live connection status + item count; switch `English` ↔ `繁體中文` and confirm Ribbon, folders, reading pane, timestamps, and Work Offline items update immediately.
+- [ ] **Popup & Language Switch / 彈窗與雙語切換**：Open toolbar popup; verify live connection status + item count; switch `English` ↔ `繁體中文` and confirm Ribbon, folders, reading pane, and timestamps update immediately.
 - [ ] **Feed, Filtering & Sorting / 動態牆、篩選與排序**：Verify date buckets, `All` / `Unread` tabs, `Filter` (`Has Attachments`), `Sort` (`By Likes`, `By Replies`), search box, `↑`/`↓` (`k`/`j`) navigation, and infinite scroll (`Load more messages`).
 - [ ] **Replies & Sidebar / 回覆串與側邊欄**：Open a post's replies (`View replies`), expand nested sub-replies, test Like/Repost/Copy Link, and check `03_Trending Topics` and `04_Suggested Contacts` folders.
-- [ ] **Privacy Blur, Lightbox & MSE Video / 模糊遮罩、燈箱與影片**：Confirm media is blurred by default, hover peek works, `Space` toggles reveal/hide, clicking revealed images opens Lightbox (`←`/`→`/`Esc`), and `blob:` videos mirror cleanly via play/pause/seek/mute/fullscreen.
-- [ ] **Direct Messages (`/messages`) / 私人訊息**：Switch to `Direct Messages`, open a conversation (`/messages/t/<ID>`), scroll to top to auto-load older messages (verify newer messages remain at bottom without scroll jump), send a reply (`Enter` sends once; `Shift+Enter` adds newline; IME composition does not send), and test two-step **Unsend** (`Unsend` → `Confirm Unsend?` without triggering Boss Key).
-- [ ] **Work Offline / Boss Key (`Esc`) / 離線工作模式**：Press `Esc` (and test popup button + Ribbon `Work Offline`); verify simulated work emails + calendar appear and active video pauses; press `Esc` again to restore live mailbox.
+- [ ] **Privacy Blur, Lightbox & MSE Video / 模糊遮罩、燈箱與影片**：Confirm media is blurred by default, hover peek works, `Space` toggles reveal/hide, clicking revealed images opens Lightbox (`←`/`→`/`Esc`), `Esc` cleanly closes Lightbox/Help/Menus, and `blob:` videos mirror cleanly via play/pause/seek/mute/fullscreen.
+- [ ] **Direct Messages (`/messages`) / 私人訊息**：Switch to `Direct Messages`, open a conversation (`/messages/t/<ID>`), scroll to top to auto-load older messages (verify newer messages remain at bottom without scroll jump), send a reply (`Enter` sends once; `Shift+Enter` adds newline; IME composition does not send), and test two-step **Unsend** (`Unsend` → `Confirm Unsend?`).
 - [ ] **Global Toggle (`Alt+Shift+O`) / 全站開關**：Press `Alt+Shift+O` (`MacCtrl+Shift+O` on macOS); verify clean unmount back to native Threads with original title/favicon restored, and press again to re-enable.

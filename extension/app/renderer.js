@@ -83,14 +83,12 @@
     findBig: `<svg width="26" height="26" viewBox="0 0 28 28" fill="none" stroke="#424242" stroke-width="1.4" stroke-linecap="round"><circle cx="15.5" cy="11.5" r="6.8"/><path d="M10.5 16.5L5.5 22.5"/></svg>`,
     readAloud: `<svg width="26" height="26" viewBox="0 0 28 28" fill="none"><text x="10.5" y="21" font-size="18" font-family="'Segoe UI', Arial, sans-serif" text-anchor="middle" fill="#323130">A</text><path d="M17.5 10.5a4 4 0 0 1 0 6M19.8 8.2a7 7 0 0 1 0 10.6M22 6a10 10 0 0 1 0 15" stroke="#0f6cbd" stroke-width="1.4" stroke-linecap="round"/></svg>`,
     translate: `<svg width="26" height="26" viewBox="0 0 28 28" fill="none"><rect x="4" y="9" width="11" height="12" rx="1.2" fill="#eff6fc" stroke="#0f6cbd" stroke-width="1.2"/><text x="9.5" y="18.2" font-size="10" font-family="'Segoe UI', Arial, sans-serif" font-weight="600" text-anchor="middle" fill="#0f6cbd">a</text><rect x="13" y="5" width="11" height="11" rx="1.2" fill="#e6f4ea" stroke="#107c10" stroke-width="1.2"/><text x="18.5" y="13.8" font-size="9.5" font-family="'Segoe UI', Arial, sans-serif" font-weight="600" text-anchor="middle" fill="#107c10">文</text></svg>`,
-    workOffline: `<svg width="26" height="26" viewBox="0 0 28 28" fill="none" stroke="#424242" stroke-width="1.3"><circle cx="13" cy="13" r="8.2" fill="#ffffff"/><path d="M5.2 13h15.6M13 4.8c2.6 2.2 2.6 14.2 0 16.4M13 4.8c-2.6 2.2-2.6 14.2 0 16.4" opacity="0.7"/><circle cx="20.5" cy="20.5" r="4.5" fill="#ffffff" stroke="#c42b1c" stroke-width="1.4"/><path d="M18.6 18.6l3.8 3.8M22.4 18.6l-3.8 3.8" stroke="#c42b1c" stroke-width="1.4" stroke-linecap="round"/></svg>`,
     launcher: `<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M1.5 1.5h6.5v6.5h-6.5z" opacity="0.5"/><path d="M4.5 4.5l4 4M8.5 5.5v3h-3"/></svg>`,
     chevDown: `<svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4.2L6 7.8l3.5-3.6"/></svg>`,
     chevUp: `<svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 7.8L6 4.2l3.5 3.6"/></svg>`,
     chevLeft: `<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M7.5 2.5L4 6l3.5 3.5"/></svg>`,
     chevRight: `<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>`,
     railMail: `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="4.2" width="15" height="11.6" rx="1.4"/><path d="M3 5.2l7 5 7-5"/></svg>`,
-    railCal: `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="4" width="14" height="13" rx="1.5"/><path d="M3 8h14M6.5 2.5v3M13.5 2.5v3"/></svg>`,
     railPeople: `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="7" r="2.7"/><path d="M3.2 15.5c0-2.4 2.1-4 4.8-4s4.8 1.6 4.8 4"/><circle cx="14" cy="8" r="2"/><path d="M13.5 11.4c1.9.2 3.3 1.4 3.3 3.4"/></svg>`,
     railTasks: `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10.5l4.2 4.2 8.8-9.2"/></svg>`,
     railNotes: `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4" y="3" width="12" height="14" rx="1.5"/><path d="M7 7h6M7 10.5h6M7 14h4"/></svg>`,
@@ -147,8 +145,6 @@
       this.olderWindowUntil = 0;
 
       this.selectedId = null;
-      this.workSelectedId = 'work-1';
-      this.workMode = false;
       this.folderCollapsed = false;
       this.ribbonCollapsed = false;
       this.folder = 'inbox';
@@ -191,11 +187,11 @@
     }
 
     isDm() {
-      return !this.workMode && this.rail === 'mail' && this.folder === 'dm';
+      return this.rail === 'mail' && this.folder === 'dm';
     }
 
     isSidebarFolder() {
-      return !this.workMode && this.rail === 'mail' && (this.folder === 'trending' || this.folder === 'suggested');
+      return this.rail === 'mail' && (this.folder === 'trending' || this.folder === 'suggested');
     }
 
     mount() {
@@ -247,9 +243,9 @@
           </div>
           <div class="tco-win-controls">
             <button class="tco-profile-btn" id="tco-profile" data-act="menu-file" data-dd="1">C</button>
-            <button class="tco-win-btn" data-act="work-toggle" title="Work Offline (Esc)">${SVG.winMin}</button>
+            <button class="tco-win-btn" data-act="toggle-folders" title="Collapse / Expand Folder Pane">${SVG.winMin}</button>
             <button class="tco-win-btn" data-act="toggle-ribbon" title="Collapse / Expand Ribbon">${SVG.winMax}</button>
-            <button class="tco-win-btn close" data-act="work-toggle" title="Work Offline (Esc)">${SVG.winClose}</button>
+            <button class="tco-win-btn close" data-act="disable-mode" title="Return to Original Threads">${SVG.winClose}</button>
           </div>
         </header>
 
@@ -286,7 +282,7 @@
 
       const listScroll = this.root.querySelector('#tco-list-scroll');
       listScroll.addEventListener('scroll', () => {
-        if (this.workMode || this.rail !== 'mail' || this.isDm()) return;
+        if (this.rail !== 'mail' || this.isDm()) return;
         const nearEnd = listScroll.scrollTop + listScroll.clientHeight >= listScroll.scrollHeight - 260;
         const now = Date.now();
         if (nearEnd && now - this.lastScrollPull > 1600) {
@@ -329,12 +325,9 @@
 
       if (e.key === 'Escape') {
         if (document.fullscreenElement) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (this.lightbox) { this.lightbox = null; this.renderModal(); return; }
-        if (this.helpOpen) { this.helpOpen = false; this.renderModal(); return; }
-        if (this.menu) { this.menu = null; this.renderMenu(); return; }
-        this.toggleWorkMode();
+        if (this.lightbox) { e.preventDefault(); e.stopPropagation(); this.lightbox = null; this.renderModal(); return; }
+        if (this.helpOpen) { e.preventDefault(); e.stopPropagation(); this.helpOpen = false; this.renderModal(); return; }
+        if (this.menu) { e.preventDefault(); e.stopPropagation(); this.menu = null; this.renderMenu(); return; }
         return;
       }
 
@@ -352,7 +345,7 @@
       } else if (e.key === 'ArrowUp' || e.key === 'k') {
         e.preventDefault();
         this.stepSelection(-1);
-      } else if (e.key === ' ' && !this.workMode) {
+      } else if (e.key === ' ') {
         if (this.isDm() && this.dmChat) {
           const hasDmVisual = (this.dmChat.messages || []).some((m) => m.hasMedia || (m.sharedPosts || []).some((s) => s.thumb));
           if (hasDmVisual) {
@@ -409,7 +402,7 @@
             chatDirty = true;
           }
         }
-        if (!this.workMode && this.folder !== 'dm') {
+        if (this.folder !== 'dm') {
           this.rail = 'mail';
           this.folder = 'dm';
           listDirty = true;
@@ -495,17 +488,7 @@
       }
     }
 
-    workMocks() {
-      return TCO.WorkData.buildWorkItems(this.lang());
-    }
-
     visiblePosts() {
-      if (this.workMode) {
-        const list = this.workMocks();
-        if (!this.query) return list;
-        const q = this.query.toLowerCase();
-        return list.filter((m) => `${m.author.username} ${m.mockSubject} ${m.mockPreview}`.toLowerCase().includes(q));
-      }
       if (this.isSidebarFolder() || this.isDm()) return [];
 
       const ids = this.topicScope
@@ -540,26 +523,19 @@
     }
 
     activePost() {
-      if (this.workMode) return this.workMocks().find((m) => m.id === this.workSelectedId) || null;
       return this.selectedId ? (this.feedMap.get(this.selectedId) || null) : null;
     }
 
     stepSelection(delta) {
       const list = this.visiblePosts();
       if (!list.length) return;
-      const cur = this.workMode ? this.workSelectedId : this.selectedId;
+      const cur = this.selectedId;
       const idx = list.findIndex((p) => p.id === cur);
       const next = idx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, idx + delta));
       this.selectPost(list[next].id);
     }
 
     selectPost(id) {
-      if (this.workMode) {
-        this.workSelectedId = id;
-        this.renderList();
-        this.renderReading();
-        return;
-      }
       if (this.openedDetailFromFeed && TCO.Extractor.getPostDetailId() && id !== this.selectedId) {
         this.openedDetailFromFeed = false;
         this.loadingReplyId = null;
@@ -573,14 +549,6 @@
       this.renderRibbon();
       this.renderList();
       this.renderReading();
-    }
-
-    toggleWorkMode(force) {
-      this.workMode = typeof force === 'boolean' ? force : !this.workMode;
-      if (this.workMode) this.stopLiveVideo();
-      this.menu = null;
-      this.renderAll();
-      this.toast(this.workMode ? this.t().toasts.bossOn : this.t().toasts.bossOff);
     }
 
     toggleReveal(key) {
@@ -611,7 +579,6 @@
     }
 
     returnHome() {
-      this.workMode = false;
       this.openedDetailFromFeed = false;
       this.loadingReplyId = null;
       this.rail = 'mail';
@@ -713,7 +680,7 @@
           break;
         }
         case 'home':
-          if (!this.workMode && !TCO.Extractor.isOnHomeFeed()) { this.returnHome(); return; }
+          if (!TCO.Extractor.isOnHomeFeed()) { this.returnHome(); return; }
           this.rail = 'mail';
           this.authorScope = '';
           this.renderAll();
@@ -732,8 +699,8 @@
           this.pullMoreFeed();
           TCO.Runtime.resync();
           break;
-        case 'work-toggle':
-          this.toggleWorkMode();
+        case 'disable-mode':
+          TCO.Runtime.setEnabled(false);
           break;
         case 'menu-file':
           this.openMenu(el, [
@@ -767,7 +734,6 @@
         case 'quick-steps':
           this.openMenu(el, [
             { label: tr.menus.qsSync, run: () => this.pullMoreFeed() },
-            { label: tr.menus.qsBoss, run: () => this.toggleWorkMode(true) },
             { label: tr.menus.qsBlur, run: () => TCO.Runtime.setOption('blurMedia', !this.config.blurMedia) },
             { label: tr.menus.qsDisable, run: () => TCO.Runtime.setEnabled(false) }
           ]);
@@ -784,7 +750,7 @@
           this.rail = target;
           if (target === 'mail') {
             this.authorScope = '';
-            if (!this.workMode && !TCO.Extractor.isOnHomeFeed()) { this.returnHome(); return; }
+            if (!TCO.Extractor.isOnHomeFeed()) { this.returnHome(); return; }
           }
           this.renderAll();
           break;
@@ -796,7 +762,7 @@
           this.authorScope = '';
           this.topicScope = null;
           if (target === 'dm') {
-            if (!this.workMode && !TCO.Extractor.isOnMessagesPage()) {
+            if (!TCO.Extractor.isOnMessagesPage()) {
               this.dmBusy = true;
               this.renderAll();
               TCO.Extractor.navigateMessages();
@@ -809,7 +775,7 @@
             this.renderAll();
             return;
           }
-          if (!this.workMode && (TCO.Extractor.isOnMessagesPage() || (target === 'inbox' && !TCO.Extractor.isOnHomeFeed()))) {
+          if (TCO.Extractor.isOnMessagesPage() || (target === 'inbox' && !TCO.Extractor.isOnHomeFeed())) {
             this.returnHome();
             return;
           }
@@ -931,15 +897,13 @@
             this.openedDetailFromFeed = false;
             TCO.Extractor.navigateBack();
           }
-          if (this.workMode) this.workSelectedId = null;
-          else this.selectedId = null;
+          this.selectedId = null;
           this.renderRibbon();
           this.renderList();
           this.renderReading();
           break;
         case 'mark-read': {
           const sel = this.activePost();
-          if (this.workMode) { this.toast(tr.toasts.markedRead); break; }
           if (sel) {
             if (this.readSet.has(sel.id)) { this.readSet.delete(sel.id); this.toast(tr.toasts.markedUnread); }
             else { this.readSet.add(sel.id); this.toast(tr.toasts.markedRead); }
@@ -953,7 +917,7 @@
         }
         case 'delete-sel': {
           const sel = this.activePost();
-          if (!sel || this.workMode) break;
+          if (!sel) break;
           if (this.folder === 'deleted') {
             this.deletedSet.delete(sel.id);
             this.toast(tr.toasts.restored);
@@ -967,7 +931,7 @@
         }
         case 'flag': {
           const id = el.dataset.id || this.selectedId;
-          if (!id || this.workMode) break;
+          if (!id) break;
           if (this.flagSet.has(id)) { this.flagSet.delete(id); this.toast(tr.toasts.unflagged); }
           else { this.flagSet.add(id); this.toast(tr.toasts.flagged); }
           this.renderFolders();
@@ -1008,7 +972,6 @@
           this.renderModal();
           break;
         case 'like': {
-          if (this.workMode) break;
           const res = TCO.Extractor.triggerPostAction(el.dataset.id, 'like');
           this.toast(res?.ok ? tr.toasts.liked : tr.toasts.likeFail);
           if (res?.ok) setTimeout(() => TCO.Runtime.resync(), 350);
@@ -1016,7 +979,7 @@
         }
         case 'repost': {
           const id = el.dataset.id || this.selectedId;
-          if (!id || this.workMode) break;
+          if (!id) break;
           const res = TCO.Extractor.triggerPostAction(id, 'repost');
           this.toast(res?.ok ? tr.toasts.reposted : tr.toasts.repostFail);
           if (res?.ok) setTimeout(() => TCO.Runtime.resync(), 400);
@@ -1163,12 +1126,10 @@
       const bar = this.root?.querySelector('#tco-status');
       if (!bar) return;
       const tr = this.t().status;
-      const items = this.workMode
-        ? this.workMocks()
-        : this.isDm()
-          ? this.dmThreads
-          : this.feedOrder.map((id) => this.feedMap.get(id)).filter((p) => p && !this.deletedSet.has(p.id));
-      const unread = this.workMode || this.isDm()
+      const items = this.isDm()
+        ? this.dmThreads
+        : this.feedOrder.map((id) => this.feedMap.get(id)).filter((p) => p && !this.deletedSet.has(p.id));
+      const unread = this.isDm()
         ? items.filter((m) => m.unread).length
         : items.filter((p) => !this.readSet.has(p.id)).length;
       setMarkup(bar, `
@@ -1190,7 +1151,6 @@
       const r = this.t().rail;
       setMarkup(el, `
         <button class="tco-rail-btn ${this.rail === 'mail' ? 'active' : ''}" data-act="rail" data-rail="mail" title="${r.mail}">${SVG.railMail}</button>
-        <button class="tco-rail-btn ${this.rail === 'calendar' ? 'active' : ''}" data-act="rail" data-rail="calendar" title="${r.calendar}">${SVG.railCal}</button>
         <button class="tco-rail-btn ${this.rail === 'contacts' ? 'active' : ''}" data-act="rail" data-rail="contacts" title="${r.people}">${SVG.railPeople}</button>
         <button class="tco-rail-btn ${this.rail === 'todo' ? 'active' : ''}" data-act="rail" data-rail="todo" title="${r.tasks}">${SVG.railTasks}</button>
         <button class="tco-rail-btn" data-act="folder" data-folder="priority" title="${r.notes}">${SVG.railNotes}</button>
@@ -1206,7 +1166,7 @@
       const rb = tr.ribbon;
       const sel = this.activePost();
       const hasSel = Boolean(sel);
-      const flagged = sel && !this.workMode && this.flagSet.has(sel.id);
+      const flagged = sel && this.flagSet.has(sel.id);
       const esc = TCO.escapeHtml;
 
       setMarkup(host, `
@@ -1254,15 +1214,15 @@
 
           <div class="tco-group">
             <div class="tco-group-row">
-              <button class="tco-rbtn" data-act="load-replies" data-id="${esc(sel?.id || '')}" ${hasSel && !this.workMode ? '' : 'disabled'} title="${rb.reply}">
+              <button class="tco-rbtn" data-act="load-replies" data-id="${esc(sel?.id || '')}" ${hasSel ? '' : 'disabled'} title="${rb.reply}">
                 <span class="tco-rbtn-icon">${SVG.replyBig}</span>
                 <span class="tco-rbtn-label"><span>${rb.reply}</span></span>
               </button>
-              <button class="tco-rbtn" data-act="repost" data-id="${esc(sel?.id || '')}" ${hasSel && !this.workMode ? '' : 'disabled'} title="${rb.replyAll.join(' ')}">
+              <button class="tco-rbtn" data-act="repost" data-id="${esc(sel?.id || '')}" ${hasSel ? '' : 'disabled'} title="${rb.replyAll.join(' ')}">
                 <span class="tco-rbtn-icon">${SVG.replyAllBig}</span>
                 <span class="tco-rbtn-label"><span>${rb.replyAll[0]}</span><span>${rb.replyAll[1]}</span></span>
               </button>
-              <button class="tco-rbtn" data-act="copy-link" data-url="${esc(sel?.url || '')}" ${hasSel && !this.workMode ? '' : 'disabled'} title="${rb.forward}">
+              <button class="tco-rbtn" data-act="copy-link" data-url="${esc(sel?.url || '')}" ${hasSel ? '' : 'disabled'} title="${rb.forward}">
                 <span class="tco-rbtn-icon">${SVG.forwardBig}</span>
                 <span class="tco-rbtn-label"><span>${rb.forward}</span></span>
               </button>
@@ -1296,7 +1256,7 @@
                 <span class="tco-rbtn-icon">${SVG.markReadBig}</span>
                 <span class="tco-rbtn-label"><span>${rb.unreadRead[0]}</span><span>${rb.unreadRead[1]}</span></span>
               </button>
-              <button class="tco-rbtn ${flagged ? 'active' : ''}" data-act="flag" data-id="${esc(sel?.id || '')}" ${hasSel && !this.workMode ? '' : 'disabled'} title="${rb.followUp}">
+              <button class="tco-rbtn ${flagged ? 'active' : ''}" data-act="flag" data-id="${esc(sel?.id || '')}" ${hasSel ? '' : 'disabled'} title="${rb.followUp}">
                 <span class="tco-rbtn-icon">${SVG.tagsBig}</span>
                 <span class="tco-rbtn-label"><span>${rb.followUp}</span><span class="tco-rbtn-caret">${SVG.chevDown}</span></span>
               </button>
@@ -1334,16 +1294,6 @@
             <div class="tco-group-caption">${rb.grpLanguage}</div>
           </div>
 
-          <div class="tco-group">
-            <div class="tco-group-row">
-              <button class="tco-rbtn ${this.workMode ? 'active' : ''}" data-act="work-toggle" title="${rb.workOffline.join(' ')} (Esc)">
-                <span class="tco-rbtn-icon">${SVG.workOffline}</span>
-                <span class="tco-rbtn-label"><span>${rb.workOffline[0]}</span><span>${rb.workOffline[1]}</span></span>
-              </button>
-            </div>
-            <div class="tco-group-caption">${rb.grpPrefs}</div>
-          </div>
-
           <button class="tco-ribbon-toggle" data-act="toggle-ribbon" title="${this.ribbonCollapsed ? rb.expandRibbon : rb.collapseRibbon}">
             ${this.ribbonCollapsed ? SVG.chevDown : SVG.chevUp}
           </button>
@@ -1358,12 +1308,12 @@
 
       const f = this.t().folders;
       const active = this.feedOrder.map((id) => this.feedMap.get(id)).filter((p) => p && !this.deletedSet.has(p.id));
-      const unread = this.workMode ? this.workMocks().filter((m) => m.unread).length : active.filter((p) => !this.readSet.has(p.id)).length;
-      const prio = this.workMode ? 4 : active.filter((p) => this.flagSet.has(p.id) || p.metrics.likes >= 100 || p.metrics.replies >= 20).length;
-      const att = this.workMode ? 12 : active.filter((p) => p.hasMedia || p.content.linkCards.length > 0).length;
-      const del = this.workMode ? 2 : this.deletedSet.size;
-      const dmUnread = this.workMode ? 0 : this.dmThreads.filter((t) => t.unread).length;
-      const dmBadge = dmUnread || (this.workMode ? '' : this.dmThreads.length || '');
+      const unread = active.filter((p) => !this.readSet.has(p.id)).length;
+      const prio = active.filter((p) => this.flagSet.has(p.id) || p.metrics.likes >= 100 || p.metrics.replies >= 20).length;
+      const att = active.filter((p) => p.hasMedia || p.content.linkCards.length > 0).length;
+      const del = this.deletedSet.size;
+      const dmUnread = this.dmThreads.filter((t) => t.unread).length;
+      const dmBadge = dmUnread || this.dmThreads.length || '';
       const acct = TCO.escapeHtml(this.config.accountEmail || TCO.DEFAULT_CONFIG.accountEmail);
 
       const item = (id, icon, label, badge = '', muted = false) => `
@@ -1382,13 +1332,13 @@
         <div class="tco-folder-tree">
           <div class="tco-folder-heading">${SVG.chevDown}<span>${f.favorites}</span></div>
           ${item('inbox', SVG.inbox, f.inbox, unread)}
-          ${this.workMode ? '' : item('dm', SVG.dm, f.dm, dmBadge)}
+          ${item('dm', SVG.dm, f.dm, dmBadge)}
           ${item('sent', SVG.sent, f.sent)}
           ${item('deleted', SVG.trash, f.deleted, del)}
           ${item('priority', SVG.folder, f.priority, prio)}
           ${item('attachments', SVG.folderAccent, f.attachments, att)}
-          ${this.workMode ? '' : item('trending', SVG.folder, f.trending, this.trending.length)}
-          ${this.workMode ? '' : item('suggested', SVG.folder, f.suggested, this.suggested.length)}
+          ${item('trending', SVG.folder, f.trending, this.trending.length)}
+          ${item('suggested', SVG.folder, f.suggested, this.suggested.length)}
 
           <div class="tco-folder-sep"></div>
 
@@ -1399,9 +1349,6 @@
           </button>
           ${item('sent', SVG.sent, f.sent)}
           ${item('deleted', SVG.trash, f.deleted, del)}
-          <button class="tco-folder-btn" data-act="work-toggle">
-            ${SVG.folder}<span class="tco-folder-name">${f.notices}</span><span class="tco-folder-badge muted">3</span>
-          </button>
         </div>
       `);
       this.renderStatus();
@@ -1519,7 +1466,7 @@
       }
 
       // Contacts rail
-      if (this.rail === 'contacts' && !this.workMode) {
+      if (this.rail === 'contacts') {
         const counts = new Map();
         for (const id of this.feedOrder) {
           const p = this.feedMap.get(id);
@@ -1555,7 +1502,7 @@
 
       const order = ['today', 'yesterday', 'week', 'older'];
       let groups = [];
-      if (!this.workMode && this.sortMode === 'default') {
+      if (this.sortMode === 'default') {
         for (const p of posts) {
           const b = TCO.computeBucket(p.timestamp);
           const last = groups[groups.length - 1];
@@ -1568,8 +1515,8 @@
         groups = order.map((b) => ({ bucket: b, items: map.get(b) })).filter((g) => g.items.length);
       }
 
-      const selId = this.workMode ? this.workSelectedId : this.selectedId;
-      const offHome = !this.workMode && !TCO.Extractor.isOnHomeFeed();
+      const selId = this.selectedId;
+      const offHome = !TCO.Extractor.isOnHomeFeed();
       const blocks = [];
 
       if (offHome) {
@@ -1590,8 +1537,8 @@
           html: `<div class="tco-bucket">${SVG.chevDown}<span>${tr.buckets[bucket] || bucket}</span></div>`
         });
         for (const p of items) {
-          const unread = p.isWorkMock ? Boolean(p.unread) : !this.readSet.has(p.id);
-          const flagged = !p.isWorkMock && this.flagSet.has(p.id);
+          const unread = !this.readSet.has(p.id);
+          const flagged = this.flagSet.has(p.id);
           const subj = TCO.deriveSubject(p, this.config);
           const prev = TCO.derivePreview(p, this.lang());
           const ts = TCO.formatTimestamp(p.timestamp, this.lang(), p.rawTime);
@@ -1618,18 +1565,16 @@
         }
       }
 
-      if (!this.workMode) {
-        blocks.push({
-          key: 'footer',
-          html: `
-            <div class="tco-list-footer">
-              <button class="tco-btn" data-act="${offHome ? 'go-home' : 'load-more'}">
-                ${this.loadingMore ? ls.syncingMore : offHome ? ls.returnInboxMore : ls.loadMore}
-              </button>
-            </div>
-          `
-        });
-      }
+      blocks.push({
+        key: 'footer',
+        html: `
+          <div class="tco-list-footer">
+            <button class="tco-btn" data-act="${offHome ? 'go-home' : 'load-more'}">
+              ${this.loadingMore ? ls.syncingMore : offHome ? ls.returnInboxMore : ls.loadMore}
+            </button>
+          </div>
+        `
+      });
 
       reconcileChildren(scroll, blocks);
       this.renderStatus();
@@ -1641,36 +1586,6 @@
       const rd = this.t().reading;
       const esc = TCO.escapeHtml;
       const lang = this.lang();
-
-      if (this.rail === 'calendar') {
-        const fp = `cal:${lang}`;
-        if (this.lastReadingFp === fp) return;
-        this.lastReadingFp = fp;
-        this.stopLiveVideo();
-        pane.classList.remove('empty');
-        const dateStr = new Date().toLocaleDateString(lang === 'zh-Hant' ? 'zh-TW' : 'en-US', {
-          year: 'numeric', month: 'long', day: 'numeric', weekday: 'long'
-        });
-        const events = TCO.WorkData.buildWorkCalendar(lang);
-        pane.innerHTML = `
-          <div class="tco-card">
-            <div class="tco-subject-bar"><div class="tco-subject-text">${esc(rd.calendarTitle(dateStr))}</div></div>
-            <div class="tco-cal-wrap">
-              ${events.map((ev) => `
-                <div class="tco-cal-card">
-                  <div class="tco-cal-accent" style="background:${ev.color}"></div>
-                  <div>
-                    <div style="font-size:12px;color:var(--tco-ink-muted)">${esc(ev.time)}</div>
-                    <div style="font-size:14px;font-weight:600;margin:2px 0">${esc(ev.title)}</div>
-                    <div style="font-size:12.5px;color:var(--tco-ink-secondary)">${esc(ev.location)}</div>
-                  </div>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        `;
-        return;
-      }
 
       if (this.rail === 'compose') {
         const fp = `compose:${lang}`;
@@ -1876,7 +1791,7 @@
         return;
       }
 
-      // Standard post / Work mock reading pane
+      // Standard post reading pane
       const post = this.activePost();
       if (!post) {
         if (this.lastReadingFp === 'empty') return;
@@ -1891,54 +1806,6 @@
       const ts = TCO.formatTimestamp(post.timestamp, lang, post.rawTime);
       const rawName = (this.config.displayName || '').trim();
       const recipient = esc(rawName || (lang === 'zh-Hant' ? '目前使用者' : 'Current User'));
-
-      if (post.isWorkMock) {
-        const fp = `work:${lang}:${post.id}:${recipient}`;
-        if (this.lastReadingFp === fp) return;
-        this.lastReadingFp = fp;
-        this.stopLiveVideo();
-        pane.classList.remove('empty');
-        pane.innerHTML = `
-          <div class="tco-card">
-            <div class="tco-subject-bar">
-              <div class="tco-subject-line">
-                <span class="tco-subject-text">${esc(subject)}</span>
-                <button class="tco-summary-btn" data-act="work-toggle">${SVG.summary}<span>${rd.summarize}</span></button>
-              </div>
-            </div>
-            <div class="tco-reading-scroll">
-              <div class="tco-msg-card">
-                <div class="tco-sender-row">
-                  <div class="tco-sender-left">
-                    <div class="tco-avatar" style="background:${post.author.avatarColor}">${esc(post.author.avatarLetter)}</div>
-                    <div>
-                      <div class="tco-sender-name-row">
-                        <span class="tco-sender-name">${esc(post.author.username)}</span>
-                        <span class="tco-sender-email">&lt;${esc(post.author.email)}&gt;</span>
-                      </div>
-                      <div class="tco-recipient-line"><span>${rd.toLabel}</span><span class="tco-presence"></span><span>${recipient}</span></div>
-                    </div>
-                  </div>
-                  <div class="tco-sender-right">
-                    <div class="tco-actions-row">
-                      <button class="tco-pill-btn" data-act="close-reading" title="${rd.close}">${SVG.close}</button>
-                    </div>
-                    <div class="tco-date-text">${esc(ts.full)}</div>
-                  </div>
-                </div>
-                ${post.blockedBanner ? `
-                  <div class="tco-info-bar">
-                    <div class="tco-info-left">${SVG.info}<span>${rd.dmMediaBlocked}</span></div>
-                    <div class="tco-info-btns"><button class="tco-btn">${rd.downloadPics}</button></div>
-                  </div>
-                ` : ''}
-                ${post.bodyHtml}
-              </div>
-            </div>
-          </div>
-        `;
-        return;
-      }
 
       const revealed = !this.config.blurMedia || this.revealedSet.has(post.id);
       const summaryOpen = this.summarySet.has(post.id);
@@ -2366,7 +2233,6 @@
             <div class="tco-dialog">
               <h3>${md.helpTitle}</h3>
               <div class="tco-shortcuts">
-                <div class="tco-shortcut-row"><span>${md.kBoss}</span><span class="tco-kbd">Esc</span></div>
                 <div class="tco-shortcut-row"><span>${md.kNav}</span><span class="tco-kbd">↑ / ↓</span></div>
                 <div class="tco-shortcut-row"><span>${md.kSpace}</span><span class="tco-kbd">Space</span></div>
                 <div class="tco-shortcut-row"><span>${md.kLight}</span><span class="tco-kbd">← / →</span></div>
