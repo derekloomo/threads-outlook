@@ -256,8 +256,26 @@
     return cards;
   }
 
+  const FIRST_THREAD_RE = /^(First thread|首則串文)$/i;
+  const CAROUSEL_COUNTER_RE = /^\d+\s*[/／⁄]\s*\d+$/;
+
+  function readFirstThread(container) {
+    const nodes = container.querySelectorAll('span, div, a, h1, h2, h3, h4, label');
+    for (const el of nodes) {
+      if (!ownedBy(el, container)) continue;
+      const tag = el.tagName;
+      if (tag === 'P' || tag === 'BLOCKQUOTE' || tag === 'BUTTON') continue;
+      if (el.getAttribute('role') === 'button') continue;
+      if (el.closest('p, blockquote, button, [role="button"]')) continue;
+      const text = (el.innerText || '').replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
+      if (FIRST_THREAD_RE.test(text)) return text;
+    }
+    return '';
+  }
+
   function readBodyText(container, username, topicTag, actions) {
     const actionBarEl = findActionBarContainer(container, actions);
+    const hasCarouselMedia = Boolean(container.querySelector('img, video'));
     const skip = (node) => {
       if (node.getAttribute('data-pressable-container') === 'true') return true;
       if (
@@ -306,6 +324,15 @@
           return true;
         }
       }
+      if (
+        hasCarouselMedia &&
+        node.tagName !== 'P' &&
+        node.tagName !== 'BLOCKQUOTE' &&
+        node.children.length <= 3 &&
+        CAROUSEL_COUNTER_RE.test(plainTextNoSvg(node))
+      ) {
+        return true;
+      }
       return false;
     };
 
@@ -314,7 +341,8 @@
 
     const headSkip = new Set([
       username, `@${username}`, topicTag, '·', '•',
-      'Author', '作者', 'Verified', '已驗證', 'Pinned', '已置頂', 'Follow', '追蹤'
+      'Author', '作者', 'Verified', '已驗證', 'Pinned', '已置頂', 'Follow', '追蹤',
+      'First thread', '首則串文'
     ].filter(Boolean));
 
     while (lines.length && headSkip.has(lines[0])) lines.shift();
@@ -322,7 +350,23 @@
     while (lines.length && headSkip.has(lines[0])) lines.shift();
 
     const countSet = new Set([actions.likesLabel, actions.repliesLabel, actions.repostsLabel, actions.sharesLabel].filter(Boolean));
-    lines = lines.filter((l) => !/^(儲存|已儲存|AI\s*內容|AI\s*info|\d+\s*\/\s*\d+|Translate|查看翻譯|翻譯)$/i.test(l));
+    lines = lines.filter((l) => !/^(儲存|已儲存|AI\s*內容|AI\s*info|\d+\s*[/／⁄]\s*\d+|First thread|首則串文|Translate|查看翻譯|翻譯)$/i.test(l));
+    if (hasCarouselMedia) {
+      const collapsed = [];
+      for (let i = 0; i < lines.length; i++) {
+        if (
+          i + 2 < lines.length &&
+          /^\d{1,2}$/.test(lines[i]) &&
+          /^[/／⁄]$/.test(lines[i + 1]) &&
+          /^\d{1,2}$/.test(lines[i + 2])
+        ) {
+          i += 2;
+          continue;
+        }
+        collapsed.push(lines[i]);
+      }
+      lines = collapsed;
+    }
     while (lines.length) {
       const last = lines[lines.length - 1];
       if (
@@ -419,6 +463,7 @@
       return h.includes('tag_id=') || h.includes('serp_type=tags');
     });
     const topicTag = (topicAnchor?.innerText || '').trim();
+    const firstThread = readFirstThread(container);
 
     const dt = timeEl?.getAttribute('datetime');
     const parsedMs = dt ? Date.parse(dt) : NaN;
@@ -445,6 +490,7 @@
       username,
       avatarUrl,
       topicTag,
+      firstThread,
       url,
       postHref,
       timestamp,
@@ -867,6 +913,13 @@
     return { ok: true };
   }
 
+  function clickWithoutWindowScroll(el) {
+    const sx = window.scrollX, sy = window.scrollY;
+    el.click();
+    window.scrollTo(sx, sy);
+    requestAnimationFrame(() => window.scrollTo(sx, sy));
+  }
+
   function openPostDetail(post) {
     const node = postNodeIndex.get(post.id);
     if (node && document.contains(node)) {
@@ -874,7 +927,7 @@
         .find((a) => ownedBy(a, node) && a.querySelector('time'))
         || Array.from(node.querySelectorAll('a[href*="/post/"]'))
           .find((a) => ownedBy(a, node) && /^\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(a.getAttribute('href') || ''));
-      if (link) { link.click(); return true; }
+      if (link) { clickWithoutWindowScroll(link); return true; }
     }
     if (post.url) { location.href = post.url; return true; }
     return false;
@@ -987,11 +1040,11 @@
 
   function expandSubReplies(replyId) {
     const cached = expandBtnIndex.get(replyId);
-    if (cached && document.contains(cached)) { cached.click(); return { ok: true }; }
+    if (cached && document.contains(cached)) { clickWithoutWindowScroll(cached); return { ok: true }; }
     const node = postNodeIndex.get(replyId);
     if (node && document.contains(node)) {
       const hit = findExpandButton(node.parentElement?.parentElement || node.parentElement, [node]);
-      if (hit?.el) { hit.el.click(); return { ok: true }; }
+      if (hit?.el) { clickWithoutWindowScroll(hit.el); return { ok: true }; }
     }
     return { ok: false };
   }
@@ -1000,8 +1053,12 @@
     const more = Array.from(document.querySelectorAll('button, [role="button"], a'))
       .filter((el) => !isForeign(el))
       .find((el) => /^(顯示更多回覆|查看其他回覆|View more replies|Show more replies|Load more replies)/i.test((el.innerText || el.textContent || '').trim()));
-    if (more) more.click();
-    scrollFeedDown();
+    if (more) {
+      clickWithoutWindowScroll(more);
+      requestAnimationFrame(() => scrollFeedDown());
+    } else {
+      scrollFeedDown();
+    }
     return true;
   }
 

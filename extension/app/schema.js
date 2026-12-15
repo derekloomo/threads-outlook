@@ -101,6 +101,7 @@
       content: {
         text: asStr(src.text ?? contentSrc?.text),
         topicTag: asStr(src.topicTag ?? contentSrc?.topicTag),
+        firstThread: String(src.firstThread ?? contentSrc?.firstThread ?? ''),
         media,
         linkCards,
         quotedPost
@@ -205,6 +206,7 @@
     if (!prev || !next) return true;
     return (
       prev.content.text !== next.content.text ||
+      prev.content.firstThread !== next.content.firstThread ||
       prev.content.media.length !== next.content.media.length ||
       prev.content.linkCards.length !== next.content.linkCards.length ||
       prev.metrics.likesLabel !== next.metrics.likesLabel ||

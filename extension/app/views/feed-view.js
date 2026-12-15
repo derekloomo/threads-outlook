@@ -28,6 +28,26 @@
     ctx.renderAll?.();
   }
 
+  function preserveReadingScroll(ctx, postId, fn) {
+    const scroller = ctx.root?.querySelector('.tco-reading-scroll');
+    const savedTop = scroller ? scroller.scrollTop : 0;
+    const result = typeof fn === 'function' ? fn() : undefined;
+    const restore = () => {
+      if (postId && ctx.store?.selectedId !== postId) return;
+      if (scroller) scroller.scrollTop = savedTop;
+    };
+    restore();
+    requestAnimationFrame(restore);
+    return result;
+  }
+
+  function renderTagRow(content, esc) {
+    const firstThread = content?.firstThread || '';
+    const topicTag = content?.topicTag || '';
+    if (!firstThread && !topicTag) return '';
+    return `<div class="tco-tag-row">${firstThread ? `<span class="tco-tag"># ${esc(firstThread)}</span>` : ''}${topicTag ? `<span class="tco-tag"># ${esc(topicTag)}</span>` : ''}</div>`;
+  }
+
   function resolveListNodes(ctx, el) {
     const pane = el?.classList?.contains('tco-list-pane') ? el : el?.closest?.('.tco-list-pane');
     const head = ctx.listHead || pane?.querySelector('#tco-list-head') || ctx.root?.querySelector('#tco-list-head');
@@ -179,6 +199,7 @@
     return `
       <div class="tco-quoted">
         <div class="tco-quoted-meta">${rd.forwardedFrom} <strong>${esc(q.author.username)}</strong> &lt;${esc(q.author.email)}&gt; · ${esc(ts.full)}</div>
+        ${renderTagRow(q.content, esc)}
         <div class="tco-text">${TCO.linkify(q.content.text || rd.quotedFallback)}</div>
         ${renderMediaHtml(q.content.media, q.id, revealed, revealKey, store)}
       </div>
@@ -221,6 +242,7 @@
           </div>
         </div>
         <div class="tco-reply-body">
+          ${renderTagRow(r.content, esc)}
           <div class="tco-text">${TCO.linkify(r.content.text || rd.noText)}</div>
           ${renderMediaHtml(r.content.media, r.id, revealed, rootId, store)}
           ${renderQuotedHtml(r.content.quotedPost, revealed, rootId, store)}
@@ -431,6 +453,8 @@
       r.thread.parentAuthor,
       r.thread.isOp,
       r.content.text,
+      r.content.firstThread,
+      r.content.topicTag,
       r.content.media.length,
       r.content.linkCards.length,
       Boolean(r.content.quotedPost),
@@ -485,11 +509,11 @@
     const showInfo = post.hasMedia || hasLinkThumbs || (repliesOpen && replyHasVisual);
 
     const mainFp = [
-      lang, post.id, subject, recipient, post.content.text, post.content.topicTag,
+      lang, post.id, subject, recipient, post.content.text, post.content.topicTag, post.content.firstThread,
       post.content.media.length, post.content.linkCards.length, Boolean(post.content.quotedPost),
       post.metrics.likesLabel, post.metrics.repliesLabel, post.metrics.repostsLabel,
       post.viewerState.isLiked, revealed, store.config.hoverPeek,
-      summaryOpen, flagged, repliesOpen, loadingRep, showInfo
+      summaryOpen, flagged, showInfo
     ].join('§');
 
     pane.classList.remove('empty');
@@ -596,7 +620,7 @@
           ` : ''}
 
           <div class="tco-body-wrap">
-            ${post.content.topicTag ? `<div><span class="tco-tag"># ${esc(post.content.topicTag)}</span></div>` : ''}
+            ${(post.content.firstThread || post.content.topicTag) ? `<div class="tco-tag-row">${post.content.firstThread ? `<span class="tco-tag"># ${esc(post.content.firstThread)}</span>` : ''}${post.content.topicTag ? `<span class="tco-tag"># ${esc(post.content.topicTag)}</span>` : ''}</div>` : ''}
             <div class="tco-text">${post.content.text ? TCO.linkify(post.content.text) : `<span style="color:var(--tco-ink-muted)">${rd.noText}</span>`}</div>
             ${renderMediaHtml(post.content.media, post.id, revealed, post.id, store)}
             ${renderQuotedHtml(post.content.quotedPost, revealed, post.id, store)}
@@ -1038,30 +1062,37 @@
         const id = el.dataset.id || store.selectedId;
         const post = id ? store.getPost(id) : null;
         if (!post) return;
+        const keepScroll = (fn) => preserveReadingScroll(ctx, id, fn);
         if (store.repliesOpenIds.has(id) && store.repliesById.has(id)) {
           store.repliesOpenIds.delete(id);
           if (store.openedDetailFromFeed && TCO.Extractor?.getPostDetailId?.() === id) {
             store.openedDetailFromFeed = false;
-            TCO.Extractor.navigateBack();
+            keepScroll(() => { TCO.Extractor.navigateBack(); });
           }
-          renderParts(ctx, ['reading']);
+          keepScroll(() => { renderParts(ctx, ['reading']); });
           return;
         }
         store.repliesOpenIds.add(id);
         if (TCO.Extractor?.getPostDetailId?.() === id) {
-          TCO.Runtime?.resync?.();
-          renderParts(ctx, ['reading']);
+          keepScroll(() => {
+            TCO.Runtime?.resync?.();
+            renderParts(ctx, ['reading']);
+          });
           return;
         }
         store.loadingReplyId = id;
         store.openedDetailFromFeed = true;
-        renderParts(ctx, ['reading']);
-        TCO.Extractor?.openPostDetail?.(post);
+        keepScroll(() => {
+          renderParts(ctx, ['reading']);
+          TCO.Extractor?.openPostDetail?.(post);
+        });
         setTimeout(() => {
           if (store.loadingReplyId === id) {
             store.loadingReplyId = null;
-            TCO.Runtime?.resync?.();
-            renderParts(ctx, ['reading']);
+            keepScroll(() => {
+              TCO.Runtime?.resync?.();
+              renderParts(ctx, ['reading']);
+            });
           }
         }, 4200);
       },
@@ -1070,7 +1101,8 @@
         const store = ctx.store;
         const rid = el.dataset.rid;
         if (!rid) return;
-        const res = TCO.Extractor?.expandSubReplies?.(rid);
+        const postId = store.selectedId;
+        const res = preserveReadingScroll(ctx, postId, () => TCO.Extractor?.expandSubReplies?.(rid));
         if (res?.ok) {
           setTimeout(() => TCO.Runtime?.resync?.(), 450);
           setTimeout(() => TCO.Runtime?.resync?.(), 1300);
@@ -1081,14 +1113,16 @@
             store.loadingReplyId = obj.id;
             store.selectedId = obj.id;
             store.postsById.set(obj.id, obj);
-            TCO.Extractor?.openPostDetail?.(obj);
+            preserveReadingScroll(ctx, store.selectedId, () => { TCO.Extractor?.openPostDetail?.(obj); });
           }
         }
       },
 
       'more-replies'(ctx) {
-        TCO.Extractor?.loadMoreReplies?.();
-        ctx.toast?.(ctx.store.t().toasts.loadingReplies);
+        const store = ctx.store;
+        const postId = store.selectedId;
+        preserveReadingScroll(ctx, postId, () => { TCO.Extractor?.loadMoreReplies?.(); });
+        ctx.toast?.(store.t().toasts.loadingReplies);
         setTimeout(() => TCO.Runtime?.resync?.(), 700);
         setTimeout(() => TCO.Runtime?.resync?.(), 1700);
       },

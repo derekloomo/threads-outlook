@@ -1283,6 +1283,12 @@ html.tco-lang-zh .tco-reading.empty::after {
   word-break: break-word;
 }
 
+.tco-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .tco-tag {
   display: inline-flex;
   padding: 2px 9px;
