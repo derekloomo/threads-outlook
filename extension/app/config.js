@@ -1,0 +1,590 @@
+(() => {
+  'use strict';
+
+  const TCO = (window.TCO = window.TCO || {});
+
+  TCO.CACHE_KEY = 'tco-preload-cache';
+
+  TCO.DEFAULT_CONFIG = {
+    enabled: true,
+    blurMedia: true,
+    hoverPeek: true,
+    externalPrefix: true,
+    disguiseTab: true,
+    accountEmail: 'work@company.com',
+    displayName: 'Current User',
+    tabTitle: 'Inbox - Outlook',
+    uiLang: 'en'
+  };
+
+  TCO.AVATAR_PALETTE = [
+    '#0f548c', '#1c5d58', '#4f4685', '#7a3b2e',
+    '#2d6a4f', '#3d5a80', '#6b4c7a', '#2b579a'
+  ];
+
+  TCO.hashColor = (seed) => {
+    const str = String(seed || 'u');
+    let h = 0;
+    for (let i = 0; i < str.length; i++) {
+      h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+    }
+    return TCO.AVATAR_PALETTE[Math.abs(h) % TCO.AVATAR_PALETTE.length];
+  };
+
+  TCO.escapeHtml = (value) =>
+    String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  TCO.linkify = (value) =>
+    TCO.escapeHtml(value).replace(
+      /(https?:\/\/[^\s<]+)/g,
+      '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
+    );
+
+  TCO.formatDuration = (seconds) => {
+    if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+    const whole = Math.floor(seconds);
+    const mins = Math.floor(whole / 60);
+    const secs = String(whole % 60).padStart(2, '0');
+    return `${mins}:${secs}`;
+  };
+
+  TCO.parseCompactCount = (raw) => {
+    if (!raw) return 0;
+    const s = String(raw).replace(/,/g, '').trim();
+    const m = s.match(/^([\d.]+)\s*([KkMm萬千]?)$/);
+    if (!m) return parseInt(s, 10) || 0;
+    const n = parseFloat(m[1]);
+    const u = m[2].toUpperCase();
+    if (u === 'K' || u === '千') return Math.round(n * 1000);
+    if (u === '萬') return Math.round(n * 10000);
+    if (u === 'M') return Math.round(n * 1000000);
+    return Math.round(n);
+  };
+
+  TCO.computeBucket = (timestampMs) => {
+    if (!timestampMs || Number.isNaN(timestampMs)) return 'today';
+    const now = new Date();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (timestampMs >= startToday) return 'today';
+    if (timestampMs >= startToday - 86400000) return 'yesterday';
+    if (timestampMs >= startToday - 6 * 86400000) return 'week';
+    return 'older';
+  };
+
+  TCO.formatTimestamp = (timestampMs, lang, fallback = '') => {
+    if (!timestampMs || Number.isNaN(timestampMs)) {
+      const def = fallback || (lang === 'zh-Hant' ? '剛剛' : 'Just now');
+      return { short: def, full: def };
+    }
+    const d = new Date(timestampMs);
+    const now = new Date();
+    const isToday = d.toDateString() === now.toDateString();
+    const sameYear = d.getFullYear() === now.getFullYear();
+
+    if (lang === 'zh-Hant') {
+      const weekdays = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+      const h = d.getHours();
+      const period = h < 12 ? '上午' : '下午';
+      const hm = `${period} ${String(h % 12 || 12).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      const ymd = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+      const wd = weekdays[d.getDay()];
+      return {
+        short: isToday ? hm : (sameYear ? `${wd} ${hm}` : ymd),
+        full: `${wd} ${ymd} ${hm}`
+      };
+    }
+
+    const timeStr = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    const shortStr = isToday
+      ? timeStr
+      : sameYear
+        ? d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' })
+        : d.toLocaleDateString('en-US', { year: 'numeric', month: 'numeric', day: 'numeric' });
+    const fullStr = d.toLocaleString('en-US', {
+      weekday: 'short',
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit'
+    });
+    return { short: shortStr, full: fullStr };
+  };
+
+  TCO.deriveSubject = (post, cfg) => {
+    if (post.isWorkMock) return post.mockSubject || '';
+    const zh = cfg.uiLang === 'zh-Hant';
+    const lines = String(post.content?.text || '').split('\n').map((s) => s.trim()).filter(Boolean);
+    let base = lines[0] || '';
+    if (!base && post.content?.topicTag) {
+      base = zh ? `${post.content.topicTag} 討論通知` : `${post.content.topicTag} discussion`;
+    }
+    const vidCount = (post.content?.media || []).filter((m) => m.type === 'video').length;
+    const imgCount = (post.content?.media || []).filter((m) => m.type === 'image').length;
+    if (!base && vidCount) base = zh ? `傳送了 ${vidCount} 段影片附件` : `Shared ${vidCount} video attachment(s)`;
+    if (!base && imgCount) base = zh ? `傳送了 ${imgCount} 張圖片附件` : `Shared ${imgCount} image attachment(s)`;
+    if (!base && post.content?.quotedPost) {
+      const qa = post.content.quotedPost.author?.username || 'user';
+      base = zh ? `轉寄：${qa} 的訊息` : `FW: Message from ${qa}`;
+    }
+    if (!base) base = zh ? `來自 ${post.author.username} 的新訊息` : `New message from ${post.author.username}`;
+    const trimmed = base.length > 72 ? `${base.slice(0, 72)}…` : base;
+    if (!cfg.externalPrefix) return trimmed;
+    return `${zh ? '[外部郵件] ' : '[External] '}${trimmed}`;
+  };
+
+  TCO.derivePreview = (post, lang) => {
+    if (post.isWorkMock) return post.mockPreview || '';
+    const zh = lang === 'zh-Hant';
+    const lines = String(post.content?.text || '').split('\n').map((s) => s.trim()).filter(Boolean);
+    const body = lines.slice(1).join(' ') || post.content?.text || '';
+    if (body) return body.slice(0, 120);
+    if (post.content?.quotedPost) {
+      return `FW: ${post.content.quotedPost.author?.username || ''}: ${post.content.quotedPost.content?.text || ''}`.slice(0, 120);
+    }
+    if ((post.content?.media || []).length) {
+      return zh ? '（此郵件包含多媒體附件）' : '(This message contains media attachments)';
+    }
+    return zh ? '點擊以檢視完整內容' : 'Click to view full message';
+  };
+
+  TCO.I18N = {
+    en: {
+      searchPlaceholder: 'Search',
+      clearSearch: 'Clear search',
+      tabs: { file: 'File', home: 'Home', sendReceive: 'Send / Receive', folder: 'Folder', view: 'View', help: 'Help' },
+      ribbon: {
+        grpNew: 'New',
+        newEmail: ['New', 'Email'],
+        newItems: ['New', 'Items'],
+        grpDelete: 'Delete',
+        delete: 'Delete',
+        archive: 'Archive',
+        ignore: 'Ignore / Mark Read',
+        cleanup: 'Clean Up',
+        junk: 'Junk / Filter',
+        grpRespond: 'Respond',
+        reply: 'Reply',
+        replyAll: ['Reply', 'All'],
+        forward: 'Forward',
+        grpQuickSteps: 'Quick Steps',
+        quickSteps: ['Quick', 'Steps'],
+        grpMove: 'Move',
+        move: 'Move',
+        grpTags: 'Tags',
+        unreadRead: ['Unread /', 'Read'],
+        followUp: 'Follow Up',
+        grpFind: 'Find',
+        find: 'Find',
+        grpSpeech: 'Speech',
+        readAloud: ['Read', 'Aloud'],
+        grpLanguage: 'Language',
+        translate: 'Translate',
+        grpPrefs: 'Preferences',
+        workOffline: ['Work', 'Offline'],
+        expandRibbon: 'Expand Ribbon',
+        collapseRibbon: 'Collapse Ribbon'
+      },
+      rail: { mail: 'Mail', calendar: 'Calendar', people: 'People', tasks: 'Tasks (Flagged)', notes: 'Notes (Priority)', more: 'More Apps' },
+      folders: {
+        favorites: 'Favorites',
+        inbox: 'Inbox',
+        dm: 'Direct Messages',
+        sent: 'Sent Items',
+        deleted: 'Deleted Items',
+        drafts: 'Drafts',
+        priority: '01_Priority',
+        attachments: '02_Attachments',
+        trending: '03_Trending Topics',
+        suggested: '04_Suggested Contacts',
+        notices: '00_System Notices',
+        flagged: 'Flagged Items',
+        contacts: 'Contacts',
+        expandPane: 'Expand Folder Pane',
+        collapsePane: 'Collapse Folder Pane'
+      },
+      list: {
+        all: 'All',
+        unread: 'Unread',
+        byDate: 'By Date',
+        byLikes: 'By Likes',
+        byReplies: 'By Replies',
+        syncBtn: 'Send / Receive',
+        filterBtn: 'Filter messages',
+        sortBtn: 'Sort messages',
+        subpageHint: 'Viewing single thread / sub-page',
+        backInbox: 'Back to Inbox',
+        loadMore: 'Load more messages',
+        syncingMore: 'Syncing more messages…',
+        returnInboxMore: 'Return to Inbox to load more',
+        emptyInitial: 'Syncing messages from server…',
+        emptyFolder: 'There are no items to show in this folder.',
+        emptySidebar: 'No items synced yet. Return to Inbox and widen the window.',
+        emptyContacts: 'No contacts synced yet.',
+        emptyDm: 'No direct messages loaded yet.',
+        loadingDm: 'Loading direct messages…',
+        dmHint: 'Keep the browser window at desktop width so Threads loads the conversation list.',
+        refreshDm: 'Refresh Messages',
+        dmSub: 'Direct Message',
+        dmClick: 'Click to view conversation',
+        msgsUnit: 'msgs',
+        following: 'Following'
+      },
+      buckets: { today: 'Today', yesterday: 'Yesterday', week: 'This Week', older: 'Older' },
+      reading: {
+        toLabel: 'To:',
+        summarize: 'Summarize',
+        likes: 'Likes',
+        replies: 'Replies',
+        reposts: 'Reposts',
+        topic: 'Topic',
+        openOriginalTab: 'Open original in new tab ↗',
+        openOriginal: 'Open original ↗',
+        noText: '(No message text)',
+        blockedMsg: (parts) => `Some pictures were blocked (${parts}). Press Space or click to download.`,
+        shownMsg: (parts) => `Attachments shown (${parts}).`,
+        downloadPics: 'Download pictures',
+        hideContent: 'Hide content',
+        lightbox: 'Lightbox',
+        imgUnit: (n) => `${n} image(s)`,
+        vidUnit: (n) => `${n} video(s)`,
+        extraMedia: 'external thumbnails / reply media',
+        viewReplies: (n) => `View replies${n ? ` (${n})` : ''}`,
+        hideReplies: (n) => `Hide replies (${n})`,
+        loadingReplies: 'Loading replies…',
+        noReplies: 'No replies available to display.',
+        loadingRepliesCard: 'Retrieving conversation replies…',
+        loadMoreReplies: 'Load more replies',
+        replyTo: 'Reply to',
+        authorBadge: 'Author',
+        showSubReplies: 'Show replies',
+        forwardedFrom: 'Forwarded from',
+        quotedFallback: '(Quoted message)',
+        imgBadge: (i) => `Image #${i} (Click to show)`,
+        vidBadge: (i) => `Video #${i} (Muted)`,
+        close: 'Close',
+        calendarTitle: (d) => `Today's Calendar — ${d}`,
+        newMessage: 'New Message',
+        saveDraft: 'Save Draft',
+        toField: 'To',
+        ccField: 'Cc',
+        subjField: 'Subject',
+        toPh: 'Enter recipients…',
+        ccPh: 'Optional',
+        subjPh: 'Add a subject',
+        composePh: 'Type your message or work notes here…',
+        loadRelated: 'Load related messages',
+        viewSenderMsgs: 'View messages from sender',
+        addContact: 'Add to Contacts (Follow)',
+        followingCheck: 'Following ✓',
+        trendingSender: 'Trending Digest',
+        suggestedSub: (n) => `Suggested Contact: ${n}`,
+        dmTitle: (n) => `Direct Message — ${n}`,
+        loadOlder: 'Load older',
+        sync: 'Sync',
+        dmMediaBlocked: 'Pictures and media were blocked. Press Space or click to show.',
+        dmMediaShown: 'Media attachments are shown.',
+        showMedia: 'Show media',
+        hideMedia: 'Hide media',
+        dmLoading: 'Loading conversation…',
+        dmEmpty: 'No messages visible in this conversation yet.',
+        you: 'You',
+        unsend: 'Unsend',
+        confirmUnsend: 'Confirm Unsend?',
+        sharedPost: 'Shared post',
+        dmReplyPh: 'Type a reply… (Enter to send, Shift+Enter for new line)',
+        send: 'Send'
+      },
+      status: {
+        items: (n) => `Items: ${n}`,
+        unread: (n) => `Unread: ${n}`,
+        upToDate: 'All folders are up to date.',
+        updating: 'Updating this folder…',
+        connected: 'Connected to: Microsoft Exchange'
+      },
+      menus: {
+        syncAll: 'Send / Receive All Folders',
+        loadMore: 'Load More Messages',
+        switchNative: 'Return to Original Threads',
+        optBlur: 'Blur Images & Videos by Default',
+        optPeek: 'Hover to Peek Blurred Media',
+        optPrefix: 'Show [External] Subject Prefix',
+        optFolders: 'Show Folder Pane',
+        newDraft: 'New E-mail Message (Draft)',
+        nativeCompose: 'Switch to Original Threads Composer',
+        qsSync: 'Sync / Load More Messages',
+        qsBoss: 'Work Offline / Boss Key (Esc)',
+        qsBlur: 'Toggle Media Blur',
+        qsDisable: 'Disable Outlook Mode',
+        fAll: 'All Messages',
+        fUnread: 'Unread Mail',
+        fMedia: 'Has Attachments (Media)',
+        sDate: 'By Date (Default)',
+        sLikes: 'By Popularity (Likes)',
+        sReplies: 'By Replies',
+        shortcuts: 'Keyboard Shortcuts'
+      },
+      modal: {
+        prev: '← Previous',
+        next: 'Next →',
+        closeEsc: 'Close (Esc)',
+        helpTitle: 'Keyboard Shortcuts & Help',
+        kBoss: 'Boss Key (Work Offline / Return)',
+        kNav: 'Previous / Next message',
+        kSpace: 'Reveal or hide images & videos',
+        kLight: 'Previous / Next image in lightbox',
+        kToggle: 'Toggle Classic Outlook Mode globally',
+        gotIt: 'Got it'
+      },
+      toasts: {
+        synced: 'All folders synced',
+        bossOn: 'Work Offline view active (Press Esc to return)',
+        bossOff: 'Returned to live mailbox sync',
+        markedRead: 'Marked as read',
+        markedUnread: 'Marked as unread',
+        allRead: 'All visible items marked as read',
+        deleted: 'Moved to Deleted Items',
+        restored: 'Restored to Inbox',
+        flagged: 'Flagged for follow up',
+        unflagged: 'Flag cleared',
+        liked: 'Like synced to Threads',
+        likeFail: 'Sign in to Threads to interact',
+        reposted: 'Repost triggered on Threads',
+        repostFail: 'Open original post or sign in to Threads',
+        copied: 'Post link copied',
+        draftSaved: 'Draft saved to Drafts folder',
+        loadingOlder: 'Loading older messages…',
+        dmSent: 'Message sent',
+        dmSendFail: 'Could not locate Threads reply box — sync or press Alt+Shift+O',
+        unsending: 'Unsending message…',
+        unsent: 'Message unsent',
+        unsendFail: 'Could not unsend message — sync or press Alt+Shift+O',
+        loadingHome: 'Returning to Inbox…',
+        loadingReplies: 'Loading more replies…',
+        videoMissing: 'Original video is no longer mounted — open original link',
+        videoNoCapture: 'Browser does not support live stream mirroring'
+      }
+    },
+    'zh-Hant': {
+      searchPlaceholder: '搜尋',
+      clearSearch: '清除搜尋',
+      tabs: { file: '檔案', home: '常用', sendReceive: '傳送/接收', folder: '資料夾', view: '檢視', help: '說明' },
+      ribbon: {
+        grpNew: '新增',
+        newEmail: ['新增', '電子郵件'],
+        newItems: ['新增', '項目'],
+        grpDelete: '刪除',
+        delete: '刪除',
+        archive: '封存',
+        ignore: '略過 / 標記已讀',
+        cleanup: '清除',
+        junk: '垃圾郵件 / 篩選',
+        grpRespond: '回應',
+        reply: '回覆',
+        replyAll: ['全部', '回覆'],
+        forward: '轉寄',
+        grpQuickSteps: '快速步驟',
+        quickSteps: ['快速', '步驟'],
+        grpMove: '移動',
+        move: '移動',
+        grpTags: '標記',
+        unreadRead: ['未讀取/', '已讀取'],
+        followUp: '後續追蹤',
+        grpFind: '尋找',
+        find: '尋找',
+        grpSpeech: '語音',
+        readAloud: ['大聲', '朗讀'],
+        grpLanguage: '語言',
+        translate: '翻譯',
+        grpPrefs: '喜好設定',
+        workOffline: ['離線', '工作'],
+        expandRibbon: '展開功能區',
+        collapseRibbon: '摺疊功能區'
+      },
+      rail: { mail: '郵件', calendar: '行事曆', people: '連絡人', tasks: '工作（已標記旗標）', notes: '記事（重點追蹤）', more: '更多應用程式' },
+      folders: {
+        favorites: '我的最愛',
+        inbox: '收件匣',
+        dm: '私人訊息 (DM)',
+        sent: '寄件備份',
+        deleted: '已刪除的項目',
+        drafts: '草稿',
+        priority: '01_重點追蹤',
+        attachments: '02_含附件郵件',
+        trending: '03_最新趨勢話題',
+        suggested: '04_追蹤建議',
+        notices: '00_系統公告',
+        flagged: '已標記旗標',
+        contacts: '聯絡人清單',
+        expandPane: '展開資料夾窗格',
+        collapsePane: '摺疊資料夾窗格'
+      },
+      list: {
+        all: '全部',
+        unread: '未讀取',
+        byDate: '依日期',
+        byLikes: '依讚數',
+        byReplies: '依回覆數',
+        syncBtn: '傳送/接收',
+        filterBtn: '篩選郵件',
+        sortBtn: '排序方式',
+        subpageHint: '目前位於單一討論串／子頁面',
+        backInbox: '返回收件匣',
+        loadMore: '載入更多郵件',
+        syncingMore: '正在同步更多郵件…',
+        returnInboxMore: '返回「收件匣」載入更多',
+        emptyInitial: '正在從伺服器同步郵件中…',
+        emptyFolder: '此資料夾目前沒有可顯示的項目。',
+        emptySidebar: '尚未同步到項目，請返回收件匣並放寬視窗。',
+        emptyContacts: '尚未同步到聯絡人。',
+        emptyDm: '尚未同步到私人訊息清單。',
+        loadingDm: '正在載入私人訊息…',
+        dmHint: '請保持桌面視窗寬度，讓 Threads 載入左側對話清單。',
+        refreshDm: '重新同步私訊',
+        dmSub: '私人訊息',
+        dmClick: '點擊檢視對話內容',
+        msgsUnit: '封',
+        following: '追蹤中'
+      },
+      buckets: { today: '今天', yesterday: '昨天', week: '本週', older: '更早' },
+      reading: {
+        toLabel: '收件者:',
+        summarize: '摘要此電子郵件',
+        likes: '讚數',
+        replies: '回覆',
+        reposts: '轉發',
+        topic: '分類',
+        openOriginalTab: '在新分頁開啟原文 ↗',
+        openOriginal: '開啟原文 ↗',
+        noText: '（此貼文無文字內容）',
+        blockedMsg: (parts) => `已封鎖影像和指令碼（含 ${parts}，按空白鍵或點擊顯示）。`,
+        shownMsg: (parts) => `已顯示附件內容（${parts}）。`,
+        downloadPics: '顯示內容',
+        hideContent: '隱藏內容',
+        lightbox: '燈箱檢視',
+        imgUnit: (n) => `${n} 張圖片`,
+        vidUnit: (n) => `${n} 段影片`,
+        extraMedia: '外部縮圖／回覆附件',
+        viewReplies: (n) => `檢視回覆串${n ? ` (${n} 則)` : ''}`,
+        hideReplies: (n) => `收合回覆串 (${n} 則)`,
+        loadingReplies: '正在載入回覆串…',
+        noReplies: '目前尚無可顯示的回覆內容。',
+        loadingRepliesCard: '正在擷取郵件回覆串…',
+        loadMoreReplies: '載入更多回覆',
+        replyTo: '回覆',
+        authorBadge: '作者',
+        showSubReplies: '顯示回覆',
+        forwardedFrom: '轉寄自',
+        quotedFallback: '（引用內容）',
+        imgBadge: (i) => `圖片附件 #${i}（點擊顯示）`,
+        vidBadge: (i) => `影片附件 #${i}（預設靜音）`,
+        close: '關閉',
+        calendarTitle: (d) => `今日行事曆排程 — ${d}`,
+        newMessage: '新郵件草稿',
+        saveDraft: '儲存草稿',
+        toField: '收件者',
+        ccField: '副本',
+        subjField: '主旨',
+        toPh: '輸入收件者信箱…',
+        ccPh: '選填',
+        subjPh: '新增主旨',
+        composePh: '在此輸入郵件內容或工作筆記…',
+        loadRelated: '載入相關郵件',
+        viewSenderMsgs: '檢視此寄件者的郵件',
+        addContact: '加入連絡人 (追蹤)',
+        followingCheck: '追蹤中 ✓',
+        trendingSender: '趨勢摘要通知',
+        suggestedSub: (n) => `連絡人建議：${n}`,
+        dmTitle: (n) => `私人訊息 — ${n}`,
+        loadOlder: '載入較早訊息',
+        sync: '同步',
+        dmMediaBlocked: '已封鎖對話中的圖片與媒體（按空白鍵或點擊顯示）。',
+        dmMediaShown: '已顯示對話中的圖片／影片附件。',
+        showMedia: '顯示媒體',
+        hideMedia: '隱藏媒體',
+        dmLoading: '正在載入對話內容…',
+        dmEmpty: '目前尚未載入到此對話的訊息。',
+        you: '我',
+        unsend: '收回',
+        confirmUnsend: '確定收回？',
+        sharedPost: '分享的貼文',
+        dmReplyPh: '輸入回覆內容…（Enter 傳送，Shift+Enter 換行）',
+        send: '傳送'
+      },
+      status: {
+        items: (n) => `項目: ${n}`,
+        unread: (n) => `未讀取: ${n}`,
+        upToDate: '所有資料夾均為最新狀態。',
+        updating: '正在更新此資料夾…',
+        connected: '已連線至: Microsoft Exchange'
+      },
+      menus: {
+        syncAll: '傳送 / 接收所有資料夾',
+        loadMore: '載入更多郵件',
+        switchNative: '切換回原版 Threads 介面',
+        optBlur: '預設模糊圖片與影片',
+        optPeek: '滑鼠懸停微預覽圖片',
+        optPrefix: '主旨顯示 [外部郵件] 前綴',
+        optFolders: '顯示左側資料夾窗格',
+        newDraft: '開啟偽裝撰寫草稿（工作筆記）',
+        nativeCompose: '切換至原版 Threads 發文',
+        qsSync: '立即同步 / 載入更多貼文',
+        qsBoss: '離線工作 / 老闆鍵 (Esc)',
+        qsBlur: '切換全部圖片模糊設定',
+        qsDisable: '暫時關閉 Outlook 模式',
+        fAll: '全部郵件',
+        fUnread: '僅顯示未讀取',
+        fMedia: '僅顯示含附件 (圖片/影片)',
+        sDate: '依原始時間順序',
+        sLikes: '依熱門度 (讚數)',
+        sReplies: '依討論度 (回覆數)',
+        shortcuts: '鍵盤快速鍵說明'
+      },
+      modal: {
+        prev: '← 上一張',
+        next: '下一張 →',
+        closeEsc: '關閉 (Esc)',
+        helpTitle: '鍵盤快速鍵與操作說明',
+        kBoss: '老闆鍵（切換為模擬工作郵件 / 返回）',
+        kNav: '上一封 / 下一封郵件',
+        kSpace: '顯示或隱藏目前郵件的圖片與影片',
+        kLight: '燈箱內切換上下張圖片',
+        kToggle: '全站開關 Outlook 模式',
+        gotIt: '知道了'
+      },
+      toasts: {
+        synced: '已同步最新郵件',
+        bossOn: '已切換至離線工作檢視（按 Esc 返回）',
+        bossOff: '已返回郵件同步檢視',
+        markedRead: '已標記為已讀取',
+        markedUnread: '已標記為未讀取',
+        allRead: '已將目前清單全部標記為已讀取',
+        deleted: '已移至「已刪除的項目」',
+        restored: '已還原至收件匣',
+        flagged: '已加上後續追蹤旗標',
+        unflagged: '已取消旗標',
+        liked: '已同步讚狀態至 Threads',
+        likeFail: '請確認已在 Threads 登入後再互動',
+        reposted: '已觸發 Threads 轉發',
+        repostFail: '請先開啟原始貼文或登入 Threads',
+        copied: '已複製貼文連結',
+        draftSaved: '已將草稿儲存至「草稿」資料夾',
+        loadingOlder: '正在載入較早訊息…',
+        dmSent: '已傳送私人訊息',
+        dmSendFail: '找不到原始回覆輸入框，請重新同步或按 Alt+Shift+O',
+        unsending: '正在收回訊息…',
+        unsent: '已收回訊息',
+        unsendFail: '無法收回此訊息，請重新同步或按 Alt+Shift+O',
+        loadingHome: '正在返回收件匣…',
+        loadingReplies: '正在載入更多回覆…',
+        videoMissing: '原始影片已不在目前頁面，請點擊原文觀看',
+        videoNoCapture: '瀏覽器不支援串流鏡像播放'
+      }
+    }
+  };
+})();

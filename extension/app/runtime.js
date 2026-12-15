@@ -1,0 +1,270 @@
+(() => {
+  'use strict';
+
+  const TCO = (window.TCO = window.TCO || {});
+
+  const FAVICON_URI =
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='9' y='5' width='20' height='22' rx='2' fill='%2328a8ea'/%3E%3Cpath d='M9 11l10 7 10-7v14a2 2 0 0 1-2 2H11a2 2 0 0 1-2-2V11z' fill='%231490df'/%3E%3Crect x='2' y='7' width='18' height='18' rx='2.5' fill='%230f6cbd'/%3E%3Ccircle cx='11' cy='16' r='4.8' fill='none' stroke='%23ffffff' stroke-width='2.6'/%3E%3C/svg%3E";
+  const STOCK_TITLES = new Set(['Inbox - Outlook', '收件匣 - Outlook', '郵件 - Outlook']);
+
+  let config = { ...TCO.DEFAULT_CONFIG };
+  let view = null;
+  let bodyObs = null;
+  let headObs = null;
+  let pollTimer = null;
+  let origTitle = document.title;
+  let origIcons = [];
+  let lastHref = location.href;
+
+  const hasSyncStorage = () => typeof chrome !== 'undefined' && Boolean(chrome.storage?.sync);
+
+  function readConfig() {
+    return new Promise((resolve) => {
+      if (!hasSyncStorage()) {
+        resolve({ ...TCO.DEFAULT_CONFIG });
+        return;
+      }
+      chrome.storage.sync.get(Object.keys(TCO.DEFAULT_CONFIG), (saved) => {
+        resolve({ ...TCO.DEFAULT_CONFIG, ...(saved || {}) });
+      });
+    });
+  }
+
+  function computedTabTitle() {
+    const raw = config.tabTitle || TCO.DEFAULT_CONFIG.tabTitle;
+    if (STOCK_TITLES.has(raw)) {
+      const acct = config.accountEmail || TCO.DEFAULT_CONFIG.accountEmail;
+      return config.uiLang === 'zh-Hant' ? `收件匣 - ${acct} - Outlook` : `Inbox - ${acct} - Outlook`;
+    }
+    return raw;
+  }
+
+  function syncPreloadCache() {
+    try {
+      localStorage.setItem(
+        TCO.CACHE_KEY,
+        JSON.stringify({
+          enabled: Boolean(config.enabled),
+          disguiseTab: Boolean(config.disguiseTab),
+          tabTitle: computedTabTitle(),
+          uiLang: config.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en'
+        })
+      );
+    } catch (_) {}
+  }
+
+  function persistConfig(patch) {
+    config = { ...config, ...patch };
+    if (hasSyncStorage()) chrome.storage.sync.set(patch);
+    syncPreloadCache();
+  }
+
+  function applyRootClasses(active) {
+    const html = document.documentElement;
+    html.classList.toggle('tco-ready', Boolean(active));
+    html.classList.toggle('tco-lang-zh', Boolean(active) && config.uiLang === 'zh-Hant');
+    if (active) html.classList.remove('tco-boot');
+  }
+
+  function enforceTabIdentity() {
+    const title = computedTabTitle();
+    if (document.title !== title) {
+      if (!origTitle || origTitle === title) origTitle = 'Threads';
+      document.title = title;
+    }
+
+    const icons = Array.from(document.querySelectorAll('link[rel*="icon"]'));
+    for (const el of icons) {
+      const href = el.getAttribute('href');
+      if (href === FAVICON_URI) continue;
+      if (el.dataset.tcoInjected !== '1' && !origIcons.some((o) => o.el === el)) {
+        origIcons.push({ el, href });
+      }
+      el.setAttribute('href', FAVICON_URI);
+    }
+    if (!icons.length && document.head) {
+      const link = document.createElement('link');
+      link.rel = 'icon';
+      link.href = FAVICON_URI;
+      link.dataset.tcoInjected = '1';
+      document.head.appendChild(link);
+    }
+  }
+
+  function syncTabIdentity(active) {
+    const shouldMask = Boolean(active) && Boolean(config.disguiseTab);
+    if (shouldMask) {
+      enforceTabIdentity();
+      if (!headObs && document.head) {
+        headObs = new MutationObserver(() => {
+          if (config.enabled && config.disguiseTab) enforceTabIdentity();
+        });
+        headObs.observe(document.head, { childList: true, characterData: true, subtree: true });
+      }
+      return;
+    }
+
+    if (headObs) {
+      headObs.disconnect();
+      headObs = null;
+    }
+    if (origTitle && document.title === computedTabTitle()) {
+      document.title = origTitle;
+    }
+    origIcons.forEach(({ el, href }) => {
+      if (el && href) el.setAttribute('href', href);
+    });
+    document.querySelectorAll('link[data-tco-injected="1"]').forEach((el) => el.remove());
+  }
+
+  function scheduleSync(delayMs = 200) {
+    if (!config.enabled || !view) return;
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(() => {
+      if (!config.enabled || !view || !TCO.Extractor) return;
+      view.ingestSnapshot(TCO.Extractor.snapshotPage());
+    }, delayMs);
+  }
+
+  function startBodyWatch() {
+    if (bodyObs) return;
+    bodyObs = new MutationObserver((records) => {
+      if (!config.enabled) return;
+      if (view && (!view.root || !document.contains(view.root))) {
+        view.root = null;
+        view.mount();
+      }
+      for (const m of records) {
+        if (m.target?.closest?.('#tco-app-root')) continue;
+        if (m.addedNodes.length || m.removedNodes.length) {
+          scheduleSync(400);
+          break;
+        }
+      }
+    });
+    bodyObs.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function stopBodyWatch() {
+    if (bodyObs) {
+      bodyObs.disconnect();
+      bodyObs = null;
+    }
+    clearTimeout(pollTimer);
+  }
+
+  function enable() {
+    applyRootClasses(true);
+    if (!view) {
+      view = new TCO.MailboxView(config);
+    } else {
+      view.applyConfig(config);
+    }
+    view.mount();
+    syncTabIdentity(true);
+    startBodyWatch();
+    scheduleSync(60);
+    setTimeout(() => scheduleSync(0), 900);
+    setTimeout(() => scheduleSync(0), 2200);
+  }
+
+  function disable() {
+    document.documentElement.classList.remove('tco-ready', 'tco-boot', 'tco-lang-zh');
+    stopBodyWatch();
+    if (view) view.unmount();
+    syncTabIdentity(false);
+  }
+
+  function applyPatch(patch) {
+    const wasOn = config.enabled;
+    config = { ...config, ...patch };
+    syncPreloadCache();
+
+    if (config.enabled) {
+      if (!wasOn || !document.documentElement.classList.contains('tco-ready')) {
+        enable();
+      } else {
+        applyRootClasses(true);
+        view?.applyConfig(config);
+        syncTabIdentity(true);
+      }
+    } else if (wasOn || document.documentElement.classList.contains('tco-ready')) {
+      disable();
+    }
+  }
+
+  setInterval(() => {
+    if (location.href !== lastHref) {
+      lastHref = location.href;
+      if (config.enabled) {
+        scheduleSync(420);
+        setTimeout(() => scheduleSync(0), 1400);
+      }
+    }
+  }, 500);
+
+  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
+    chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+      if (!msg) return;
+      if (msg.type === 'TCO_PATCH_CONFIG') {
+        applyPatch(msg.patch || {});
+        reply?.({ ok: true });
+      } else if (msg.type === 'TCO_TOGGLE_WORK_VIEW') {
+        if (!config.enabled) {
+          persistConfig({ enabled: true });
+          enable();
+        }
+        view?.toggleWorkMode();
+        reply?.({ ok: true, workMode: Boolean(view?.workMode) });
+      } else if (msg.type === 'TCO_GET_STATE') {
+        reply?.({
+          enabled: config.enabled,
+          workMode: Boolean(view?.workMode),
+          itemCount: view?.feedOrder?.length || 0
+        });
+      }
+    });
+  }
+
+  if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'sync') return;
+      const patch = {};
+      for (const [k, v] of Object.entries(changes)) patch[k] = v.newValue;
+      applyPatch(patch);
+    });
+  }
+
+  TCO.Runtime = {
+    setEnabled(flag) {
+      persistConfig({ enabled: Boolean(flag) });
+      applyPatch({ enabled: Boolean(flag) });
+    },
+    setOption(key, value) {
+      persistConfig({ [key]: value });
+      applyPatch({ [key]: value });
+    },
+    resync() {
+      scheduleSync(30);
+    },
+    getView() {
+      return view;
+    }
+  };
+
+  async function boot() {
+    config = await readConfig();
+    syncPreloadCache();
+    if (config.enabled) {
+      enable();
+    } else {
+      document.documentElement.classList.remove('tco-boot', 'tco-lang-zh');
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot, { once: true });
+  } else {
+    boot();
+  }
+})();

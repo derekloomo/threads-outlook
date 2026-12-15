@@ -1,0 +1,77 @@
+{
+  "manifest_version": 3,
+  "name": "Threads Classic Outlook",
+  "short_name": "Threads Outlook",
+  "version": "1.0.0",
+  "description": "Transforms Threads into a Classic Microsoft 365 Desktop Outlook (Win11 Fluent Light) workspace with Direct Messages and bilingual UI.",
+  "icons": {
+    "16": "assets/icon-16.png",
+    "48": "assets/icon-48.png",
+    "128": "assets/icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Threads Classic Outlook",
+    "default_icon": {
+      "16": "assets/icon-16.png",
+      "48": "assets/icon-48.png",
+      "128": "assets/icon-128.png"
+    }
+  },
+  "permissions": [
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://www.threads.com/*",
+    "https://threads.com/*",
+    "https://www.threads.net/*",
+    "https://threads.net/*"
+  ],
+  "background": {
+    "service_worker": "app/worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.threads.com/*",
+        "https://threads.com/*",
+        "https://www.threads.net/*",
+        "https://threads.net/*"
+      ],
+      "css": [
+        "app/styles.css"
+      ],
+      "js": [
+        "app/preload.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.threads.com/*",
+        "https://threads.com/*",
+        "https://www.threads.net/*",
+        "https://threads.net/*"
+      ],
+      "js": [
+        "app/config.js",
+        "app/schema.js",
+        "app/workspace-data.js",
+        "app/extractor.js",
+        "app/renderer.js",
+        "app/runtime.js"
+      ],
+      "run_at": "document_end"
+    }
+  ],
+  "commands": {
+    "toggle-mailbox-view": {
+      "suggested_key": {
+        "default": "Alt+Shift+O",
+        "mac": "MacCtrl+Shift+O"
+      },
+      "description": "Toggle Classic Outlook mailbox overlay on Threads tabs"
+    }
+  }
+}

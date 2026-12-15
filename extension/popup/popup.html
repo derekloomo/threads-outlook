@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Threads Classic Outlook</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">
+      <img class="brand-icon" src="../assets/icon-48.png" alt="Outlook">
+      <div class="brand-text">
+        <h1 class="brand-title" data-i18n="appTitle">Threads Classic Outlook</h1>
+        <p class="brand-sub" data-i18n="appSubtitle">Microsoft 365 Desktop · Win11 Fluent</p>
+      </div>
+    </div>
+    <label class="switch" aria-label="Enable Classic Outlook">
+      <input type="checkbox" id="opt-enabled">
+      <span class="switch-track"><span class="switch-thumb"></span></span>
+    </label>
+  </header>
+
+  <main class="content">
+    <section class="status-strip" id="status-strip">
+      <span class="status-dot" id="status-dot"></span>
+      <span class="status-text" id="status-text">Ready</span>
+      <span class="status-badge" id="status-badge"></span>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span class="card-label" data-i18n="langSection">Display Language</span>
+      </div>
+      <div class="segmented" role="group" aria-label="Language">
+        <button type="button" class="seg-btn" data-lang="en">English</button>
+        <button type="button" class="seg-btn" data-lang="zh-Hant">繁體中文</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span class="card-label" data-i18n="privacySection">Privacy &amp; Display</span>
+      </div>
+      <label class="check-row">
+        <input type="checkbox" id="opt-blur">
+        <span class="check-label" data-i18n="blurMedia">Blur images &amp; videos by default</span>
+      </label>
+      <label class="check-row">
+        <input type="checkbox" id="opt-peek">
+        <span class="check-label" data-i18n="hoverPeek">Reveal blurred media on hover</span>
+      </label>
+      <label class="check-row">
+        <input type="checkbox" id="opt-ext">
+        <span class="check-label" data-i18n="externalPrefix">Prefix subjects with [EXT]</span>
+      </label>
+      <label class="check-row">
+        <input type="checkbox" id="opt-tab">
+        <span class="check-label" data-i18n="disguiseTab">Disguise browser tab title &amp; icon</span>
+      </label>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span class="card-label" data-i18n="identitySection">Mailbox Identity</span>
+      </div>
+      <div class="field">
+        <label for="opt-email" data-i18n="accountEmail">Account Email</label>
+        <input type="text" id="opt-email" autocomplete="off" spellcheck="false" placeholder="work@company.com">
+      </div>
+      <div class="field">
+        <label for="opt-name" data-i18n="displayName">Display Name</label>
+        <input type="text" id="opt-name" autocomplete="off" spellcheck="false" placeholder="Current User">
+      </div>
+      <div class="field">
+        <label for="opt-title" data-i18n="tabTitle">Custom Tab Title</label>
+        <input type="text" id="opt-title" autocomplete="off" spellcheck="false" placeholder="Inbox - Outlook">
+      </div>
+    </section>
+
+    <div class="actions">
+      <button type="button" class="btn-primary" id="btn-work-mode" data-i18n="workModeBtn">
+        Switch to Work View (Esc)
+      </button>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <span class="shortcut-hint" data-i18n="shortcutHint">Shortcut: Alt+Shift+O</span>
+    <span class="version-tag" id="version-tag">v1.0.0</span>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

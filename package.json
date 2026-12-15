@@ -1,0 +1,23 @@
+{
+  "name": "threads-outlook",
+  "version": "1.0.0",
+  "description": "Transforms Threads into a Classic Microsoft 365 Desktop Outlook (Win11 Fluent Light) workspace with Direct Messages and bilingual UI.",
+  "private": false,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/derekloomo/threads-outlook.git"
+  },
+  "scripts": {
+    "check": "node tools/verify.mjs",
+    "build": "node tools/pack.mjs",
+    "sync-version": "node tools/sync-version.mjs",
+    "bump:patch": "npm version patch --no-git-tag-version && node tools/sync-version.mjs",
+    "bump:minor": "npm version minor --no-git-tag-version && node tools/sync-version.mjs",
+    "bump:major": "npm version major --no-git-tag-version && node tools/sync-version.mjs"
+  }
+}
