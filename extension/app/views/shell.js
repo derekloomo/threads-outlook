@@ -123,6 +123,7 @@
     }
 
     wireEvents() {
+      if (!this.root) return;
       const searchEl = this.root.querySelector('.tco-search-input');
       const clearEl = this.root.querySelector('.tco-search-clear');
       if (searchEl) {
@@ -134,7 +135,7 @@
       }
 
       this.root.addEventListener('click', (e) => {
-        const target = e.target.closest('[data-act]');
+        const target = e.target?.closest?.('[data-act]');
         if (!target) return;
         this.dispatchAction(target.dataset.act, target, e);
       });
@@ -314,7 +315,12 @@
 
       if (snap.pageType === 'dm') {
         const dmView = TCO.ViewRegistry.get('dm');
-        const res = dmView?.ingest?.(snap, ctx) || { listDirty: false, readingDirty: false };
+        let res = { listDirty: false, readingDirty: false };
+        try {
+          res = dmView?.ingest?.(snap, ctx) || res;
+        } catch (err) {
+          console.warn('[TCO] ingestSnapshot error:', err);
+        }
         store.lastPageType = snap.pageType;
 
         let listDirty = Boolean(res.listDirty);
@@ -339,8 +345,14 @@
 
       const feedView = TCO.ViewRegistry.get('feed');
       const sidebarView = TCO.ViewRegistry.get('sidebar');
-      const feedRes = feedView?.ingest?.(snap, ctx) || { listDirty: false, readingDirty: false };
-      const sideRes = sidebarView?.ingest?.(snap, ctx) || { listDirty: false, readingDirty: false };
+      let feedRes = { listDirty: false, readingDirty: false };
+      let sideRes = { listDirty: false, readingDirty: false };
+      try {
+        feedRes = feedView?.ingest?.(snap, ctx) || feedRes;
+        sideRes = sidebarView?.ingest?.(snap, ctx) || sideRes;
+      } catch (err) {
+        console.warn('[TCO] ingestSnapshot error:', err);
+      }
       store.lastPageType = snap.pageType;
 
       const activeId = this.activeViewId();

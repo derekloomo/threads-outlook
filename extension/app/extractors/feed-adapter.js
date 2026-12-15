@@ -294,7 +294,8 @@
 
     const id = postMatch?.[2] || `post-${username}-${(container.innerText || '').slice(0, 32).replace(/\W+/g, '')}`;
     const origin = /^https?:$/i.test(location.protocol) ? location.origin : 'https://www.threads.com';
-    const url = postHref ? new URL(postHref, origin).href : `${origin}/@${username}`;
+    const parsedUrl = postHref ? U.safeParseUrl(postHref, origin) : null;
+    const url = parsedUrl ? parsedUrl.href : `${origin}/@${username}`;
 
     const avatarUrl =
       links

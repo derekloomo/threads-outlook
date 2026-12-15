@@ -12,6 +12,8 @@
   let bodyObs = null;
   let headObs = null;
   let pollTimer = null;
+  let hrefTimer = null;
+  const pendingSyncTimers = new Set();
   let origTitle = document.title;
   let origIcons = [];
   let lastHref = location.href;
@@ -25,6 +27,11 @@
         return;
       }
       chrome.storage.sync.get(Object.keys(TCO.DEFAULT_CONFIG), (saved) => {
+        if (chrome.runtime?.lastError) {
+          console.warn('[TCO] readConfig failed:', chrome.runtime.lastError);
+          resolve({ ...TCO.DEFAULT_CONFIG });
+          return;
+        }
         resolve({ ...TCO.DEFAULT_CONFIG, ...(saved || {}) });
       });
     });
@@ -54,8 +61,20 @@
   }
 
   function persistConfig(patch) {
-    config = { ...config, ...patch };
-    if (hasSyncStorage()) chrome.storage.sync.set(patch);
+    if (hasSyncStorage()) {
+      try {
+        const maybePromise = chrome.storage.sync.set(patch, () => {
+          if (chrome.runtime?.lastError) {
+            console.warn('[TCO] persistConfig failed:', chrome.runtime.lastError);
+          }
+        });
+        if (maybePromise && typeof maybePromise.catch === 'function') {
+          maybePromise.catch((err) => console.warn('[TCO] persistConfig failed:', err));
+        }
+      } catch (err) {
+        console.warn('[TCO] persistConfig failed:', err);
+      }
+    }
     syncPreloadCache();
   }
 
@@ -121,25 +140,70 @@
     if (!config.enabled || !view) return;
     clearTimeout(pollTimer);
     pollTimer = setTimeout(() => {
+      pollTimer = null;
       if (!config.enabled || !view || !TCO.Extractor) return;
-      view.ingestSnapshot(TCO.Extractor.snapshotPage());
+      try {
+        view.ingestSnapshot(TCO.Extractor.snapshotPage());
+      } catch (err) {
+        console.warn('[TCO] runtime error:', err);
+      }
     }, delayMs);
+  }
+
+  function scheduleDelayedSync(delayMs) {
+    const id = setTimeout(() => {
+      pendingSyncTimers.delete(id);
+      scheduleSync(0);
+    }, delayMs);
+    pendingSyncTimers.add(id);
+    return id;
+  }
+
+  function clearDelayedSyncs() {
+    for (const id of pendingSyncTimers) {
+      clearTimeout(id);
+    }
+    pendingSyncTimers.clear();
+  }
+
+  function startHrefWatch() {
+    if (hrefTimer) return;
+    lastHref = location.href;
+    hrefTimer = setInterval(() => {
+      if (!config.enabled) return;
+      if (location.href !== lastHref) {
+        lastHref = location.href;
+        scheduleSync(420);
+        scheduleDelayedSync(1400);
+      }
+    }, 500);
+  }
+
+  function stopHrefWatch() {
+    if (hrefTimer) {
+      clearInterval(hrefTimer);
+      hrefTimer = null;
+    }
   }
 
   function startBodyWatch() {
     if (bodyObs) return;
     bodyObs = new MutationObserver((records) => {
-      if (!config.enabled) return;
-      if (view && (!view.root || !document.contains(view.root))) {
-        view.root = null;
-        view.mount();
-      }
-      for (const m of records) {
-        if (m.target?.closest?.('#tco-app-root')) continue;
-        if (m.addedNodes.length || m.removedNodes.length) {
-          scheduleSync(400);
-          break;
+      try {
+        if (!config.enabled) return;
+        if (view && (!view.root || !document.contains(view.root))) {
+          view.unmount();
+          view.mount();
         }
+        for (const m of records) {
+          if (m.target?.closest?.('#tco-app-root')) continue;
+          if (m.addedNodes.length || m.removedNodes.length) {
+            scheduleSync(400);
+            break;
+          }
+        }
+      } catch (err) {
+        console.warn('[TCO] runtime error:', err);
       }
     });
     bodyObs.observe(document.body, { childList: true, subtree: true });
@@ -151,6 +215,7 @@
       bodyObs = null;
     }
     clearTimeout(pollTimer);
+    pollTimer = null;
   }
 
   function enable() {
@@ -163,19 +228,26 @@
     view.mount();
     syncTabIdentity(true);
     startBodyWatch();
+    startHrefWatch();
     scheduleSync(60);
-    setTimeout(() => scheduleSync(0), 900);
-    setTimeout(() => scheduleSync(0), 2200);
+    scheduleDelayedSync(900);
+    scheduleDelayedSync(2200);
   }
 
   function disable() {
     document.documentElement.classList.remove('tco-ready', 'tco-boot', 'tco-lang-zh');
     stopBodyWatch();
+    stopHrefWatch();
+    clearDelayedSyncs();
     if (view) view.unmount();
     syncTabIdentity(false);
   }
 
   function applyPatch(patch) {
+    if (!patch || typeof patch !== 'object') return;
+    const keys = Object.keys(patch);
+    if (!keys.length || !keys.some((k) => config[k] !== patch[k])) return;
+
     const wasOn = config.enabled;
     config = { ...config, ...patch };
     syncPreloadCache();
@@ -192,16 +264,6 @@
       disable();
     }
   }
-
-  setInterval(() => {
-    if (location.href !== lastHref) {
-      lastHref = location.href;
-      if (config.enabled) {
-        scheduleSync(420);
-        setTimeout(() => scheduleSync(0), 1400);
-      }
-    }
-  }, 500);
 
   if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
     chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
@@ -229,12 +291,14 @@
 
   TCO.Runtime = {
     setEnabled(flag) {
-      persistConfig({ enabled: Boolean(flag) });
-      applyPatch({ enabled: Boolean(flag) });
+      const patch = { enabled: Boolean(flag) };
+      applyPatch(patch);
+      persistConfig(patch);
     },
     setOption(key, value) {
-      persistConfig({ [key]: value });
-      applyPatch({ [key]: value });
+      const patch = { [key]: value };
+      applyPatch(patch);
+      persistConfig(patch);
     },
     resync() {
       scheduleSync(30);
@@ -245,11 +309,16 @@
   };
 
   async function boot() {
-    config = await readConfig();
-    syncPreloadCache();
-    if (config.enabled) {
-      enable();
-    } else {
+    try {
+      config = await readConfig();
+      syncPreloadCache();
+      if (config.enabled) {
+        enable();
+      } else {
+        document.documentElement.classList.remove('tco-boot', 'tco-lang-zh');
+      }
+    } catch (err) {
+      console.warn('[TCO] runtime error:', err);
       document.documentElement.classList.remove('tco-boot', 'tco-lang-zh');
     }
   }

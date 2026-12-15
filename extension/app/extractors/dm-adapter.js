@@ -98,9 +98,12 @@
     const seen = new Set();
 
     for (const a of els) {
-      const m = (a.getAttribute('href') || '').match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+      const rawHref = a.getAttribute('href') || '';
+      const m = rawHref.match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
       if (!m) continue;
-      const url = new URL(a.getAttribute('href'), origin).href;
+      const parsedUrl = U.safeParseUrl(rawHref, origin);
+      if (!parsedUrl) continue;
+      const url = parsedUrl.href;
       if (seen.has(url)) continue;
       seen.add(url);
 
@@ -376,74 +379,120 @@
     if (!box) return { ok: false, reason: 'no-input' };
 
     sendLocked = true;
-    setTimeout(() => { sendLocked = false; }, 450);
+    let released = false;
+    let lockTimer = null;
+    const unlock = () => {
+      if (released) return;
+      released = true;
+      if (lockTimer) {
+        clearTimeout(lockTimer);
+        lockTimer = null;
+      }
+      sendLocked = false;
+    };
+    lockTimer = setTimeout(unlock, 450);
 
+    let scheduled = false;
     try {
       setTimeout(() => {
-        if (!document.contains(box)) return;
-        box.focus();
-        const sel = window.getSelection();
-        if (sel) {
-          const range = document.createRange();
-          range.selectNodeContents(box);
-          sel.removeAllRanges();
-          sel.addRange(range);
-        }
-
-        try { document.execCommand('insertText', false, clean); } catch (_) {}
-
-        const submit = () => {
-          if (!document.contains(box) || !(box.textContent || '').trim()) return;
-          const br = box.getBoundingClientRect();
-          const sendBtn = Array.from(document.querySelectorAll('button, [role="button"]'))
-            .filter((b) => !isForeign(b) && !b.closest('[hidden]'))
-            .find((b) => {
-              const r = b.getBoundingClientRect();
-              if (!r.width || !r.height || Math.abs(r.top - br.top) > 60) return false;
-              const lbl = controlLabel(b);
-              const txt = (b.innerText || b.textContent || '').trim();
-              return /^(Send|傳送|發送)$/i.test(lbl) || /^(Send|傳送|發送)$/i.test(txt);
-            });
-
-          if (sendBtn && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') {
-            sendBtn.click();
-          } else {
-            box.dispatchEvent(new KeyboardEvent('keydown', {
-              key: 'Enter',
-              code: 'Enter',
-              keyCode: 13,
-              which: 13,
-              bubbles: true,
-              cancelable: true
-            }));
-          }
-
-          setTimeout(() => {
-            try { box.blur(); } catch (_) {}
-            scrollDmLatest();
-          }, 60);
-        };
-
-        // Wait for Lexical async DOM reconciliation before checking fallback paste.
-        setTimeout(() => {
+        let handedOff = false;
+        try {
           if (!document.contains(box)) return;
-          if (!(box.textContent || '').trim()) {
-            try {
-              const dt = new DataTransfer();
-              dt.setData('text/plain', clean);
-              box.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
-            } catch (_) {}
-            setTimeout(submit, 60);
-          } else {
-            submit();
+          box.focus();
+          const sel = window.getSelection();
+          if (sel) {
+            const range = document.createRange();
+            range.selectNodeContents(box);
+            sel.removeAllRanges();
+            sel.addRange(range);
           }
-        }, 55);
+
+          try { document.execCommand('insertText', false, clean); } catch (_) {}
+
+          const submit = () => {
+            let blurScheduled = false;
+            try {
+              if (!document.contains(box) || !(box.textContent || '').trim()) return;
+              const br = box.getBoundingClientRect();
+              const sendBtn = Array.from(document.querySelectorAll('button, [role="button"]'))
+                .filter((b) => !isForeign(b) && !b.closest('[hidden]'))
+                .find((b) => {
+                  const r = b.getBoundingClientRect();
+                  if (!r.width || !r.height || Math.abs(r.top - br.top) > 60) return false;
+                  const lbl = controlLabel(b);
+                  const txt = (b.innerText || b.textContent || '').trim();
+                  return /^(Send|傳送|發送)$/i.test(lbl) || /^(Send|傳送|發送)$/i.test(txt);
+                });
+
+              if (sendBtn && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') {
+                sendBtn.click();
+              } else {
+                box.dispatchEvent(new KeyboardEvent('keydown', {
+                  key: 'Enter',
+                  code: 'Enter',
+                  keyCode: 13,
+                  which: 13,
+                  bubbles: true,
+                  cancelable: true
+                }));
+              }
+
+              setTimeout(() => {
+                try {
+                  try { box.blur(); } catch (_) {}
+                  scrollDmLatest();
+                } catch (err) {
+                  console.warn('[TCO] sendDm error:', err);
+                } finally {
+                  unlock();
+                }
+              }, 60);
+              blurScheduled = true;
+            } catch (err) {
+              console.warn('[TCO] sendDm error:', err);
+            } finally {
+              if (!blurScheduled) unlock();
+            }
+          };
+
+          // Wait for Lexical async DOM reconciliation before checking fallback paste.
+          setTimeout(() => {
+            let pasteHandedOff = false;
+            try {
+              if (!document.contains(box)) return;
+              if (!(box.textContent || '').trim()) {
+                try {
+                  const dt = new DataTransfer();
+                  dt.setData('text/plain', clean);
+                  box.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+                } catch (_) {}
+                setTimeout(submit, 60);
+                pasteHandedOff = true;
+              } else {
+                pasteHandedOff = true;
+                submit();
+              }
+            } catch (err) {
+              console.warn('[TCO] sendDm error:', err);
+            } finally {
+              if (!pasteHandedOff) unlock();
+            }
+          }, 55);
+          handedOff = true;
+        } catch (err) {
+          console.warn('[TCO] sendDm error:', err);
+        } finally {
+          if (!handedOff) unlock();
+        }
       }, 25);
+      scheduled = true;
 
       return { ok: true };
-    } catch (_) {
-      sendLocked = false;
-      return { ok: false, reason: 'error' };
+    } catch (err) {
+      console.warn('[TCO] sendDm error:', err);
+      return { ok: false, reason: 'exception' };
+    } finally {
+      if (!scheduled) unlock();
     }
   }
 
@@ -487,25 +536,40 @@
       return Promise.resolve({ ok: false, reason: 'click-failed' });
     }
 
-    return poll(() => pickControl(document, UNSEND_PAT, row), 750, 60).then((item) => {
-      if (!item) {
-        try { moreBtn.click(); } catch (_) {}
-        return { ok: false, reason: 'no-unsend' };
-      }
-      item.click();
-      return poll(() => {
-        const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'))
-          .filter((d) => !isForeign(d) && !d.closest('[hidden]'));
-        for (const d of dialogs) {
-          const btn = pickControl(d, UNSEND_PAT, null) || pickControl(d, CONFIRM_PAT, null);
-          if (btn) return btn;
+    return poll(() => pickControl(document, UNSEND_PAT, row), 750, 60)
+      .then((item) => {
+        try {
+          if (!item) {
+            try { moreBtn.click(); } catch (_) {}
+            return { ok: false, reason: 'no-unsend' };
+          }
+          item.click();
+          return poll(() => {
+            const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'))
+              .filter((d) => !isForeign(d) && !d.closest('[hidden]'));
+            for (const d of dialogs) {
+              const btn = pickControl(d, UNSEND_PAT, null) || pickControl(d, CONFIRM_PAT, null);
+              if (btn) return btn;
+            }
+            return null;
+          }, 650, 75).then((confirmBtn) => {
+            try {
+              if (confirmBtn) confirmBtn.click();
+              return { ok: true };
+            } catch (err) {
+              console.warn('[TCO] unsendDm error:', err);
+              return { ok: false, reason: 'exception' };
+            }
+          });
+        } catch (err) {
+          console.warn('[TCO] unsendDm error:', err);
+          return { ok: false, reason: 'exception' };
         }
-        return null;
-      }, 650, 75).then((confirmBtn) => {
-        if (confirmBtn) confirmBtn.click();
-        return { ok: true };
+      })
+      .catch((err) => {
+        console.warn('[TCO] unsendDm error:', err);
+        return { ok: false, reason: 'exception' };
       });
-    });
   }
 
   TCO.DmAdapter = {

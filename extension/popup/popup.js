@@ -134,31 +134,35 @@
 
   async function broadcastPatch(patch) {
     state = { ...state, ...patch };
-    await chrome.storage.sync.set(patch);
-    const tabs = await chrome.tabs.query({ url: THREADS_PATTERNS });
-    await Promise.all(
-      tabs.map((tab) =>
-        tab.id
-          ? chrome.tabs.sendMessage(tab.id, { type: 'TCO_PATCH_CONFIG', patch }).catch(() => {})
-          : Promise.resolve()
-      )
-    );
+    try {
+      await chrome.storage.sync.set(patch);
+      const tabs = await chrome.tabs.query({ url: THREADS_PATTERNS });
+      await Promise.all(
+        tabs.map((tab) =>
+          tab.id
+            ? chrome.tabs.sendMessage(tab.id, { type: 'TCO_PATCH_CONFIG', patch }).catch(() => {})
+            : Promise.resolve()
+        )
+      );
+    } catch (err) {
+      console.warn('[TCO popup]', err);
+    }
   }
 
   async function probeActiveTab() {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const isThreads =
-      tab?.id &&
-      typeof tab.url === 'string' &&
-      /^https:\/\/(www\.)?threads\.(com|net)\//i.test(tab.url);
-
-    if (!isThreads) {
-      liveState = { connected: false, itemCount: 0 };
-      renderStatus();
-      return;
-    }
-
     try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const isThreads =
+        tab?.id &&
+        typeof tab.url === 'string' &&
+        /^https:\/\/(www\.)?threads\.(com|net)\//i.test(tab.url);
+
+      if (!isThreads) {
+        liveState = { connected: false, itemCount: 0 };
+        renderStatus();
+        return;
+      }
+
       const res = await chrome.tabs.sendMessage(tab.id, { type: 'TCO_GET_STATE' });
       if (res) {
         if (typeof res.enabled === 'boolean') {
@@ -170,29 +174,40 @@
           itemCount: Number(res.itemCount) || 0
         };
       }
-    } catch (_) {
+    } catch (err) {
+      console.warn('[TCO popup]', err);
       liveState = { connected: false, itemCount: 0 };
     }
     renderStatus();
   }
 
   function bindEvents() {
-    els.enabled.addEventListener('change', async () => {
-      await broadcastPatch({ enabled: els.enabled.checked });
-      renderStatus();
+    els.enabled.addEventListener('change', () => {
+      broadcastPatch({ enabled: els.enabled.checked })
+        .then(() => renderStatus())
+        .catch((err) => console.warn('[TCO popup]', err));
     });
 
-    els.blur.addEventListener('change', () => broadcastPatch({ blurMedia: els.blur.checked }));
-    els.peek.addEventListener('change', () => broadcastPatch({ hoverPeek: els.peek.checked }));
-    els.ext.addEventListener('change', () => broadcastPatch({ externalPrefix: els.ext.checked }));
-    els.tab.addEventListener('change', () => broadcastPatch({ disguiseTab: els.tab.checked }));
+    els.blur.addEventListener('change', () =>
+      broadcastPatch({ blurMedia: els.blur.checked }).catch((err) => console.warn('[TCO popup]', err))
+    );
+    els.peek.addEventListener('change', () =>
+      broadcastPatch({ hoverPeek: els.peek.checked }).catch((err) => console.warn('[TCO popup]', err))
+    );
+    els.ext.addEventListener('change', () =>
+      broadcastPatch({ externalPrefix: els.ext.checked }).catch((err) => console.warn('[TCO popup]', err))
+    );
+    els.tab.addEventListener('change', () =>
+      broadcastPatch({ disguiseTab: els.tab.checked }).catch((err) => console.warn('[TCO popup]', err))
+    );
 
     els.langBtns.forEach((btn) => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', () => {
         const nextLang = btn.dataset.lang === 'zh-Hant' ? 'zh-Hant' : 'en';
         if (nextLang === state.uiLang) return;
-        await broadcastPatch({ uiLang: nextLang });
-        applyLocalization();
+        broadcastPatch({ uiLang: nextLang })
+          .then(() => applyLocalization())
+          .catch((err) => console.warn('[TCO popup]', err));
       });
     });
 
@@ -201,7 +216,7 @@
         clearTimeout(textTimer);
         textTimer = setTimeout(() => {
           const val = input.value.trim() || fallback;
-          broadcastPatch({ [key]: val });
+          broadcastPatch({ [key]: val }).catch((err) => console.warn('[TCO popup]', err));
         }, 220);
       });
     };
@@ -225,5 +240,5 @@
     await probeActiveTab();
   }
 
-  init();
+  init().catch((err) => console.warn('[TCO popup]', err));
 })();

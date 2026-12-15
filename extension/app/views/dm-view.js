@@ -7,6 +7,14 @@
   let lastOlderPull = 0;
   let unsendTimer = null;
 
+  function safeStringify(val) {
+    try {
+      return JSON.stringify(val);
+    } catch (_) {
+      return '';
+    }
+  }
+
   function renderParts(ctx, parts) {
     if (typeof ctx.render === 'function') {
       ctx.render(parts);
@@ -117,16 +125,26 @@
     store.dmUnsendingId = null;
     renderParts(ctx, ['reading']);
     ctx.toast?.(tr.toasts.unsending);
-    Promise.resolve(TCO.Extractor?.unsendDm?.(mid)).then((res) => {
-      if (res?.ok) {
-        ctx.toast?.(tr.toasts.unsent);
-        setTimeout(() => TCO.Runtime?.resync?.(), 350);
-        setTimeout(() => TCO.Runtime?.resync?.(), 1000);
-        setTimeout(() => TCO.Runtime?.resync?.(), 2000);
-      } else {
+    Promise.resolve(TCO.Extractor?.unsendDm?.(mid))
+      .then((res) => {
+        if (res?.ok) {
+          ctx.toast?.(tr.toasts.unsent);
+          setTimeout(() => TCO.Runtime?.resync?.(), 350);
+          setTimeout(() => TCO.Runtime?.resync?.(), 1000);
+          setTimeout(() => TCO.Runtime?.resync?.(), 2000);
+        } else {
+          ctx.toast?.(tr.toasts.unsendFail);
+        }
+      })
+      .catch((err) => {
+        console.warn('[TCO] dm-unsend failed:', err);
+        clearTimeout(unsendTimer);
+        unsendTimer = null;
+        store.dmUnsendingId = null;
+        store.dmBusy = false;
+        renderParts(ctx, ['reading']);
         ctx.toast?.(tr.toasts.unsendFail);
-      }
-    });
+      });
   }
 
   function refreshDm(ctx) {
@@ -162,7 +180,7 @@
       let readingDirty = false;
 
       if (dm.threads?.length) {
-        if (JSON.stringify(store.dmThreads) !== JSON.stringify(dm.threads)) {
+        if (safeStringify(store.dmThreads) !== safeStringify(dm.threads)) {
           store.dmThreads = dm.threads;
           listDirty = true;
         }
@@ -179,7 +197,7 @@
         const merged = TCO.Schema.mergeDmHistory(prev, dm.activeChat.messages || [], preferPrepend);
         if (tid) store.dmHistoryByThread.set(tid, merged);
         const nextChat = { ...dm.activeChat, messages: merged };
-        if (JSON.stringify(store.dmChat) !== JSON.stringify(nextChat)) {
+        if (safeStringify(store.dmChat) !== safeStringify(nextChat)) {
           store.dmChat = nextChat;
           store.dmMessages = merged;
           store.dmPartner = nextChat.partnerName || '';

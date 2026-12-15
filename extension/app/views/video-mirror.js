@@ -156,6 +156,12 @@
       if (!s) return;
       try { s.off?.(); } catch (_) {}
       try {
+        if (s._onAddTrack) {
+          s.stream?.removeEventListener?.('addtrack', s._onAddTrack);
+          s._onAddTrack = null;
+        }
+      } catch (_) {}
+      try {
         s.orig?.pause();
         if (s.orig) s.orig.muted = true;
       } catch (_) {}
@@ -187,20 +193,36 @@
       s.mirror = mirror;
       this.session = s;
 
+      const onAddTrack = () => {
+        s.mirror?.play?.().catch(() => {});
+      };
+
       const attach = () => {
         const live = s.stream && s.stream.getVideoTracks().some((t) => t.readyState === 'live');
         if (live && mirror.srcObject === s.stream) {
+          if (!s._onAddTrack) {
+            s._onAddTrack = onAddTrack;
+            s.stream.addEventListener?.('addtrack', onAddTrack);
+          }
           if (mirror.paused) mirror.play().catch(() => {});
           return true;
         }
         try {
           if (s.stream && !live) {
+            if (s._onAddTrack) {
+              s.stream.removeEventListener?.('addtrack', s._onAddTrack);
+              s._onAddTrack = null;
+            }
             s.stream.getTracks().forEach((t) => t.stop());
             s.stream = null;
           }
           if (!s.stream) {
             s.stream = cap.call(orig);
-            s.stream.addEventListener?.('addtrack', () => s.mirror?.play().catch(() => {}));
+            s._onAddTrack = onAddTrack;
+            s.stream.addEventListener?.('addtrack', onAddTrack);
+          } else if (!s._onAddTrack) {
+            s._onAddTrack = onAddTrack;
+            s.stream.addEventListener?.('addtrack', onAddTrack);
           }
           mirror.muted = true;
           mirror.srcObject = s.stream;
@@ -267,6 +289,10 @@
       s.attach = attach;
       s.sync = sync;
       s.off = () => {
+        if (s._onAddTrack) {
+          s.stream?.removeEventListener?.('addtrack', s._onAddTrack);
+          s._onAddTrack = null;
+        }
         ['loadedmetadata', 'loadeddata', 'canplay'].forEach((ev) => orig.removeEventListener(ev, onReady));
         ['playing', 'play'].forEach((ev) => orig.removeEventListener(ev, onPlay));
         ['pause', 'timeupdate', 'durationchange', 'volumechange'].forEach((ev) => orig.removeEventListener(ev, sync));

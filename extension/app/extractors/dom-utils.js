@@ -105,12 +105,23 @@
     return r.width >= 100 && r.height >= 20;
   }
 
+  const MAX_CACHE_ENTRIES = 500;
+
+  function enforceCacheCap(map, max = MAX_CACHE_ENTRIES) {
+    while (map.size > max) {
+      const first = map.keys().next();
+      if (first.done) break;
+      map.delete(first.value);
+    }
+  }
+
   function pruneNodeMap(map) {
     for (const [key, node] of map.entries()) {
-      if (!node || !(node instanceof Node) || !document.contains(node)) {
+      if (!node || !(node instanceof Node) || !node.isConnected) {
         map.delete(key);
       }
     }
+    enforceCacheCap(map);
   }
 
   function pruneCaches() {
@@ -120,20 +131,31 @@
     pruneNodeMap(dmRowIndex);
 
     for (const [key, ref] of videoNodeIndex.entries()) {
-      const videoAlive = Boolean(ref?.video && document.contains(ref.video));
-      const containerAlive = Boolean(ref?.container && document.contains(ref.container));
+      const videoAlive = Boolean(ref?.video?.isConnected);
+      const containerAlive = Boolean(ref?.container?.isConnected);
       const postAlive = Boolean(ref?.postId && postNodeIndex.has(ref.postId));
       if (!videoAlive && !containerAlive && !postAlive) {
         videoNodeIndex.delete(key);
       }
     }
+    enforceCacheCap(videoNodeIndex);
 
     for (const [key, ref] of sidebarNodeIndex.entries()) {
-      const openAlive = Boolean(ref?.openEl && document.contains(ref.openEl));
-      const followAlive = Boolean(ref?.followEl && document.contains(ref.followEl));
+      const openAlive = Boolean(ref?.openEl?.isConnected);
+      const followAlive = Boolean(ref?.followEl?.isConnected);
       if (!openAlive && !followAlive) {
         sidebarNodeIndex.delete(key);
       }
+    }
+    enforceCacheCap(sidebarNodeIndex);
+  }
+
+  function safeParseUrl(rawUrl, baseOrigin = location.origin) {
+    if (!rawUrl || typeof rawUrl !== 'string') return null;
+    try {
+      return new URL(rawUrl, baseOrigin);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -166,6 +188,7 @@
     walkVisibleText,
     mostlyOverlaps,
     isOnScreen,
-    pruneCaches
+    pruneCaches,
+    safeParseUrl
   };
 })();
