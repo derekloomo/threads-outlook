@@ -216,7 +216,7 @@
             <span class="tco-sender-email">&lt;${esc(r.author.email)}&gt;</span>
           </div>
           <div style="display:flex;align-items:center;gap:6px">
-            <button type="button" class="tco-pill-btn ${r.viewerState.isLiked ? 'liked' : ''}" data-act="like" data-id="${esc(r.id)}">${TCO.Icons.get('smile')}${r.metrics.likesLabel ? `<span>${esc(r.metrics.likesLabel)}</span>` : ''}</button>
+            <button type="button" class="tco-pill-btn ${r.viewerState.isLiked ? 'liked' : ''}" data-act="like" data-id="${esc(r.id)}">${r.viewerState.isLiked ? TCO.Icons.get('threadsHeartOn') : TCO.Icons.get('threadsHeart')}${r.metrics.likesLabel ? `<span>${esc(r.metrics.likesLabel)}</span>` : ''}</button>
             <span class="tco-date-text">${esc(ts.full)}</span>
           </div>
         </div>
@@ -574,11 +574,11 @@
             </div>
             <div class="tco-sender-right">
               <div class="tco-actions-row">
-                <button type="button" class="tco-pill-btn ${post.viewerState.isLiked ? 'liked' : ''}" data-act="like" data-id="${esc(post.id)}">${TCO.Icons.get('smile')}${post.metrics.likesLabel ? `<span>${esc(post.metrics.likesLabel)}</span>` : ''}</button>
-                <button type="button" class="tco-pill-btn" data-act="load-replies" data-id="${esc(post.id)}">${TCO.Icons.get('reply')}${post.metrics.repliesLabel ? `<span>${esc(post.metrics.repliesLabel)}</span>` : ''}</button>
-                <button type="button" class="tco-pill-btn" data-act="repost" data-id="${esc(post.id)}">${TCO.Icons.get('forward')}${post.metrics.repostsLabel ? `<span>${esc(post.metrics.repostsLabel)}</span>` : ''}</button>
-                <button type="button" class="tco-pill-btn ${flagged ? 'flagged' : ''}" data-act="flag" data-id="${esc(post.id)}">${flagged ? TCO.Icons.get('flagOn') : TCO.Icons.get('flag')}</button>
-                <button type="button" class="tco-pill-btn" data-act="copy-link" data-url="${esc(post.url)}">${TCO.Icons.get('external')}</button>
+                <button type="button" class="tco-pill-btn ${post.viewerState.isLiked ? 'liked' : ''}" data-act="like" data-id="${esc(post.id)}">${post.viewerState.isLiked ? TCO.Icons.get('threadsHeartOn') : TCO.Icons.get('threadsHeart')}${post.metrics.likesLabel ? `<span>${esc(post.metrics.likesLabel)}</span>` : ''}</button>
+                <button type="button" class="tco-pill-btn" data-act="load-replies" data-id="${esc(post.id)}">${TCO.Icons.get('threadsComment')}${post.metrics.repliesLabel ? `<span>${esc(post.metrics.repliesLabel)}</span>` : ''}</button>
+                <button type="button" class="tco-pill-btn" data-act="repost" data-id="${esc(post.id)}">${TCO.Icons.get('threadsRepost')}${post.metrics.repostsLabel ? `<span>${esc(post.metrics.repostsLabel)}</span>` : ''}</button>
+                <button type="button" class="tco-pill-btn ${flagged ? 'flagged' : ''}" data-act="flag" data-id="${esc(post.id)}">${flagged ? TCO.Icons.get('threadsBookmarkOn') : TCO.Icons.get('threadsBookmark')}</button>
+                <button type="button" class="tco-pill-btn" data-act="copy-link" data-url="${esc(post.url)}">${TCO.Icons.get('threadsShare')}</button>
                 <button type="button" class="tco-pill-btn" data-act="close-reading" title="${rd.close}">${TCO.Icons.get('close')}</button>
               </div>
               <div class="tco-date-text">${esc(ts.full)}</div>

@@ -69,7 +69,14 @@
     pause: `<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><rect x="3.5" y="2.8" width="3.2" height="10.4" rx="0.8"/><rect x="9.3" y="2.8" width="3.2" height="10.4" rx="0.8"/></svg>`,
     volOn: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 6h2.8l3.4-2.8v9.6L5.3 10H2.5V6z" fill="currentColor" stroke="none"/><path d="M11 5.6a3.5 3.5 0 0 1 0 4.8M12.8 3.8a6 6 0 0 1 0 8.4"/></svg>`,
     volOff: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 6h2.8l3.4-2.8v9.6L5.3 10H2.5V6z" fill="currentColor" stroke="none"/><path d="M11 6l3.4 4M14.4 6L11 10"/></svg>`,
-    full: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>`
+    full: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>`,
+    threadsHeart: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13.6s-5.2-3.3-5.2-7A3.1 3.1 0 0 1 8 4.4a3.1 3.1 0 0 1 5.2 2.2c0 3.7-5.2 7-5.2 7z"/></svg>`,
+    threadsHeartOn: `<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13.6s-5.2-3.3-5.2-7A3.1 3.1 0 0 1 8 4.4a3.1 3.1 0 0 1 5.2 2.2c0 3.7-5.2 7-5.2 7z"/></svg>`,
+    threadsComment: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 7.8a5.5 5.5 0 0 1-8 4.9L2.5 13.5l.9-2.8a5.5 5.5 0 1 1 10.1-2.9z"/></svg>`,
+    threadsRepost: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11.8 2.5L14 4.7l-2.2 2.2"/><path d="M3 8.2V6.7a2 2 0 0 1 2-2h9"/><path d="M4.2 13.5L2 11.3l2.2-2.2"/><path d="M13 7.8v1.5a2 2 0 0 1-2 2H2"/></svg>`,
+    threadsBookmark: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h8a.9.9 0 0 1 .9.9v10.3L8 10.7l-4.9 3V3.4a.9.9 0 0 1 .9-.9z"/></svg>`,
+    threadsBookmarkOn: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h8a.9.9 0 0 1 .9.9v10.3L8 10.7l-4.9 3V3.4a.9.9 0 0 1 .9-.9z"/></svg>`,
+    threadsShare: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13.8 2.4L2.2 6.8l4.7 2.1 2.1 4.7 4.8-11.2z"/><path d="M6.9 8.9l6.9-6.5"/></svg>`
   };
 
   TCO.Icons = Object.assign({}, SVG, {

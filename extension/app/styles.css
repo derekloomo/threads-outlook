@@ -1223,6 +1223,11 @@ html.tco-lang-zh .tco-reading.empty::after {
   color: var(--tco-ink-secondary);
 }
 
+.tco-pill-btn svg {
+  flex-shrink: 0;
+  display: block;
+}
+
 .tco-pill-btn:hover {
   background: var(--tco-chrome);
   color: var(--tco-ink);
