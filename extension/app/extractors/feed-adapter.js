@@ -120,6 +120,30 @@
     return out;
   }
 
+  function findActionBarContainer(container, actions) {
+    if (!container || !actions) return null;
+    const btns = [actions.likeBtn, actions.replyBtn, actions.repostBtn]
+      .filter((b) => b && ownedBy(b, container));
+    if (btns.length < 2) return null;
+
+    let cur = btns[0].parentElement;
+    for (let depth = 0; depth < 4 && cur && cur !== container; depth++) {
+      if (btns.every((b) => cur.contains(b))) {
+        if (
+          cur.querySelector('time') ||
+          cur.querySelector('a[href*="/post/"]') ||
+          cur.querySelector('a[href^="/@"]') ||
+          plainTextNoSvg(cur).length > 120
+        ) {
+          return null;
+        }
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
   function readMedia(container, avatarUrl, postId, nested) {
     const media = [];
     const seen = new Set();
@@ -233,24 +257,54 @@
   }
 
   function readBodyText(container, username, topicTag, actions) {
+    const actionBarEl = findActionBarContainer(container, actions);
     const skip = (node) => {
       if (node.getAttribute('data-pressable-container') === 'true') return true;
+      if (
+        (actionBarEl && node === actionBarEl) ||
+        node === actions.likeBtn ||
+        node === actions.replyBtn ||
+        node === actions.repostBtn
+      ) {
+        return true;
+      }
       const tag = node.tagName.toUpperCase();
-      if (tag === 'SVG' || tag === 'VIDEO' || tag === 'AUDIO') return true;
+      if (
+        tag === 'SVG' ||
+        tag === 'VIDEO' ||
+        tag === 'AUDIO' ||
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        node.isContentEditable ||
+        node.getAttribute('contenteditable') === 'true'
+      ) {
+        return true;
+      }
       const aria = (node.getAttribute('aria-label') || '').trim();
       if (aria === 'Video player' || aria === '影片播放器') return true;
       if (tag === 'A') {
         if (node.querySelector('img') || node.querySelector('time')) return true;
         const href = node.getAttribute('href') || '';
         if (href.includes('tag_id=') || href.includes('serp_type=tags')) return true;
+        if (/\/activity\/?(?:[?#]|$)/i.test(href)) return true;
+        if (NOISE_LABEL.test(plainTextNoSvg(node))) return true;
         if (/^\/@[^/]+\/?$/.test(href)) {
           const txt = plainTextNoSvg(node);
           if (!txt || txt === username || txt === `@${username}`) return true;
         }
       }
       if (tag === 'BUTTON' || node.getAttribute('role') === 'button') {
-        if (NOISE_ARIA.test(aria)) return true;
-        if (NOISE_LABEL.test(plainTextNoSvg(node))) return true;
+        const ctrlLbl = controlLabel(node);
+        const btnTxt = plainTextNoSvg(node);
+        if (
+          NOISE_ARIA.test(aria) ||
+          NOISE_ARIA.test(ctrlLbl) ||
+          NOISE_LABEL.test(btnTxt) ||
+          /^(Reply to|回覆)\s+/i.test(btnTxt)
+        ) {
+          return true;
+        }
       }
       return false;
     };
@@ -269,7 +323,19 @@
 
     const countSet = new Set([actions.likesLabel, actions.repliesLabel, actions.repostsLabel, actions.sharesLabel].filter(Boolean));
     lines = lines.filter((l) => !/^(儲存|已儲存|AI\s*內容|AI\s*info|\d+\s*\/\s*\d+|Translate|查看翻譯|翻譯)$/i.test(l));
-    while (lines.length && countSet.has(lines[lines.length - 1])) lines.pop();
+    while (lines.length) {
+      const last = lines[lines.length - 1];
+      if (
+        countSet.has(last) ||
+        /^[\d,.]+\s*[KkMm萬千]$/.test(last) ||
+        /^(Top|Recent|Most recent|熱門|最新|View activity|查看動態)$/i.test(last) ||
+        /^(Reply to|回覆)\s+\S.{0,80}$/i.test(last)
+      ) {
+        lines.pop();
+      } else {
+        break;
+      }
+    }
 
     return lines
       .map((l) => l.replace(/\s*(Translate|查看翻譯|翻譯|儲存|AI\s*內容)$/i, '').trim())

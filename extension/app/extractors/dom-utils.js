@@ -17,8 +17,8 @@
     'H1', 'H2', 'H3', 'H4', 'H5', 'H6'
   ]);
 
-  const NOISE_ARIA = /^(Like|Unlike|Comment|Reply|Repost|Remove repost|Share|Save|Unsave|Bookmark|More|Audio|Mute|Unmute|Translate|See translation|See original|See more|讚|取消讚|留言|回覆|轉發|分享|儲存|已儲存|取消儲存|收藏|更多|翻譯|查看翻譯|顯示原文|顯示更多)/i;
-  const NOISE_LABEL = /^(Translate|翻譯|查看翻譯|顯示原文|儲存|已儲存|取消儲存|收藏|讚|留言|回覆|轉發|分享|更多|Audio is muted|已靜音|Follow|追蹤|Following|追蹤中|AI\s*內容|AI\s*info|\d+\s*\/\s*\d+)$/i;
+  const NOISE_ARIA = /^(Like|Unlike|Comment|Reply|Repost|Remove repost|Share|Save|Unsave|Bookmark|More|Audio|Mute|Unmute|Translate|See translation|See original|See more|View activity|讚|取消讚|留言|回覆|轉發|分享|儲存|已儲存|取消儲存|收藏|更多|翻譯|查看翻譯|顯示原文|顯示更多|查看動態)/i;
+  const NOISE_LABEL = /^(Translate|翻譯|查看翻譯|顯示原文|儲存|已儲存|取消儲存|收藏|讚|留言|回覆|轉發|分享|更多|Audio is muted|已靜音|Follow|追蹤|Following|追蹤中|AI\s*內容|AI\s*info|\d+\s*\/\s*\d+|View activity|查看動態|Top|Recent|Most recent|熱門|最新)$/i;
   const EXPAND_REPLY_PAT = /^(顯示回覆|顯示更多回覆|查看回覆|顯示\s*\d+\s*則回覆|查看其他.*回覆|View replies|View more replies|Show replies|View \d+ more repl|Show \d+ more repl)/i;
   const MAIN_COL_PAT = /^(為你推薦|追蹤中|首頁|已讚好|說讚的內容|已儲存|For you|Following|Home|Liked|Saved)$/i;
   const SIDEBAR_PATS = {
