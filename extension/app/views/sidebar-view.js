@@ -5,6 +5,14 @@
 
   let lastReadingFp = '';
 
+  function safeStringify(val) {
+    try {
+      return JSON.stringify(val);
+    } catch (_) {
+      return '';
+    }
+  }
+
   function renderParts(ctx, parts) {
     if (typeof ctx.render === 'function') {
       ctx.render(parts);
@@ -78,12 +86,12 @@
       const sb = snap?.sidebar;
       if (!sb) return { listDirty, readingDirty };
 
-      if (sb.trending?.length && JSON.stringify(sb.trending) !== JSON.stringify(store.sidebarTrending)) {
+      if (sb.trending?.length && safeStringify(sb.trending) !== safeStringify(store.sidebarTrending)) {
         store.sidebarTrending = sb.trending;
         listDirty = true;
         if (store.folder === 'trending') readingDirty = true;
       }
-      if (sb.suggested?.length && JSON.stringify(sb.suggested) !== JSON.stringify(store.sidebarSuggested)) {
+      if (sb.suggested?.length && safeStringify(sb.suggested) !== safeStringify(store.sidebarSuggested)) {
         store.sidebarSuggested = sb.suggested;
         listDirty = true;
         if (store.folder === 'suggested') readingDirty = true;
@@ -162,7 +170,7 @@
       const lang = store.lang();
       const list = store.folder === 'trending' ? store.sidebarTrending : store.sidebarSuggested;
       const item = (list || []).find((i) => i.id === store.selectedSidebarId);
-      const fp = item ? `side:${lang}:${JSON.stringify(item)}` : 'side:empty';
+      const fp = item ? `side:${lang}:${safeStringify(item)}` : 'side:empty';
 
       if (lastReadingFp === fp && (item ? pane.querySelector('.tco-msg-card') : pane.classList.contains('empty'))) return;
       lastReadingFp = fp;

@@ -76,7 +76,7 @@
       }
 
       dmThreadIndex.set(id, a);
-      items.push({
+      items.push(TCO.Schema.createDmThread({
         id,
         name,
         preview,
@@ -86,7 +86,7 @@
         avatarUrl: a.querySelector('img')?.src || '',
         avatarLetter: (name[0] || 'M').toUpperCase(),
         avatarColor: TCO.hashColor(name)
-      });
+      }));
     }
     return items;
   }
@@ -116,7 +116,12 @@
         const r = im.getBoundingClientRect();
         return (r.width || im.width || 0) > 42 || (r.height || im.height || 0) > 42;
       });
-      cards.push({ url, author, text: lines.slice(0, 6).join('\n'), thumb: thumbEl?.src || '' });
+      cards.push(TCO.Schema.createDmSharedCard({
+        url,
+        author,
+        text: lines.slice(0, 6).join('\n'),
+        thumb: thumbEl?.src || ''
+      }));
     }
     return { cards, els };
   }
@@ -258,7 +263,7 @@
         const id = `dm-${threadId || 'cur'}-${idx}`;
         dmRowIndex.set(id, row);
 
-        messages.push({
+        messages.push(TCO.Schema.createDmMessage({
           id,
           kind,
           isSelf,
@@ -266,7 +271,7 @@
           media,
           sharedPosts: shared.cards,
           hasMedia
-        });
+        }));
       });
     }
 

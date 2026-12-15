@@ -409,13 +409,13 @@
       seen.add(id);
       const openEl = item.closest('a[href], [role="link"], [role="button"]') || item;
       sidebarNodeIndex.set(id, { openEl, followEl: null });
-      items.push({
+      items.push(TCO.Schema.createTrendingItem({
         id,
         kind: 'trending',
         title,
         summary: lines.filter((l) => l !== title && l !== countLabel).join(' '),
         countLabel
-      });
+      }));
     }
     return items;
   }
@@ -448,7 +448,7 @@
       const rest = lines.filter((l) => l !== followersLabel);
       const id = `sg:${username}`;
       sidebarNodeIndex.set(id, { openEl: link, followEl });
-      items.push({
+      items.push(TCO.Schema.createSuggestedItem({
         id,
         kind: 'suggested',
         username,
@@ -458,7 +458,7 @@
         isFollowing: FOLLOWING_PAT.test(fText),
         avatarLetter: (username[0] || 'U').toUpperCase(),
         avatarColor: TCO.hashColor(username)
-      });
+      }));
     }
     return items;
   }
@@ -602,16 +602,20 @@
       const groups = new Map();
       for (const entry of replyEntries) {
         const anchor = findReplyCluster(entry.node, mainEntry.node);
-        if (entry.post.author.username === mainPost.author.username) {
-          entry.post.thread.isOp = true;
-        }
+        const isOp = entry.post.thread.isOp || entry.post.author.username === mainPost.author.username;
         if (anchor && roots.has(anchor)) {
-          entry.post.thread.depth = 1;
-          entry.post.thread.parentAuthor = roots.get(anchor).author.username;
+          entry.post = TCO.Schema.withThreadMeta(entry.post, {
+            isOp,
+            depth: 1,
+            parentAuthor: roots.get(anchor).author.username
+          });
           groups.get(anchor).push(entry);
         } else {
-          entry.post.thread.depth = 0;
-          entry.post.thread.parentAuthor = '';
+          entry.post = TCO.Schema.withThreadMeta(entry.post, {
+            isOp,
+            depth: 0,
+            parentAuthor: ''
+          });
           if (anchor) {
             roots.set(anchor, entry.post);
             groups.set(anchor, [entry]);
@@ -623,8 +627,10 @@
         const last = list[list.length - 1];
         const hit = findExpandButton(anchor, list.map((g) => g.node));
         if (hit) {
-          last.post.thread.hasExpandReplies = true;
-          last.post.thread.expandRepliesLabel = hit.label;
+          last.post = TCO.Schema.withThreadMeta(last.post, {
+            hasExpandReplies: true,
+            expandRepliesLabel: hit.label
+          });
           expandBtnIndex.set(last.post.id, hit.el);
         }
       }

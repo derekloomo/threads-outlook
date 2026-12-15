@@ -5,49 +5,199 @@
 
   const SCHEMA_VERSION = '1.0';
 
-  function createPostRecord(input) {
-    const username = input.username || 'unknown';
-    const media = input.media || [];
+  function asStr(value, fallback = '') {
+    if (typeof value === 'string') return value;
+    return value == null ? fallback : String(value);
+  }
+
+  function asFiniteNum(value, fallback = 0) {
+    if (value === null || value === undefined || value === '') return fallback;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  function normalizeMediaItem(item) {
+    if (!item || typeof item !== 'object') return null;
+    return {
+      type: asStr(item.type) || 'image',
+      url: asStr(item.url),
+      poster: asStr(item.poster),
+      liveKey: asStr(item.liveKey),
+      isLiveStream: Boolean(item.isLiveStream),
+      alt: asStr(item.alt)
+    };
+  }
+
+  function normalizeLinkCard(card) {
+    if (!card || typeof card !== 'object') return null;
+    return {
+      url: asStr(card.url),
+      domain: asStr(card.domain),
+      title: asStr(card.title),
+      subtitle: asStr(card.subtitle),
+      thumb: asStr(card.thumb)
+    };
+  }
+
+  function normalizeThread(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    return {
+      depth: asFiniteNum(src.depth, 0),
+      parentAuthor: asStr(src.parentAuthor),
+      isOp: Boolean(src.isOp),
+      hasExpandReplies: Boolean(src.hasExpandReplies),
+      expandRepliesLabel: asStr(src.expandRepliesLabel)
+    };
+  }
+
+  function createPostRecord(input, depth = 0) {
+    const src = input && typeof input === 'object' ? input : {};
+    const authorSrc = src.author && typeof src.author === 'object' ? src.author : null;
+    const contentSrc = src.content && typeof src.content === 'object' ? src.content : null;
+    const metricsSrc = src.metrics && typeof src.metrics === 'object' ? src.metrics : null;
+    const viewerSrc = src.viewerState && typeof src.viewerState === 'object' ? src.viewerState : null;
+    const threadSrc = src.thread && typeof src.thread === 'object' ? src.thread : null;
+
+    const username = asStr(src.username ?? authorSrc?.username) || 'unknown';
+    const rawMedia = Array.isArray(src.media) ? src.media : (Array.isArray(contentSrc?.media) ? contentSrc.media : []);
+    const media = rawMedia.map(normalizeMediaItem).filter(Boolean);
+    const rawCards = Array.isArray(src.linkCards) ? src.linkCards : (Array.isArray(contentSrc?.linkCards) ? contentSrc.linkCards : []);
+    const linkCards = rawCards.map(normalizeLinkCard).filter(Boolean);
+
+    const rawQuoted = src.quotedPost !== undefined ? src.quotedPost : contentSrc?.quotedPost;
+    const quotedPost =
+      depth < 1 && rawQuoted && typeof rawQuoted === 'object'
+        ? createPostRecord({ ...rawQuoted, quotedPost: null }, depth + 1)
+        : null;
+
+    const likesLabel = asStr(src.likesLabel ?? metricsSrc?.likesLabel);
+    const repliesLabel = asStr(src.repliesLabel ?? metricsSrc?.repliesLabel);
+    const repostsLabel = asStr(src.repostsLabel ?? metricsSrc?.repostsLabel);
+
+    const thread = normalizeThread(
+      threadSrc || {
+        depth: src.replyDepth ?? 0,
+        parentAuthor: src.parentAuthor ?? '',
+        isOp: src.isOp,
+        hasExpandReplies: src.hasExpandReplies,
+        expandRepliesLabel: src.expandRepliesLabel ?? ''
+      }
+    );
+
     return {
       schemaVersion: SCHEMA_VERSION,
-      id: input.id,
-      url: input.url || '',
-      postHref: input.postHref || '',
-      timestamp: input.timestamp || Date.now(),
-      rawTime: input.rawTime || '',
+      id: String(src.id ?? ''),
+      url: asStr(src.url),
+      postHref: asStr(src.postHref),
+      timestamp: asFiniteNum(src.timestamp, Date.now()),
+      rawTime: asStr(src.rawTime),
       author: {
         username,
-        email: `${username}@threads.mail`,
-        avatarUrl: input.avatarUrl || '',
-        avatarLetter: (username[0] || 'U').toUpperCase(),
-        avatarColor: TCO.hashColor(username)
+        email: asStr(authorSrc?.email) || `${username}@threads.mail`,
+        avatarUrl: asStr(src.avatarUrl ?? authorSrc?.avatarUrl),
+        avatarLetter: asStr(authorSrc?.avatarLetter) || (username[0] || 'U').toUpperCase(),
+        avatarColor: asStr(authorSrc?.avatarColor) || TCO.hashColor(username)
       },
       content: {
-        text: input.text || '',
-        topicTag: input.topicTag || '',
+        text: asStr(src.text ?? contentSrc?.text),
+        topicTag: asStr(src.topicTag ?? contentSrc?.topicTag),
         media,
-        linkCards: input.linkCards || [],
-        quotedPost: input.quotedPost || null
+        linkCards,
+        quotedPost
       },
       metrics: {
-        likesLabel: input.likesLabel || '',
-        repliesLabel: input.repliesLabel || '',
-        repostsLabel: input.repostsLabel || '',
-        likes: TCO.parseCompactCount(input.likesLabel),
-        replies: TCO.parseCompactCount(input.repliesLabel),
-        reposts: TCO.parseCompactCount(input.repostsLabel)
+        likesLabel,
+        repliesLabel,
+        repostsLabel,
+        likes: TCO.parseCompactCount(likesLabel),
+        replies: TCO.parseCompactCount(repliesLabel),
+        reposts: TCO.parseCompactCount(repostsLabel)
       },
       viewerState: {
-        isLiked: Boolean(input.isLiked)
+        isLiked: Boolean(src.isLiked ?? viewerSrc?.isLiked)
       },
-      thread: {
-        depth: input.replyDepth || 0,
-        parentAuthor: input.parentAuthor || '',
-        isOp: Boolean(input.isOp),
-        hasExpandReplies: Boolean(input.hasExpandReplies),
-        expandRepliesLabel: input.expandRepliesLabel || ''
-      },
+      thread,
       hasMedia: media.length > 0
+    };
+  }
+
+  function withThreadMeta(post, threadPatch) {
+    if (!post || typeof post !== 'object') return post;
+    return {
+      ...post,
+      thread: normalizeThread({ ...(post.thread || {}), ...(threadPatch || {}) })
+    };
+  }
+
+  function createTrendingItem(input) {
+    const src = input && typeof input === 'object' ? input : {};
+    const title = asStr(src.title);
+    return {
+      id: asStr(src.id) || (title ? `tr:${title}` : ''),
+      kind: 'trending',
+      title,
+      summary: asStr(src.summary),
+      countLabel: asStr(src.countLabel)
+    };
+  }
+
+  function createSuggestedItem(input) {
+    const src = input && typeof input === 'object' ? input : {};
+    const username = asStr(src.username);
+    return {
+      id: asStr(src.id) || (username ? `sg:${username}` : ''),
+      kind: 'suggested',
+      username,
+      displayName: asStr(src.displayName),
+      bio: asStr(src.bio),
+      followersLabel: asStr(src.followersLabel),
+      isFollowing: Boolean(src.isFollowing),
+      avatarLetter: asStr(src.avatarLetter) || (username[0] || 'U').toUpperCase(),
+      avatarColor: asStr(src.avatarColor) || TCO.hashColor(username || 'u')
+    };
+  }
+
+  function createDmThread(input) {
+    const src = input && typeof input === 'object' ? input : {};
+    const id = String(src.id ?? '');
+    const name = asStr(src.name) || (id ? `Thread ${id.slice(-4)}` : 'Thread');
+    return {
+      id,
+      name,
+      preview: asStr(src.preview),
+      timeLabel: asStr(src.timeLabel),
+      unread: Boolean(src.unread),
+      isActive: Boolean(src.isActive),
+      avatarUrl: asStr(src.avatarUrl),
+      avatarLetter: asStr(src.avatarLetter) || (name[0] || 'M').toUpperCase(),
+      avatarColor: asStr(src.avatarColor) || TCO.hashColor(name)
+    };
+  }
+
+  function createDmSharedCard(input) {
+    const src = input && typeof input === 'object' ? input : {};
+    return {
+      url: asStr(src.url),
+      author: asStr(src.author),
+      text: asStr(src.text),
+      thumb: asStr(src.thumb)
+    };
+  }
+
+  function createDmMessage(input) {
+    const src = input && typeof input === 'object' ? input : {};
+    const media = (Array.isArray(src.media) ? src.media : []).map(normalizeMediaItem).filter(Boolean);
+    const sharedPosts = (Array.isArray(src.sharedPosts) ? src.sharedPosts : [])
+      .filter((c) => c && typeof c === 'object')
+      .map(createDmSharedCard);
+    return {
+      id: String(src.id ?? ''),
+      kind: src.kind === 'divider' ? 'divider' : 'message',
+      isSelf: Boolean(src.isSelf),
+      text: asStr(src.text),
+      media,
+      sharedPosts,
+      hasMedia: media.length > 0 || Boolean(src.hasMedia)
     };
   }
 
@@ -180,6 +330,12 @@
   TCO.Schema = {
     SCHEMA_VERSION,
     createPostRecord,
+    withThreadMeta,
+    createTrendingItem,
+    createSuggestedItem,
+    createDmThread,
+    createDmSharedCard,
+    createDmMessage,
     hasPostChanged,
     preserveVideoPosters,
     dmMessageSignature,
