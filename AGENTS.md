@@ -182,3 +182,8 @@ Run through these checks in Chrome and/or Edge (Load Unpacked → `extension/`) 
 - [ ] **Privacy Blur, Lightbox & MSE Video / 模糊遮罩、燈箱與影片**：Confirm media is blurred by default, hover peek works, `Space` toggles reveal/hide, clicking revealed images opens Lightbox (`←`/`→`/`Esc`), `Esc` cleanly closes Lightbox/Help/Menus, and `blob:` videos mirror cleanly via play/pause/seek/mute/fullscreen.
 - [ ] **Direct Messages (`/messages`) / 私人訊息**：Switch to `Direct Messages`, open a conversation (`/messages/t/<ID>`), scroll to top to auto-load older messages (verify newer messages remain at bottom without scroll jump), send a reply (`Enter` sends once; `Shift+Enter` adds newline; IME composition does not send), and test two-step **Unsend** (`Unsend` → `Confirm Unsend?`).
 - [ ] **Global Toggle (`Alt+Shift+O`) / 全站開關**：Press `Alt+Shift+O` (`MacCtrl+Shift+O` on macOS); verify clean unmount back to native Threads with original title/favicon restored, and press again to re-enable.
+
+## GitHub Handoff & Branch Workflow
+- **Working Branch**: All implementation commits from `agy` must be pushed to `dev` (`origin/dev`), never directly to `main`. `main` is updated only via Squash and merge after verification.
+- **Verification Gate**: Always run `npm run check` before committing. Only run `npm run build` when explicitly requested by the user.
+- **Public Repo Hygiene**: Always inspect `git status` and `git diff` before staging to ensure no `.env` files, tokens/keys, personal paths/data, or packaged `.zip` artifacts are committed.

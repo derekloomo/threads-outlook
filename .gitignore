@@ -4,3 +4,7 @@ node_modules/
 *.old
 .DS_Store
 Thumbs.db
+.env
+.env.*
+*.zip
+build/
