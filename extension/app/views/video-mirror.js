@@ -178,6 +178,8 @@
       s.mirror = null;
       s.wrap = null;
       s.stream = null;
+      s._lastPaused = null;
+      s._lastMuted = null;
     }
 
     _attach(s, wrap) {
@@ -191,6 +193,8 @@
 
       s.wrap = wrap;
       s.mirror = mirror;
+      s._lastPaused = null;
+      s._lastMuted = null;
       this.session = s;
 
       const onAddTrack = () => {
@@ -234,13 +238,17 @@
       };
 
       const sync = () => {
-        if (playBtn) {
-          playBtn.innerHTML = !orig.paused && !orig.ended
-            ? TCO.Icons.get('pause')
-            : TCO.Icons.get('play');
+        const isPaused = Boolean(orig.paused || orig.ended);
+        if (playBtn && isPaused !== s._lastPaused) {
+          s._lastPaused = isPaused;
+          playBtn.innerHTML = isPaused
+            ? TCO.Icons.get('play')
+            : TCO.Icons.get('pause');
         }
-        if (muteBtn) {
-          muteBtn.innerHTML = orig.muted || orig.volume === 0
+        const isMuted = Boolean(orig.muted || orig.volume === 0);
+        if (muteBtn && isMuted !== s._lastMuted) {
+          s._lastMuted = isMuted;
+          muteBtn.innerHTML = isMuted
             ? TCO.Icons.get('volOff')
             : TCO.Icons.get('volOn');
         }

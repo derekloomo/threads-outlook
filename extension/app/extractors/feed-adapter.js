@@ -29,6 +29,13 @@
   } = U;
 
   const FEED_KINDS = new Set(['for_you', 'following', 'liked', 'saved']);
+  const SIDEBAR_CACHE_TTL_MS = 2500;
+  const parsedPostCache = new WeakMap();
+  let sidebarCache = {
+    ts: 0,
+    roots: [],
+    data: { trending: [], suggested: [] }
+  };
 
   const FEED_ROUTES = {
     for_you: {
@@ -271,7 +278,45 @@
       .trim();
   }
 
+  function computePostNodeSig(container, nested) {
+    const txt = container.textContent || '';
+    const len = txt.length;
+    const head = txt.slice(0, 64);
+    const tail = len > 64 ? txt.slice(-64) : '';
+    const imgs = container.getElementsByTagName('img').length;
+    const vids = container.getElementsByTagName('video');
+    const links = container.getElementsByTagName('a').length;
+
+    const btnParts = [];
+    for (const b of container.querySelectorAll('button, [role="button"]')) {
+      const aria = b.getAttribute('aria-label') || '';
+      const btxt = (b.textContent || '').trim();
+      const svg = b.querySelector('svg');
+      const svgMeta = svg
+        ? `${svg.getAttribute('aria-label') || ''}:${svg.getAttribute('color') || ''}:${svg.getAttribute('fill') || ''}:${svg.getAttribute('style') || ''}:${svg.getAttribute('class') || ''}`
+        : '';
+      if (aria || btxt || svgMeta) btnParts.push(`${aria}~${btxt}~${svgMeta}`);
+    }
+
+    const vidParts = [];
+    for (const v of vids) {
+      vidParts.push(`${v.currentSrc || v.src || ''}|${v.poster || ''}`);
+    }
+
+    return `${nested ? 1 : 0}|${len}|${head}|${tail}|${imgs}|${vids.length}|${links}|${btnParts.join(';')}|${vidParts.join(';')}`;
+  }
+
   function parsePostNode(container, nested = false) {
+    if (!container) return null;
+    const sig = computePostNodeSig(container, nested);
+    const cached = parsedPostCache.get(container);
+    if (cached && cached.sig === sig) {
+      if (!nested && cached.record?.id) {
+        postNodeIndex.set(cached.record.id, container);
+      }
+      return cached.record;
+    }
+
     const links = Array.from(container.querySelectorAll('a[href]')).filter((a) => ownedBy(a, container));
     const timeAnchor = links.find((a) => a.querySelector('time'));
     const timeEl = timeAnchor?.querySelector('time') ||
@@ -329,7 +374,7 @@
       postNodeIndex.set(id, container);
     }
 
-    return TCO.Schema.createPostRecord({
+    const record = TCO.Schema.createPostRecord({
       id,
       username,
       avatarUrl,
@@ -348,23 +393,44 @@
       isLiked: actions.isLiked,
       isOp
     });
+    parsedPostCache.set(container, { sig, record });
+    return record;
   }
 
   // ---- Sidebar (Trending & Suggested) ----
-  function locateSidebarRoots() {
+  function locateSidebarRoots(mainCol = null) {
     const found = {};
-    for (const el of document.querySelectorAll('h1, h2, h3, [role="heading"], span')) {
-      if (el.childElementCount > 1) continue;
+    const entries = Object.entries(SIDEBAR_PATS);
+
+    const tryCandidate = (el) => {
+      if (el.childElementCount > 1) return;
       const txt = (el.textContent || '').trim();
-      if (!txt || txt.length > 26) continue;
-      for (const [kind, pat] of Object.entries(SIDEBAR_PATS)) {
+      if (!txt || txt.length > 26) return;
+      for (const [kind, pat] of entries) {
         if (found[kind] || !pat.test(txt)) continue;
-        if (isForeign(el) || el.closest('[hidden]')) continue;
+        if (isForeign(el) || (mainCol && mainCol.contains(el)) || el.closest('[hidden]')) continue;
+        if (el.offsetParent === null) continue;
         const r = el.getBoundingClientRect();
-        if (el.offsetParent === null || !r.width || !r.height) continue;
+        if (!r.width || !r.height) continue;
         found[kind] = el;
       }
+    };
+
+    for (const el of document.querySelectorAll('h1, h2, h3, [role="heading"]')) {
+      tryCandidate(el);
       if (found.trending && found.suggested) break;
+    }
+
+    if (!found.trending || !found.suggested) {
+      for (const rail of document.querySelectorAll('aside, [role="complementary"]')) {
+        if (isForeign(rail) || rail.closest('[hidden]')) continue;
+        if (mainCol && (mainCol.contains(rail) || rail.contains(mainCol))) continue;
+        for (const el of rail.querySelectorAll('span')) {
+          tryCandidate(el);
+          if (found.trending && found.suggested) break;
+        }
+        if (found.trending && found.suggested) break;
+      }
     }
 
     const roots = {};
@@ -375,6 +441,7 @@
       let cur = heading.parentElement;
       while (cur && cur !== document.body) {
         if (sibling && cur.contains(sibling)) break;
+        if (mainCol && cur.contains(mainCol)) break;
         const r = cur.getBoundingClientRect();
         if (r.left < hr.left - 48 || r.width > 520) break;
         best = cur;
@@ -463,33 +530,99 @@
     return items;
   }
 
-  function readSidebar() {
-    const roots = locateSidebarRoots();
+  function hasSidebarData(data) {
+    return Boolean(data && (data.trending?.length || data.suggested?.length));
+  }
+
+  function readSidebar(mainCol = null) {
+    const now = Date.now();
+    const cachedOk = hasSidebarData(sidebarCache.data);
+    if (cachedOk && (Boolean(getPostDetailId()) || now - sidebarCache.ts < SIDEBAR_CACHE_TTL_MS)) {
+      return {
+        roots: sidebarCache.roots.filter((r) => r && r.isConnected),
+        data: sidebarCache.data
+      };
+    }
+
+    const roots = locateSidebarRoots(mainCol);
+    const data = {
+      trending: roots.trending ? extractTrending(roots.trending) : [],
+      suggested: roots.suggested ? extractSuggested(roots.suggested) : []
+    };
+    sidebarCache.ts = now;
+    sidebarCache.roots = Object.values(roots);
+    if (hasSidebarData(data) || !cachedOk) {
+      sidebarCache.data = data;
+    }
     return {
-      roots: Object.values(roots),
-      data: {
-        trending: roots.trending ? extractTrending(roots.trending) : [],
-        suggested: roots.suggested ? extractSuggested(roots.suggested) : []
-      }
+      roots: sidebarCache.roots,
+      data: sidebarCache.data
     };
   }
 
-  // ---- Multi-column feed discovery ----
-  function getFeedColumns() {
+  // ---- Multi-column feed discovery & per-snapshot memoization ----
+  function createSnapshotMemo() {
+    return {
+      scrollColCache: new WeakMap(),
+      resolvedColCache: new WeakMap(),
+      visibilityCache: new WeakMap(),
+      sideRoots: null
+    };
+  }
+
+  function isScrollableColumn(el, memo) {
+    if (memo?.scrollColCache.has(el)) {
+      return memo.scrollColCache.get(el);
+    }
+    const oy = getComputedStyle(el).overflowY;
+    const ok = (oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 50;
+    memo?.scrollColCache.set(el, ok);
+    return ok;
+  }
+
+  function findScrollColumnFor(el, memo) {
+    const chain = [];
+    let cur = el.parentElement;
+    let found = null;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (memo?.resolvedColCache.has(cur)) {
+        found = memo.resolvedColCache.get(cur);
+        break;
+      }
+      chain.push(cur);
+      if (isScrollableColumn(cur, memo)) {
+        found = cur;
+        break;
+      }
+      cur = cur.parentElement;
+    }
+    if (memo) {
+      for (const node of chain) {
+        memo.resolvedColCache.set(node, found);
+      }
+    }
+    return found;
+  }
+
+  function isNodeOnScreen(el, memo) {
+    if (memo?.visibilityCache.has(el)) {
+      return memo.visibilityCache.get(el);
+    }
+    const ok = isOnScreen(el);
+    memo?.visibilityCache.set(el, ok);
+    return ok;
+  }
+
+  function getFeedColumns(memo = null) {
     const cols = new Set();
     for (const p of document.querySelectorAll('[data-pressable-container="true"]')) {
       if (isForeign(p)) continue;
-      let cur = p.parentElement;
-      while (cur && cur !== document.body && cur !== document.documentElement) {
-        const oy = getComputedStyle(cur).overflowY;
-        if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight + 50) {
-          cols.add(cur);
-          break;
-        }
-        cur = cur.parentElement;
-      }
+      const col = findScrollColumnFor(p, memo);
+      if (col) cols.add(col);
     }
-    const sideRoots = Object.values(locateSidebarRoots()).filter(Boolean);
+    const sideRoots = memo?.sideRoots
+      ? memo.sideRoots.filter(Boolean)
+      : Object.values(locateSidebarRoots()).filter(Boolean);
     return Array.from(cols)
       .filter((el) => !sideRoots.some((r) => r.contains(el) || el.contains(r)))
       .map((el) => {
@@ -520,14 +653,14 @@
     return cols.sort((a, b) => a.el.getBoundingClientRect().left - b.el.getBoundingClientRect().left)[0].el;
   }
 
-  function topLevelPostNodes() {
+  function topLevelPostNodes(memo = null) {
     const all = Array.from(document.querySelectorAll('[data-pressable-container="true"]'));
-    const cols = isOnHomeFeed() ? getFeedColumns() : [];
+    const cols = isOnHomeFeed() ? getFeedColumns(memo) : [];
     const mainCol = cols.length > 1 ? pickMainColumn(cols) : null;
     return all.filter((el) => {
       if (isForeign(el)) return false;
       if (mainCol && !mainCol.contains(el)) return false;
-      if (!isOnScreen(el)) return false;
+      if (!isNodeOnScreen(el, memo)) return false;
       return !el.parentElement?.closest('[data-pressable-container="true"]');
     });
   }
@@ -560,8 +693,10 @@
 
   function readFeedOrDetailSnapshot() {
     const feedKind = getPageFeedKind();
+    const memo = createSnapshotMemo();
     const sidebar = readSidebar();
-    const nodes = topLevelPostNodes().filter((c) => !sidebar.roots.some((r) => r.contains(c)));
+    memo.sideRoots = sidebar.roots;
+    const nodes = topLevelPostNodes(memo).filter((c) => !sidebar.roots.some((r) => r.contains(c)));
     const entries = [];
     const seen = new Set();
 
