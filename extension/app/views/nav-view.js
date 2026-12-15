@@ -1,0 +1,94 @@
+(() => {
+  'use strict';
+
+  const TCO = (window.TCO = window.TCO || {});
+
+  class NavView {
+    constructor(store) {
+      this.store = store || null;
+    }
+
+    renderRail(el, store = this.store) {
+      if (!el || !store) return;
+      const esc = TCO.escapeHtml;
+      const railDict = store.t().rail || {};
+      const buttons = (TCO.Nav.RAIL_ITEMS || []).map((item) => {
+        const active = typeof item.isActive === 'function' ? Boolean(item.isActive(store)) : false;
+        const label = railDict[item.labelKey] || item.id;
+        return `
+          <button type="button" class="tco-rail-btn ${active ? 'active' : ''}" data-act="rail" data-rail="${esc(item.id)}" title="${esc(label)}">
+            ${TCO.Icons.get(item.icon)}
+          </button>
+        `;
+      }).join('');
+
+      TCO.Dom.setHtml(el, `
+        ${buttons}
+        <div class="tco-rail-spacer"></div>
+        <button type="button" class="tco-rail-btn" data-act="rail" data-rail="apps" data-dd="1" title="${esc(railDict.more || 'More Apps')}">
+          ${TCO.Icons.get('railApps')}
+        </button>
+      `);
+    }
+
+    renderFolders(pane, store = this.store) {
+      if (!pane || !store) return;
+      pane.classList.toggle('collapsed', Boolean(store.folderCollapsed));
+
+      const esc = TCO.escapeHtml;
+      const f = store.t().folders || {};
+      const sections = TCO.Nav.FOLDER_SECTIONS || [];
+
+      const sectionsHtml = sections.map((sec, idx) => {
+        const collapsed = Boolean(sec.collapsible && store.collapsedSections?.has(sec.id));
+        const label = typeof sec.getLabel === 'function'
+          ? sec.getLabel(store)
+          : (f[sec.labelKey] || sec.id);
+        const chev = collapsed ? TCO.Icons.get('chevRight') : TCO.Icons.get('chevDown');
+
+        const itemsHtml = collapsed
+          ? ''
+          : (sec.items || []).map((item) => {
+              const isCompose = item.isOverlay === 'compose';
+              const active = item.isOverlay
+                ? store.readingOverlay === item.isOverlay
+                : (!store.readingOverlay && store.rail === 'mail' && store.folder === item.id);
+              const rawBadge = typeof item.getBadge === 'function' ? item.getBadge(store) : '';
+              const badge = rawBadge === 0 || rawBadge === null || rawBadge === undefined ? '' : String(rawBadge);
+              const itemLabel = TCO.Nav.getFolderLabel(item, store);
+              const act = isCompose ? 'new-mail' : 'folder';
+
+              return `
+                <button type="button" class="tco-folder-btn ${active ? 'active' : ''}" data-act="${act}" data-folder="${esc(item.id)}">
+                  ${TCO.Icons.get(item.icon)}
+                  <span class="tco-folder-name">${esc(itemLabel)}</span>
+                  <span class="tco-folder-badge ${item.mutedBadge ? 'muted' : ''}">${esc(badge)}</span>
+                </button>
+              `;
+            }).join('');
+
+        return `
+          ${idx > 0 ? '<div class="tco-folder-sep"></div>' : ''}
+          <button type="button" class="tco-folder-heading" data-act="toggle-section" data-section="${esc(sec.id)}" aria-expanded="${collapsed ? 'false' : 'true'}">
+            ${chev}
+            <span title="${esc(label)}">${esc(label)}</span>
+          </button>
+          ${itemsHtml}
+        `;
+      }).join('');
+
+      TCO.Dom.setHtml(pane, `
+        <div class="tco-folder-top">
+          <button type="button" class="tco-folder-collapse" data-act="toggle-folders" title="${esc(store.folderCollapsed ? f.expandPane : f.collapsePane)}">
+            ${store.folderCollapsed ? TCO.Icons.get('chevRight') : TCO.Icons.get('chevLeft')}
+          </button>
+        </div>
+        <div class="tco-folder-tree">
+          ${sectionsHtml}
+        </div>
+      `);
+    }
+  }
+
+  TCO.NavView = NavView;
+})();

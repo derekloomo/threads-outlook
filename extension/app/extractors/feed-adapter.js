@@ -1,0 +1,855 @@
+(() => {
+  'use strict';
+
+  const TCO = (window.TCO = window.TCO || {});
+  const U = TCO.ExtractUtils;
+
+  const {
+    postNodeIndex,
+    expandBtnIndex,
+    videoNodeIndex,
+    sidebarNodeIndex,
+    NOISE_ARIA,
+    NOISE_LABEL,
+    EXPAND_REPLY_PAT,
+    MAIN_COL_PAT,
+    SIDEBAR_PATS,
+    TOPIC_COUNT_PAT,
+    FOLLOW_PAT,
+    FOLLOWING_PAT,
+    FOLLOWERS_PAT,
+    isForeign,
+    ownedBy,
+    controlLabel,
+    plainTextNoSvg,
+    extractCount,
+    walkVisibleText,
+    mostlyOverlaps,
+    isOnScreen
+  } = U;
+
+  const FEED_KINDS = new Set(['for_you', 'following', 'liked', 'saved']);
+
+  const FEED_ROUTES = {
+    for_you: {
+      path: '/',
+      pathPat: /^\/(for_you\/?)?$/i,
+      labelPat: /^(Home|For you|首頁|為你推薦)$/i,
+      colPat: /^(為你推薦|首頁|For you|Home)$/i
+    },
+    following: {
+      path: '/following',
+      pathPat: /^\/following\/?$/i,
+      labelPat: /^(Following|追蹤中)$/i,
+      colPat: /^(追蹤中|Following)$/i
+    },
+    liked: {
+      path: '/liked',
+      pathPat: /^\/liked\/?$/i,
+      labelPat: /^(Liked|已讚好|說讚的內容|已按讚)$/i,
+      colPat: /^(已讚好|說讚的內容|已按讚|Liked)$/i
+    },
+    saved: {
+      path: '/saved',
+      pathPat: /^\/saved\/?$/i,
+      labelPat: /^(Saved|已儲存)$/i,
+      colPat: /^(已儲存|Saved)$/i
+    }
+  };
+
+  function getPageFeedKind() {
+    const p = location.pathname || '/';
+    if (/^\/messages(\/|$)/i.test(p)) return 'dm';
+    if (/\/@[^/]+\/post\/[A-Za-z0-9_-]+/i.test(p)) return 'detail';
+    if (/^\/following\/?$/i.test(p)) return 'following';
+    if (/^\/liked\/?$/i.test(p)) return 'liked';
+    if (/^\/saved\/?$/i.test(p)) return 'saved';
+    if (p === '/' || /^\/for_you\/?$/i.test(p)) return 'for_you';
+    if (!/^https?:$/i.test(location.protocol)) return 'for_you';
+    return 'other';
+  }
+
+  function isOnHomeFeed() {
+    return FEED_KINDS.has(getPageFeedKind());
+  }
+
+  function getPostDetailId() {
+    const m = location.pathname.match(/\/@[^/]+\/post\/([A-Za-z0-9_-]+)/);
+    return m ? m[1] : null;
+  }
+
+  function readActions(container) {
+    const out = {
+      likesLabel: '',
+      repliesLabel: '',
+      repostsLabel: '',
+      sharesLabel: '',
+      isLiked: false,
+      likeBtn: null,
+      replyBtn: null,
+      repostBtn: null
+    };
+    const btns = Array.from(container.querySelectorAll('button, [role="button"]')).filter((b) => ownedBy(b, container));
+    for (const b of btns) {
+      const lbl = controlLabel(b);
+      if (!lbl) continue;
+      const num = extractCount(b);
+      if (/^(Like|Unlike|讚|取消讚|喜歡|收回讚)/i.test(lbl)) {
+        out.likeBtn = b;
+        out.likesLabel = num;
+        const svg = b.querySelector('svg');
+        const col = svg ? getComputedStyle(svg).color : '';
+        out.isLiked = /^(Unlike|取消讚|收回讚)/i.test(lbl) || /255,\s*(0|48),\s*(52|64)/.test(col);
+      } else if (/^(Comment|Reply|留言|回覆)/i.test(lbl)) {
+        out.replyBtn = b;
+        out.repliesLabel = num;
+      } else if (/^(Repost|Remove repost|轉發|移除轉發)/i.test(lbl)) {
+        out.repostBtn = b;
+        out.repostsLabel = num;
+      } else if (/^(Share|分享)/i.test(lbl)) {
+        out.sharesLabel = num;
+      }
+    }
+    return out;
+  }
+
+  function readMedia(container, avatarUrl, postId, nested) {
+    const media = [];
+    const seen = new Set();
+    const posterSrcs = new Set();
+    const vidRects = [];
+
+    const vids = Array.from(container.querySelectorAll('video')).filter((v) => ownedBy(v, container));
+    vids.forEach((v, idx) => {
+      const src = v.currentSrc || v.src || v.querySelector('source')?.src || '';
+      const isBlob = /^blob:/i.test(src);
+      const vr = v.getBoundingClientRect();
+      const hasBox = vr.width > 20 && vr.height > 20;
+      if (hasBox) vidRects.push(vr);
+
+      let poster = v.poster || '';
+      const wrap = v.closest('[role="button"]') || v.parentElement?.parentElement || v.parentElement;
+      if (wrap && container.contains(wrap)) {
+        wrap.querySelectorAll('img').forEach((im) => {
+          if (im.src) {
+            posterSrcs.add(im.src);
+            if (!poster) poster = im.src;
+          }
+        });
+      }
+
+      const liveKey = `${nested ? 'q:' : ''}${postId}:v:${idx}`;
+      if (src || isBlob || poster || hasBox) {
+        videoNodeIndex.set(liveKey, { video: v, container, idx, postId: nested ? '' : postId });
+        media.push({
+          type: 'video',
+          url: isBlob ? '' : src,
+          poster,
+          liveKey,
+          isLiveStream: isBlob || !src
+        });
+      }
+    });
+
+    const imgs = Array.from(container.querySelectorAll('img')).filter((im) => ownedBy(im, container));
+    for (const im of imgs) {
+      const src = im.src || '';
+      if (!src || seen.has(src) || posterSrcs.has(src) || (avatarUrl && src === avatarUrl)) continue;
+      const alt = (im.alt || '').toLowerCase();
+      if (alt.includes('profile picture') || alt.includes('大頭貼') || alt.includes('頭像')) continue;
+
+      const anchor = im.closest('a');
+      if (anchor) {
+        const href = anchor.getAttribute('href') || '';
+        if (/^\/@[^/]+\/?$/.test(href) || href.startsWith('http')) continue;
+      }
+
+      if (vidRects.length && vidRects.some((vr) => mostlyOverlaps(im.getBoundingClientRect(), vr))) continue;
+
+      const w = im.naturalWidth || im.width || 0;
+      const h = im.naturalHeight || im.height || 0;
+      if (w > 0 && w < 44 && h > 0 && h < 44) continue;
+
+      seen.add(src);
+      media.push({ type: 'image', url: src, alt: im.alt || '' });
+    }
+
+    return media;
+  }
+
+  function readLinkCards(container) {
+    const cards = [];
+    const seen = new Set();
+    const anchors = Array.from(container.querySelectorAll('a[href]')).filter((a) => ownedBy(a, container));
+    for (const a of anchors) {
+      const href = a.getAttribute('href') || '';
+      if (!/^https?:\/\//i.test(href)) continue;
+      if (href.includes('threads.com/@') || href.includes('threads.net/@')) continue;
+
+      let thumb = a.querySelector('img')?.src || '';
+      if (!thumb) {
+        const bgEl = a.querySelector('[style*="background-image"]');
+        const m = bgEl?.style?.backgroundImage?.match(/url\(["']?([^"')]+)["']?\)/);
+        if (m) thumb = m[1];
+      }
+
+      const lines = (a.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
+      if (!thumb && lines.length < 2) continue;
+
+      let target = href;
+      try {
+        const u = new URL(href);
+        if (u.hostname === 'l.threads.com' && u.searchParams.get('u')) {
+          target = u.searchParams.get('u');
+        }
+      } catch (_) {}
+
+      if (seen.has(target)) continue;
+      seen.add(target);
+
+      let fallbackHost = target;
+      try { fallbackHost = new URL(target).hostname.replace(/^www\./, ''); } catch (_) {}
+
+      const startsWithDomain = lines[0] && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(lines[0]);
+      const domain = startsWithDomain ? lines[0] : fallbackHost;
+      const bodyLines = startsWithDomain ? lines.slice(1) : lines;
+
+      cards.push({
+        url: target,
+        domain,
+        title: bodyLines[0] || target,
+        subtitle: bodyLines.slice(1).join(' · '),
+        thumb
+      });
+    }
+    return cards;
+  }
+
+  function readBodyText(container, username, topicTag, actions) {
+    const skip = (node) => {
+      if (node.getAttribute('data-pressable-container') === 'true') return true;
+      const tag = node.tagName.toUpperCase();
+      if (tag === 'SVG' || tag === 'VIDEO' || tag === 'AUDIO') return true;
+      const aria = (node.getAttribute('aria-label') || '').trim();
+      if (aria === 'Video player' || aria === '影片播放器') return true;
+      if (tag === 'A') {
+        if (node.querySelector('img') || node.querySelector('time')) return true;
+        const href = node.getAttribute('href') || '';
+        if (href.includes('tag_id=') || href.includes('serp_type=tags')) return true;
+        if (/^\/@[^/]+\/?$/.test(href)) {
+          const txt = plainTextNoSvg(node);
+          if (!txt || txt === username || txt === `@${username}`) return true;
+        }
+      }
+      if (tag === 'BUTTON' || node.getAttribute('role') === 'button') {
+        if (NOISE_ARIA.test(aria)) return true;
+        if (NOISE_LABEL.test(plainTextNoSvg(node))) return true;
+      }
+      return false;
+    };
+
+    const raw = walkVisibleText(container, skip).replace(/\u00A0/g, ' ');
+    let lines = raw.split('\n').map((s) => s.trim()).filter(Boolean);
+
+    const headSkip = new Set([
+      username, `@${username}`, topicTag, '·', '•',
+      'Author', '作者', 'Verified', '已驗證', 'Pinned', '已置頂', 'Follow', '追蹤'
+    ].filter(Boolean));
+
+    while (lines.length && headSkip.has(lines[0])) lines.shift();
+    if (lines.length && /^\d+[smhdw]$|^剛剛$|^\d+\s*(秒|分鐘|小時|天|週)/.test(lines[0])) lines.shift();
+    while (lines.length && headSkip.has(lines[0])) lines.shift();
+
+    const countSet = new Set([actions.likesLabel, actions.repliesLabel, actions.repostsLabel, actions.sharesLabel].filter(Boolean));
+    lines = lines.filter((l) => !/^(儲存|已儲存|AI\s*內容|AI\s*info|\d+\s*\/\s*\d+|Translate|查看翻譯|翻譯)$/i.test(l));
+    while (lines.length && countSet.has(lines[lines.length - 1])) lines.pop();
+
+    return lines
+      .map((l) => l.replace(/\s*(Translate|查看翻譯|翻譯|儲存|AI\s*內容)$/i, '').trim())
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+  }
+
+  function parsePostNode(container, nested = false) {
+    const links = Array.from(container.querySelectorAll('a[href]')).filter((a) => ownedBy(a, container));
+    const timeAnchor = links.find((a) => a.querySelector('time'));
+    const timeEl = timeAnchor?.querySelector('time') ||
+      Array.from(container.querySelectorAll('time')).find((t) => ownedBy(t, container));
+
+    const timeHref = timeAnchor?.getAttribute('href') || '';
+    const postLinkAnchor = /\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(timeHref)
+      ? timeAnchor
+      : links.find((a) => /^\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(a.getAttribute('href') || '')) || timeAnchor;
+
+    const postHref = postLinkAnchor?.getAttribute('href') || '';
+    const postMatch = postHref.match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+    const authorAnchor = links.find((a) => /^\/@[^/]+\/?$/.test(a.getAttribute('href') || ''));
+
+    const username =
+      postMatch?.[1] ||
+      (authorAnchor?.getAttribute('href') || '').replace(/^\/@/, '').replace(/\/$/, '') ||
+      '';
+    if (!username && !postMatch) return null;
+
+    const id = postMatch?.[2] || `post-${username}-${(container.innerText || '').slice(0, 32).replace(/\W+/g, '')}`;
+    const origin = /^https?:$/i.test(location.protocol) ? location.origin : 'https://www.threads.com';
+    const url = postHref ? new URL(postHref, origin).href : `${origin}/@${username}`;
+
+    const avatarUrl =
+      links
+        .filter((a) => /^\/@[^/]+\/?$/.test(a.getAttribute('href') || ''))
+        .map((a) => a.querySelector('img')?.src)
+        .find(Boolean) || '';
+
+    const topicAnchor = links.find((a) => {
+      const h = a.getAttribute('href') || '';
+      return h.includes('tag_id=') || h.includes('serp_type=tags');
+    });
+    const topicTag = (topicAnchor?.innerText || '').trim();
+
+    const dt = timeEl?.getAttribute('datetime');
+    const parsedMs = dt ? Date.parse(dt) : NaN;
+    const timestamp = Number.isNaN(parsedMs) ? Date.now() : parsedMs;
+    const rawTime = (timeEl?.innerText || '').trim();
+
+    const topLines = (container.innerText || '').split('\n').slice(0, 6).map((s) => s.trim());
+    const isOp = topLines.some((l) => /^(Author|作者)$/i.test(l));
+
+    const actions = readActions(container);
+    const media = readMedia(container, avatarUrl, id, nested);
+    const linkCards = readLinkCards(container);
+    const text = readBodyText(container, username, topicTag, actions);
+
+    let quotedPost = null;
+    if (!nested) {
+      const inner = container.querySelector('[data-pressable-container="true"]');
+      if (inner) quotedPost = parsePostNode(inner, true);
+      postNodeIndex.set(id, container);
+    }
+
+    return TCO.Schema.createPostRecord({
+      id,
+      username,
+      avatarUrl,
+      topicTag,
+      url,
+      postHref,
+      timestamp,
+      rawTime,
+      text,
+      media,
+      linkCards,
+      quotedPost,
+      likesLabel: actions.likesLabel,
+      repliesLabel: actions.repliesLabel,
+      repostsLabel: actions.repostsLabel,
+      isLiked: actions.isLiked,
+      isOp
+    });
+  }
+
+  // ---- Sidebar (Trending & Suggested) ----
+  function locateSidebarRoots() {
+    const found = {};
+    for (const el of document.querySelectorAll('h1, h2, h3, [role="heading"], span')) {
+      if (el.childElementCount > 1) continue;
+      const txt = (el.textContent || '').trim();
+      if (!txt || txt.length > 26) continue;
+      for (const [kind, pat] of Object.entries(SIDEBAR_PATS)) {
+        if (found[kind] || !pat.test(txt)) continue;
+        if (isForeign(el) || el.closest('[hidden]')) continue;
+        const r = el.getBoundingClientRect();
+        if (el.offsetParent === null || !r.width || !r.height) continue;
+        found[kind] = el;
+      }
+      if (found.trending && found.suggested) break;
+    }
+
+    const roots = {};
+    for (const [kind, heading] of Object.entries(found)) {
+      const sibling = Object.entries(found).find(([k]) => k !== kind)?.[1] || null;
+      const hr = heading.getBoundingClientRect();
+      let best = heading.parentElement;
+      let cur = heading.parentElement;
+      while (cur && cur !== document.body) {
+        if (sibling && cur.contains(sibling)) break;
+        const r = cur.getBoundingClientRect();
+        if (r.left < hr.left - 48 || r.width > 520) break;
+        best = cur;
+        cur = cur.parentElement;
+      }
+      if (best) roots[kind] = best;
+    }
+    return roots;
+  }
+
+  function extractTrending(root) {
+    const countNodes = Array.from(root.querySelectorAll('span, div')).filter(
+      (el) => el.childElementCount === 0 && TOPIC_COUNT_PAT.test((el.textContent || '').trim())
+    );
+    const items = [];
+    const seen = new Set();
+    for (const leaf of countNodes) {
+      let item = leaf;
+      while (
+        item.parentElement &&
+        item.parentElement !== root &&
+        countNodes.filter((c) => item.parentElement.contains(c)).length === 1
+      ) {
+        item = item.parentElement;
+      }
+      const lines = (item.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
+      const countLabel = lines.find((l) => TOPIC_COUNT_PAT.test(l)) || '';
+      const title = lines.find((l) => l !== countLabel) || '';
+      if (!title) continue;
+      const id = `tr:${title}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const openEl = item.closest('a[href], [role="link"], [role="button"]') || item;
+      sidebarNodeIndex.set(id, { openEl, followEl: null });
+      items.push({
+        id,
+        kind: 'trending',
+        title,
+        summary: lines.filter((l) => l !== title && l !== countLabel).join(' '),
+        countLabel
+      });
+    }
+    return items;
+  }
+
+  function extractSuggested(root) {
+    const handleOf = (a) => {
+      const m = (a.getAttribute('href') || '').match(/^\/@([^/?#]+)\/?$/);
+      return m ? m[1] : null;
+    };
+    const byHandle = new Map();
+    for (const a of root.querySelectorAll('a[href^="/@"]')) {
+      const u = handleOf(a);
+      if (u && !byHandle.has(u)) byHandle.set(u, a);
+    }
+
+    const items = [];
+    for (const [username, link] of byHandle.entries()) {
+      let card = link;
+      while (card.parentElement && card.parentElement !== root) {
+        const users = new Set(Array.from(card.parentElement.querySelectorAll('a[href^="/@"]')).map(handleOf).filter(Boolean));
+        if (users.size > 1) break;
+        card = card.parentElement;
+      }
+      const followEl = Array.from(card.querySelectorAll('button, [role="button"]')).find((b) =>
+        FOLLOW_PAT.test((b.innerText || b.textContent || '').trim())
+      ) || null;
+      const fText = followEl ? (followEl.innerText || followEl.textContent || '').trim() : '';
+      const lines = (card.innerText || '').split('\n').map((s) => s.trim()).filter((l) => l && l !== fText && l !== username);
+      const followersLabel = lines.find((l) => FOLLOWERS_PAT.test(l)) || '';
+      const rest = lines.filter((l) => l !== followersLabel);
+      const id = `sg:${username}`;
+      sidebarNodeIndex.set(id, { openEl: link, followEl });
+      items.push({
+        id,
+        kind: 'suggested',
+        username,
+        displayName: rest[0] || '',
+        bio: rest.slice(1).join('\n'),
+        followersLabel,
+        isFollowing: FOLLOWING_PAT.test(fText),
+        avatarLetter: (username[0] || 'U').toUpperCase(),
+        avatarColor: TCO.hashColor(username)
+      });
+    }
+    return items;
+  }
+
+  function readSidebar() {
+    const roots = locateSidebarRoots();
+    return {
+      roots: Object.values(roots),
+      data: {
+        trending: roots.trending ? extractTrending(roots.trending) : [],
+        suggested: roots.suggested ? extractSuggested(roots.suggested) : []
+      }
+    };
+  }
+
+  // ---- Multi-column feed discovery ----
+  function getFeedColumns() {
+    const cols = new Set();
+    for (const p of document.querySelectorAll('[data-pressable-container="true"]')) {
+      if (isForeign(p)) continue;
+      let cur = p.parentElement;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const oy = getComputedStyle(cur).overflowY;
+        if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight + 50) {
+          cols.add(cur);
+          break;
+        }
+        cur = cur.parentElement;
+      }
+    }
+    const sideRoots = Object.values(locateSidebarRoots()).filter(Boolean);
+    return Array.from(cols)
+      .filter((el) => !sideRoots.some((r) => r.contains(el) || el.contains(r)))
+      .map((el) => {
+        let title = '';
+        let a = el.parentElement;
+        for (let d = 0; a && a !== document.body && d < 6; d++, a = a.parentElement) {
+          const leaf = Array.from(a.querySelectorAll('span, div, h1, h2')).find((n) => {
+            if (el.contains(n) || n.children.length) return false;
+            const t = (n.textContent || '').trim();
+            return t.length > 0 && t.length < 20;
+          });
+          if (leaf) { title = leaf.textContent.trim(); break; }
+        }
+        return { el, title };
+      });
+  }
+
+  function pickMainColumn(cols = getFeedColumns()) {
+    if (!cols.length) return null;
+    const kind = getPageFeedKind();
+    const activeColPat = FEED_ROUTES[kind]?.colPat;
+    if (activeColPat) {
+      const exact = cols.find((c) => activeColPat.test(c.title));
+      if (exact) return exact.el;
+    }
+    const named = cols.find((c) => MAIN_COL_PAT.test(c.title));
+    if (named) return named.el;
+    return cols.sort((a, b) => a.el.getBoundingClientRect().left - b.el.getBoundingClientRect().left)[0].el;
+  }
+
+  function topLevelPostNodes() {
+    const all = Array.from(document.querySelectorAll('[data-pressable-container="true"]'));
+    const cols = isOnHomeFeed() ? getFeedColumns() : [];
+    const mainCol = cols.length > 1 ? pickMainColumn(cols) : null;
+    return all.filter((el) => {
+      if (isForeign(el)) return false;
+      if (mainCol && !mainCol.contains(el)) return false;
+      if (!isOnScreen(el)) return false;
+      return !el.parentElement?.closest('[data-pressable-container="true"]');
+    });
+  }
+
+  function findExpandButton(scope, excluded) {
+    if (!scope) return null;
+    for (const el of scope.querySelectorAll('a, button, [role="button"]')) {
+      if (isForeign(el) || excluded.some((c) => c.contains(el))) continue;
+      const txt = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+      if (txt && txt.length <= 40 && EXPAND_REPLY_PAT.test(txt)) {
+        return { el, label: txt };
+      }
+    }
+    return null;
+  }
+
+  function findReplyCluster(container, mainContainer) {
+    let cur = container.parentElement;
+    let best = container.parentElement;
+    for (let d = 0; d < 3 && cur && cur !== document.body; d++) {
+      if (mainContainer && cur.contains(mainContainer)) break;
+      const inside = Array.from(cur.querySelectorAll('[data-pressable-container="true"]'))
+        .filter((n) => !n.parentElement?.closest('[data-pressable-container="true"]'));
+      if (inside.length >= 1 && inside.length <= 6) best = cur;
+      else break;
+      cur = cur.parentElement;
+    }
+    return best;
+  }
+
+  function readFeedOrDetailSnapshot() {
+    const feedKind = getPageFeedKind();
+    const sidebar = readSidebar();
+    const nodes = topLevelPostNodes().filter((c) => !sidebar.roots.some((r) => r.contains(c)));
+    const entries = [];
+    const seen = new Set();
+
+    for (const c of nodes) {
+      const post = parsePostNode(c, false);
+      if (post && !seen.has(post.id)) {
+        seen.add(post.id);
+        entries.push({ post, node: c });
+      }
+    }
+
+    const detailId = getPostDetailId();
+    if (detailId) {
+      const mainEntry = entries.find((e) => e.post.id === detailId) || null;
+      if (!mainEntry) {
+        return {
+          schemaVersion: TCO.Schema.SCHEMA_VERSION,
+          pageType: 'detail-loading',
+          feedKind,
+          detailId,
+          mainPost: null,
+          replies: [],
+          sidebar: sidebar.data
+        };
+      }
+
+      const mainPost = mainEntry.post;
+      const mainRect = mainEntry.node.getBoundingClientRect();
+      const replyEntries = entries.filter((e) => {
+        if (e.post.id === mainPost.id) return false;
+        if (!(mainEntry.node.compareDocumentPosition(e.node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+        const r = e.node.getBoundingClientRect();
+        const overlapX = Math.min(mainRect.right, r.right) - Math.max(mainRect.left, r.left);
+        return overlapX >= Math.min(mainRect.width, r.width) * 0.45;
+      });
+
+      const roots = new Map();
+      const groups = new Map();
+      for (const entry of replyEntries) {
+        const anchor = findReplyCluster(entry.node, mainEntry.node);
+        if (entry.post.author.username === mainPost.author.username) {
+          entry.post.thread.isOp = true;
+        }
+        if (anchor && roots.has(anchor)) {
+          entry.post.thread.depth = 1;
+          entry.post.thread.parentAuthor = roots.get(anchor).author.username;
+          groups.get(anchor).push(entry);
+        } else {
+          entry.post.thread.depth = 0;
+          entry.post.thread.parentAuthor = '';
+          if (anchor) {
+            roots.set(anchor, entry.post);
+            groups.set(anchor, [entry]);
+          }
+        }
+      }
+
+      for (const [anchor, list] of groups.entries()) {
+        const last = list[list.length - 1];
+        const hit = findExpandButton(anchor, list.map((g) => g.node));
+        if (hit) {
+          last.post.thread.hasExpandReplies = true;
+          last.post.thread.expandRepliesLabel = hit.label;
+          expandBtnIndex.set(last.post.id, hit.el);
+        }
+      }
+
+      return {
+        schemaVersion: TCO.Schema.SCHEMA_VERSION,
+        pageType: 'detail',
+        feedKind,
+        detailId,
+        mainPost,
+        replies: replyEntries.map((e) => e.post),
+        sidebar: sidebar.data
+      };
+    }
+
+    return {
+      schemaVersion: TCO.Schema.SCHEMA_VERSION,
+      pageType: 'feed',
+      feedKind,
+      posts: entries.map((e) => e.post).filter((p) => Boolean(p.postHref)),
+      sidebar: sidebar.data
+    };
+  }
+
+  // ---- Action Drivers ----
+  function triggerPostAction(postId, kind) {
+    const node = postNodeIndex.get(postId);
+    if (!node || !document.contains(node)) return { ok: false };
+    const acts = readActions(node);
+    const btn = kind === 'like' ? acts.likeBtn : kind === 'repost' ? acts.repostBtn : acts.replyBtn;
+    if (!btn) return { ok: false };
+    btn.click();
+    return { ok: true };
+  }
+
+  function openPostDetail(post) {
+    const node = postNodeIndex.get(post.id);
+    if (node && document.contains(node)) {
+      const link = Array.from(node.querySelectorAll('a[href*="/post/"]'))
+        .find((a) => ownedBy(a, node) && a.querySelector('time'))
+        || Array.from(node.querySelectorAll('a[href*="/post/"]'))
+          .find((a) => ownedBy(a, node) && /^\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(a.getAttribute('href') || ''));
+      if (link) { link.click(); return true; }
+    }
+    if (post.url) { location.href = post.url; return true; }
+    return false;
+  }
+
+  function extractAnchorPath(a) {
+    const href = (a.getAttribute('href') || '').trim();
+    if (!href) return '';
+    if (href.startsWith('/')) {
+      return href.split(/[?#]/)[0] || '/';
+    }
+    if (/^https?:\/\//i.test(href)) {
+      try {
+        const u = new URL(href);
+        if (u.origin === location.origin) return u.pathname || '/';
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  function isVisibleControl(el) {
+    if (!el || isForeign(el) || el.closest('[hidden]')) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+
+  function matchesLabel(el, pat) {
+    const txt = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+    return pat.test(txt) || pat.test(controlLabel(el));
+  }
+
+  function normalizePath(p) {
+    const clean = String(p || '/').replace(/\/+$/, '');
+    return clean || '/';
+  }
+
+  function navigateFeed(kind) {
+    const route = FEED_ROUTES[kind];
+    if (!route) return false;
+
+    const visibleAnchors = Array.from(document.querySelectorAll('a[href]')).filter((a) => {
+      if (!isVisibleControl(a)) return false;
+      const p = extractAnchorPath(a);
+      return Boolean(p) && route.pathPat.test(p);
+    });
+
+    const bestAnchor =
+      visibleAnchors.find((a) => matchesLabel(a, route.labelPat)) ||
+      visibleAnchors.find((a) => Boolean(a.closest('nav, [role="navigation"], [role="tablist"]'))) ||
+      visibleAnchors[0] ||
+      null;
+
+    if (bestAnchor) {
+      bestAnchor.click();
+      return true;
+    }
+
+    const sideRoots = Object.values(locateSidebarRoots()).filter(Boolean);
+    const tabPick = Array.from(document.querySelectorAll('[role="tab"], [role="link"], [role="menuitem"]'))
+      .find((el) => {
+        if (!isVisibleControl(el)) return false;
+        if (el.closest('[data-pressable-container="true"]')) return false;
+        if (sideRoots.some((r) => r.contains(el))) return false;
+        return matchesLabel(el, route.labelPat);
+      }) || null;
+
+    if (tabPick) {
+      tabPick.click();
+      return true;
+    }
+
+    if (/^https?:$/i.test(location.protocol)) {
+      if (normalizePath(location.pathname) !== normalizePath(route.path) && getPageFeedKind() !== kind) {
+        location.href = route.path;
+        return true;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function navigateHome() {
+    return navigateFeed('for_you');
+  }
+
+  function navigateBack() {
+    const btn = Array.from(document.querySelectorAll('button, [role="button"]'))
+      .find((b) => !isForeign(b) && /^(Back|返回)$/i.test(controlLabel(b)));
+    if (btn) { btn.click(); return true; }
+    if (history.length > 1) { history.back(); return true; }
+    return navigateHome();
+  }
+
+  function scrollFeedDown() {
+    const cols = getFeedColumns();
+    const main = cols.length > 1 ? pickMainColumn(cols) : null;
+    if (main) {
+      main.scrollBy({ top: Math.max(main.clientHeight * 1.4, 900), behavior: 'auto' });
+      return;
+    }
+    window.scrollBy({ top: Math.max(window.innerHeight * 1.4, 900), behavior: 'auto' });
+  }
+
+  function openNativeComposer() {
+    const btn = Array.from(document.querySelectorAll('button, [role="button"], a'))
+      .find((el) => !isForeign(el) && /^(Create|建立|發文|新串文)$/i.test(controlLabel(el)));
+    if (btn) { btn.click(); return true; }
+    return false;
+  }
+
+  function expandSubReplies(replyId) {
+    const cached = expandBtnIndex.get(replyId);
+    if (cached && document.contains(cached)) { cached.click(); return { ok: true }; }
+    const node = postNodeIndex.get(replyId);
+    if (node && document.contains(node)) {
+      const hit = findExpandButton(node.parentElement?.parentElement || node.parentElement, [node]);
+      if (hit?.el) { hit.el.click(); return { ok: true }; }
+    }
+    return { ok: false };
+  }
+
+  function loadMoreReplies() {
+    const more = Array.from(document.querySelectorAll('button, [role="button"], a'))
+      .filter((el) => !isForeign(el))
+      .find((el) => /^(顯示更多回覆|查看其他回覆|View more replies|Show more replies|Load more replies)/i.test((el.innerText || el.textContent || '').trim()));
+    if (more) more.click();
+    scrollFeedDown();
+    return true;
+  }
+
+  function openSidebarEntry(id) {
+    const ref = sidebarNodeIndex.get(id);
+    if (!ref?.openEl || !document.contains(ref.openEl)) return false;
+    ref.openEl.click();
+    return true;
+  }
+
+  function followSidebarEntry(id) {
+    const ref = sidebarNodeIndex.get(id);
+    if (!ref?.followEl || !document.contains(ref.followEl)) return false;
+    ref.followEl.click();
+    return true;
+  }
+
+  function getLiveVideo(key) {
+    const ref = videoNodeIndex.get(key);
+    if (!ref) return null;
+    if (ref.video && document.contains(ref.video)) return ref.video;
+    const host = (ref.container && document.contains(ref.container)) ? ref.container : (ref.postId ? postNodeIndex.get(ref.postId) : null);
+    if (host && document.contains(host)) {
+      const list = Array.from(host.querySelectorAll('video')).filter((v) => !ref.postId || ownedBy(v, host));
+      const fresh = list[ref.idx] || list[0] || null;
+      if (fresh) { ref.video = fresh; ref.container = host; return fresh; }
+    }
+    return null;
+  }
+
+  TCO.FeedAdapter = {
+    getPageFeedKind,
+    isOnHomeFeed,
+    getPostDetailId,
+    readActions,
+    readMedia,
+    readLinkCards,
+    readBodyText,
+    parsePostNode,
+    locateSidebarRoots,
+    readSidebar,
+    getFeedColumns,
+    pickMainColumn,
+    topLevelPostNodes,
+    readFeedOrDetailSnapshot,
+    triggerPostAction,
+    openPostDetail,
+    navigateFeed,
+    navigateHome,
+    navigateBack,
+    scrollFeedDown,
+    openNativeComposer,
+    expandSubReplies,
+    loadMoreReplies,
+    openSidebarEntry,
+    followSidebarEntry,
+    getLiveVideo
+  };
+})();

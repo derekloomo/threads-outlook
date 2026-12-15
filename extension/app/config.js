@@ -186,18 +186,30 @@
         expandRibbon: 'Expand Ribbon',
         collapseRibbon: 'Collapse Ribbon'
       },
-      rail: { mail: 'Mail', people: 'People', tasks: 'Tasks (Flagged)', notes: 'Notes (Priority)', more: 'More Apps' },
+      rail: {
+        mail: 'Mail',
+        dm: 'Direct Messages',
+        contacts: 'Contacts',
+        todo: 'To Do (Flagged)',
+        people: 'People',
+        tasks: 'Tasks (Flagged)',
+        more: 'More Apps'
+      },
       folders: {
         favorites: 'Favorites',
         inbox: 'Inbox',
+        for_you: 'For You',
+        following: 'Following',
+        liked: 'Liked',
+        saved: 'Saved',
         dm: 'Direct Messages',
-        sent: 'Sent Items',
-        deleted: 'Deleted Items',
+        attachments: 'Attachments',
+        priority: 'Priority',
+        trending: 'Trending',
+        suggested: 'Suggested',
+        sent: 'Sent',
         drafts: 'Drafts',
-        priority: '01_Priority',
-        attachments: '02_Attachments',
-        trending: '03_Trending Topics',
-        suggested: '04_Suggested Contacts',
+        deleted: 'Deleted',
         flagged: 'Flagged Items',
         contacts: 'Contacts',
         expandPane: 'Expand Folder Pane',
@@ -206,6 +218,8 @@
       list: {
         all: 'All',
         unread: 'Unread',
+        focused: 'Focused',
+        other: 'Other',
         byDate: 'By Date',
         byLikes: 'By Likes',
         byReplies: 'By Replies',
@@ -394,18 +408,30 @@
         expandRibbon: '展開功能區',
         collapseRibbon: '摺疊功能區'
       },
-      rail: { mail: '郵件', people: '連絡人', tasks: '工作（已標記旗標）', notes: '記事（重點追蹤）', more: '更多應用程式' },
+      rail: {
+        mail: '郵件',
+        dm: '私訊',
+        contacts: '連絡人',
+        todo: '待辦（已標記旗標）',
+        people: '連絡人',
+        tasks: '工作（已標記旗標）',
+        more: '更多應用程式'
+      },
       folders: {
         favorites: '我的最愛',
         inbox: '收件匣',
-        dm: '私人訊息 (DM)',
-        sent: '寄件備份',
-        deleted: '已刪除的項目',
+        for_you: '為你推薦',
+        following: '追蹤中',
+        liked: '已讚好',
+        saved: '已儲存',
+        dm: '私訊',
+        attachments: '含附件',
+        priority: '重要追蹤',
+        trending: '熱門趨勢',
+        suggested: '推薦追蹤',
+        sent: '已傳送',
         drafts: '草稿',
-        priority: '01_重點追蹤',
-        attachments: '02_含附件郵件',
-        trending: '03_最新趨勢話題',
-        suggested: '04_追蹤建議',
+        deleted: '已刪除',
         flagged: '已標記旗標',
         contacts: '聯絡人清單',
         expandPane: '展開資料夾窗格',
@@ -414,6 +440,8 @@
       list: {
         all: '全部',
         unread: '未讀取',
+        focused: '焦點',
+        other: '其他',
         byDate: '依日期',
         byLikes: '依讚數',
         byReplies: '依回覆數',
@@ -567,6 +595,18 @@
         videoMissing: '原始影片已不在目前頁面，請點擊原文觀看',
         videoNoCapture: '瀏覽器不支援串流鏡像播放'
       }
+    }
+  };
+
+  TCO.I18N.register = (ns, dictByLang) => {
+    if (!ns || !dictByLang || typeof dictByLang !== 'object') return;
+    for (const [lang, entries] of Object.entries(dictByLang)) {
+      if (!entries || typeof entries !== 'object') continue;
+      if (!TCO.I18N[lang]) TCO.I18N[lang] = {};
+      const existing = TCO.I18N[lang][ns];
+      TCO.I18N[lang][ns] = existing && typeof existing === 'object'
+        ? { ...existing, ...entries }
+        : { ...entries };
     }
   };
 })();
