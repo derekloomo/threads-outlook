@@ -14,7 +14,7 @@
 ## Table of Contents
 
 1. [Overview & Key Features](#1-overview--key-features)
-2. [End-User Deployment](#2-end-user-deployment)
+2. [End-User Installation, Onboarding & Privacy Guide](#2-end-user-installation-onboarding--privacy-guide)
 3. [Developer Deployment & Release Workflow](#3-developer-deployment--release-workflow)
 4. [AI Agent Onboarding & Architecture Contract](#4-ai-agent-onboarding--architecture-contract)
 5. [License & Inspiration](#5-license--inspiration)
@@ -87,26 +87,45 @@
 
 ---
 
-## 2. End-User Deployment
+## 2. End-User Installation, Onboarding & Privacy Guide
 
-### Load Unpacked from Release ZIP or Source (Chrome / Edge)
+### Installation
 
-1. Download the latest `threads-outlook-vX.Y.Z.zip` (or `threads-outlook.zip`) from **GitHub Releases** and extract it to a folder, **or** clone this repository to obtain the `extension/` directory containing `manifest.json`.
-2. Open your browser's Extensions page:
-   - **Google Chrome**: navigate to `chrome://extensions/`
-   - **Microsoft Edge**: navigate to `edge://extensions/`
-3. Enable **Developer mode** (top-right toggle in Chrome; left sidebar toggle in Edge).
-4. Click **Load unpacked** and select the extracted release folder (or the **`extension/`** folder from source — the directory containing `manifest.json`, **not** the repository root).
-5. Pin **Threads Classic Outlook** to the toolbar, then open `https://www.threads.com/`.
-6. Click the extension icon to configure:
-   - **Display Language**: `English` or `繁體中文`
-   - **Privacy & Display**: Blur media, Hover peek, `[External]` subject prefix, Tab title & icon disguise
-   - **Mailbox Identity**: Account Email, Display Name, and Custom Tab Title
+- **Sideload from GitHub Releases (Google Chrome / Microsoft Edge)**:
+  1. Download the latest `threads-outlook-vX.Y.Z.zip` (or `threads-outlook.zip`) from **GitHub Releases**.
+  2. Unzip it into a **permanent folder that you will not delete or move** (for example, `C:\Extensions\threads-outlook` — deleting or moving that folder prevents the browser from loading the extension after restart). *If installing from source, select the **`extension/`** folder inside the repository (the directory containing `manifest.json`, **not** the repository root).*
+  3. Open your browser's Extensions page:
+     - **Google Chrome**: navigate to `chrome://extensions/`
+     - **Microsoft Edge**: navigate to `edge://extensions/`
+  4. Enable **Developer mode** (top-right toggle in Chrome; left sidebar toggle in Edge).
+  5. Click **Load unpacked** and select the unzipped permanent folder (or `extension/` from source).
+- **Chrome Web Store (Placeholder)**: Once published on the Chrome Web Store, you will be able to install directly via **Add to Chrome** without manual sideloading.
 
-### Updating & Customizing Shortcuts
+### First-Time Setup
 
-- **Updating**: Pull the latest changes (or replace the extracted folder with the new release ZIP contents), return to `chrome://extensions/` or `edge://extensions/`, click the **Reload** icon on **Threads Classic Outlook**, and refresh open Threads tabs.
-- **Shortcut Setup**: Open `chrome://extensions/shortcuts` (Chrome) or `edge://extensions/shortcuts` (Edge), locate **Threads Classic Outlook → Toggle Classic Outlook mailbox overlay on Threads tabs**, and customize `Alt+Shift+O` (`MacCtrl+Shift+O` on macOS) if it conflicts with another tool.
+1. Sign in to `https://www.threads.com/` normally in your browser (**no separate login** is required inside the extension).
+2. If you already had Threads tabs open before installing, press `F5` to refresh those tabs so the Classic Outlook overlay activates.
+3. Pin **Threads Classic Outlook** to your browser toolbar for one-click access to toggles and settings.
+
+### Quick Start & Privacy Controls
+
+- **Toolbar Popup & Quick Toggle**: Click the toolbar extension icon (or press `Alt+Shift+O` / `MacCtrl+Shift+O` on macOS) to toggle Outlook mode globally, switch language (`English` / `繁體中文`), and customize Account Email, Display Name, and Custom Tab Title.
+- **Blur Media & Hover-to-Peek**: Images, link thumbnails, and videos are blurred by default; hover slightly peeks at blurred media, and pressing `Space` or clicking **Download pictures** toggles visibility per post or conversation.
+- **Tab Disguise (`disguiseTab`)**: Automatically disguises the browser tab title and SVG favicon as pure Outlook, backed by a `document_start` preload cover so native Threads never flashes during page load.
+- **Direct Post Replying & Composing**: Click **Reply** from the Quick Access Toolbar, Home Ribbon, post reading card, or reply card to reply directly inside the Outlook compose pane (`Ctrl+Enter` / `Cmd+Enter` to submit), or click **New Email** to publish a new thread.
+- **Direct Messages & Two-Step Unsend**: Read and reply inside the `Direct Messages` folder; **Unsend** requires a two-step confirmation within a 3.5-second window to prevent accidental deletion.
+- **Updating & Customizing Shortcuts**: To update, overwrite your permanent unzipped folder with the new release ZIP (or pull latest source), click **Reload** in `chrome://extensions/` or `edge://extensions/`, and refresh open Threads tabs. Customize global shortcuts at `chrome://extensions/shortcuts` or `edge://extensions/shortcuts`.
+
+### Privacy & Security
+
+- **100% Client-Side Execution**: All UI rendering and DOM mapping run strictly locally inside your browser with zero external relay servers.
+- **Zero Data Harvesting**: The extension never accesses, logs, stores, or transmits passwords, cookies, session credentials, posts, or DM contents, and includes zero telemetry or analytics.
+- **Native Browser Preferences Only**: Only your display, language, and disguise settings are stored locally via `chrome.storage.sync` and `localStorage`.
+
+### Known Limitations & Disclaimer
+
+- **Threads Web DOM Dependency**: Because the extension maps the live Threads web frontend DOM, Meta UI updates may temporarily affect certain actions (such as replying, liking, or DM extraction). You can press `Alt+Shift+O` anytime to return to native Threads and report issues via **GitHub Issues**.
+- **Non-Affiliation Disclaimer**: This project is an independent open-source community project and is not affiliated with, endorsed by, or officially connected to **Meta Platforms, Inc. (Threads)** or **Microsoft Corporation (Outlook / Microsoft 365)**.
 
 ---
 

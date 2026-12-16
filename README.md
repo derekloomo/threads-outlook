@@ -14,7 +14,7 @@
 ## 目錄
 
 1. [專案簡介與核心功能](#1-專案簡介與核心功能)
-2. [一般使用者安裝與部署](#2-一般使用者安裝與部署)
+2. [一般使用者安裝、上手教學與私隱說明](#2-一般使用者安裝上手教學與私隱說明)
 3. [開發者建置與發佈流程](#3-開發者建置與發佈流程)
 4. [AI 代理協作指南與架構契約](#4-ai-代理協作指南與架構契約)
 5. [授權條款與靈感來源](#5-授權條款與靈感來源)
@@ -87,26 +87,45 @@
 
 ---
 
-## 2. 一般使用者安裝與部署
+## 2. 一般使用者安裝、上手教學與私隱說明
 
-### 從發佈壓縮檔或原始碼載入未封裝項目（Chrome / Edge）
+### 安裝教學
 
-1. 從 **GitHub Releases** 下載最新版的 `threads-outlook-vX.Y.Z.zip`（或 `threads-outlook.zip`）並解壓縮，**或**複製本儲存庫以取得內含 `manifest.json` 的 `extension/` 資料夾。
-2. 開啟瀏覽器擴充功能管理頁面：
-   - **Google Chrome**：前往 `chrome://extensions/`
-   - **Microsoft Edge**：前往 `edge://extensions/`
-3. 開啟「**開發人員模式**」（Chrome 位於右上角；Edge 位於左側欄）。
-4. 點擊「**載入未封裝項目**」，並選擇解壓縮後的資料夾（或原始碼中的 **`extension/`** 資料夾，即包含 `manifest.json` 的目錄，**而非**儲存庫根目錄）。
-5. 將 **Threads Classic Outlook** 釘選至瀏覽器工具列，接著開啟 `https://www.threads.com/` 即可自動套用。
-6. 點擊工具列上的擴充功能圖示，即可即時設定：
-   - **顯示語言**：`English` 或 `繁體中文`
-   - **私隱與顯示**：預設模糊圖片及影片、滑鼠懸停預覽、主旨外部郵件前綴、偽裝分頁標題及圖示
-   - **信箱身分設定**：帳號電郵、顯示名稱、自訂分頁標題
+- **從 GitHub Releases 側載安裝（Google Chrome / Microsoft Edge）**：
+  1. 前往本儲存庫的 **GitHub Releases** 下載最新版 `threads-outlook-vX.Y.Z.zip`（或 `threads-outlook.zip`）。
+  2. 將壓縮檔解壓縮至一個**不會刪除或移動的固定資料夾**（例如 `C:\Extensions\threads-outlook`；若日後刪除或移動該資料夾，瀏覽器重啟後將無法載入擴充功能）。*若從原始碼安裝，請選取儲存庫內的 **`extension/`** 資料夾（即包含 `manifest.json` 的目錄，**而非**儲存庫根目錄）。*
+  3. 開啟瀏覽器擴充功能管理頁面：
+     - **Google Chrome**：前往 `chrome://extensions/`
+     - **Microsoft Edge**：前往 `edge://extensions/`
+  4. 開啟「**開發人員模式**」（Chrome 位於右上角；Edge 位於左側欄）。
+  5. 點擊「**載入未封裝項目**」，並選取剛才解壓縮的固定資料夾（或原始碼內的 `extension/`）。
+- **Chrome 線上應用程式商店（預留）**：日後如上架 Chrome Web Store，直接點擊「加到 Chrome」即可完成安裝，無需上述手動側載步驟。
 
-### 更新與自訂快速鍵
+### 首次使用
 
-- **更新擴充功能**：拉取最新程式碼（或以新版 Release 壓縮檔覆蓋原解壓縮目錄），回到 `chrome://extensions/` 或 `edge://extensions/` 點擊 **Threads Classic Outlook** 的「**重新載入**」按鈕，再重新整理已開啟的 Threads 分頁即可。
-- **自訂快速鍵**：前往 `chrome://extensions/shortcuts`（Chrome）或 `edge://extensions/shortcuts`（Edge），找到 **Threads Classic Outlook** 的開關項目，即可依需要調整 `Alt+Shift+O`（macOS 為 `MacCtrl+Shift+O`）。
+1. 直接在瀏覽器如常登入 `https://www.threads.com/`（**無需**在擴充功能內另外輸入帳號或密碼）。
+2. 若安裝擴充功能前已開啟 Threads 分頁，請按 `F5` 重新整理分頁，傳統版 Outlook 介面便會即時啟用。
+3. 建議將 **Threads Classic Outlook** 釘選至瀏覽器工具列，方便隨時開關與調整設定。
+
+### 功能與保命設定速覽
+
+- **工具列開關與即時設定**：點擊工具列擴充功能圖示（或按全域快速鍵 `Alt+Shift+O`／macOS `MacCtrl+Shift+O`）即可一鍵開關 Outlook 介面、即時切換語言（`English` / `繁體中文`），以及自訂信箱電郵、顯示名稱與分頁標題。
+- **媒體模糊與懸停預覽**：圖片、連結縮圖及影片預設套用模糊遮罩；滑鼠懸停可微預覽，按 `Space` 或點擊「**顯示內容**」即可逐篇顯示或重新隱藏。
+- **分頁偽裝（`disguiseTab`）**：自動將分頁標題與圖示偽裝為純 Outlook 樣式，配合啟動前預載遮罩，避免打開分頁瞬間露出 Threads 原生畫面。
+- **直接回覆與發佈貼文**：於快速存取工具列、常用功能區、貼文閱讀卡或回覆卡點擊「**回覆**」，即可在 Outlook 撰寫窗格直接回覆（支援 `Ctrl+Enter`／`Cmd+Enter` 送出）；透過「**新增電子郵件**」亦可直接發佈新串文。
+- **私訊（DM）與兩段式收回**：於「私訊」資料夾直接閱讀與回覆對話；點擊「**收回**」後設有 3.5 秒兩段式確認防止誤觸。
+- **更新與自訂快速鍵**：更新時以新版 Release 壓縮檔覆蓋原固定資料夾（或拉取最新原始碼），回到 `chrome://extensions/` 或 `edge://extensions/` 點擊「**重新載入**」，再重新整理已開啟的 Threads 分頁即可；如需修改快速鍵，請前往 `chrome://extensions/shortcuts` 或 `edge://extensions/shortcuts`。
+
+### 私隱與安全
+
+- **100% 瀏覽器本機執行**：所有介面渲染與 DOM 映射完全在你的瀏覽器本機執行，不經過任何第三方中繼伺服器。
+- **零資料收集**：不存取、記錄、儲存或上傳任何帳號密碼、Cookie、登入憑證、貼文或私訊內容，亦不含任何遙測（Telemetry）或追蹤分析腳本。
+- **僅本機偏好儲存**：僅透過瀏覽器原生的 `chrome.storage.sync` 及 `localStorage` 儲存外觀、語言與分頁偽裝設定。
+
+### 已知限制與免責聲明
+
+- **網頁 DOM 結構依賴**：本擴充功能透過解析 Threads 網頁版前端 DOM 運作；若 Meta 更新 Threads 網頁結構，個別功能（例如回覆、按讚或私訊擷取）可能暫時受影響。如遇異常，可隨時按 `Alt+Shift+O` 切換回原版 Threads 繼續操作，並歡迎透過 **GitHub Issues** 回報。
+- **非官方聲明**：本專案為獨立開源社群作品，與 **Meta Platforms, Inc.（Threads）** 及 **Microsoft Corporation（Outlook / Microsoft 365）** 並無任何隸屬、合作或官方授權關係。
 
 ---
 
