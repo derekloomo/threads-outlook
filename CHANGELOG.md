@@ -6,6 +6,14 @@ All notable changes to **Threads Classic Outlook** are documented in this file.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-16
+
+- **標準化 JSON 管線與解析重構 / Standardized JSON Pipeline & Relay Parser**：將 Meta 封包解析拆離至 [`app/extractors/relay-parser.js`](app/extractors/relay-parser.js)，於 [`app/net-tap.js`](app/net-tap.js) 加入 ring buffer、`tco-net-tap-ready` 握手及零克隆 `rawText`（支援 `for (;;);` 與多行 NDJSON）橋接，並由 `TCO.Store.ingestBatch()` 統一匯入與驅動 15 項離線測試。
+- **動態牆分頁隔離與「已讚好」切換修復 / Multi-Tab Feed Isolation & Liked SPA Fix**：嚴格隔離 `for_you`、`following`、`liked`、`saved` 動態牆快取桶並改用原生 SPA 導覽（支援 `0x0` 摺疊側欄連結與選單模擬，零整頁重載）；新增 `BarcelonaLikedPageViewerQuery` 辨識、過濾側欄雜訊並透過 `/liked` SSR JSON 主動補齊，修復切換「已讚好」分頁時顯示錯誤貼文的問題。
+- **回覆分頁與分離式預載支援 / Split-Preloader Replies & Cursor Pagination**：全面禁止載入回覆觸發整頁重整，支援 `BarcelonaPostPageTargetQuery` 與 `BarcelonaPostPageDownwardQuery`（`edges[].node.media` / `direct_replies`），並於首頁背景自動預載 `fetchMorePostReplies` 查詢範本與保護頂層分頁游標。
+- **效能優化與執行期精簡 / Runtime Performance Optimizations**：加入 `Store` `requestAnimationFrame` 通知合併、單列原地 DOM 修補、`.tco-row` CSS `content-visibility: auto`、模糊縮圖轉高清延遲載入、`MutationObserver` 8 秒自動中斷，以及分頁隱藏時暫停背景原生影片。
+- **Beta DM Slide 架構、版本標記與文件 / Beta Slide DM, Build Versioning & Docs**：支援 Threads Slide 私訊結構（`get_slide_mailbox_*`、`SlideThread`、`SlideMessage`）並於重新整理主動抓取 `/messages`；新增 `npm run bump:dev` 開發版標記與 UI／主控台版本顯示，並精簡雙語 README 與自動化 GitHub Release 流程。
+
 ## [1.4.0] - 2026-12-16
 
 - **架構與標準化 Store / Architecture & Normalized Store**：新增 `MAIN`-world 被動網絡攔截器 [`app/net-tap.js`](app/net-tap.js) 與標準化 `TCO.Store`（`entities` / `collections` / `pending` / `ui` + 切片訂閱），原生覆蓋為你推薦、追蹤中、搜尋與引用貼文（保留 DOM 擷取作後備）。
