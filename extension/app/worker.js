@@ -18,20 +18,28 @@ const THREADS_PATTERNS = [
 ];
 
 chrome.runtime.onInstalled.addListener(async () => {
-  const saved = await chrome.storage.sync.get(Object.keys(DEFAULT_CONFIG));
-  await chrome.storage.sync.set({ ...DEFAULT_CONFIG, ...saved });
+  try {
+    const saved = await chrome.storage.sync.get(Object.keys(DEFAULT_CONFIG));
+    await chrome.storage.sync.set({ ...DEFAULT_CONFIG, ...saved });
+  } catch (err) {
+    console.warn('[TCO worker]', err);
+  }
 });
 
 chrome.commands.onCommand.addListener(async (command) => {
   if (command !== 'toggle-mailbox-view') return;
-  const { enabled = true } = await chrome.storage.sync.get(['enabled']);
-  const next = !enabled;
-  await chrome.storage.sync.set({ enabled: next });
+  try {
+    const { enabled = true } = await chrome.storage.sync.get(['enabled']);
+    const next = !enabled;
+    await chrome.storage.sync.set({ enabled: next });
 
-  const tabs = await chrome.tabs.query({ url: THREADS_PATTERNS });
-  for (const tab of tabs) {
-    if (tab.id) {
-      chrome.tabs.sendMessage(tab.id, { type: 'TCO_PATCH_CONFIG', patch: { enabled: next } }).catch(() => {});
+    const tabs = await chrome.tabs.query({ url: THREADS_PATTERNS });
+    for (const tab of tabs) {
+      if (tab.id) {
+        chrome.tabs.sendMessage(tab.id, { type: 'TCO_PATCH_CONFIG', patch: { enabled: next } }).catch(() => {});
+      }
     }
+  } catch (err) {
+    console.warn('[TCO worker]', err);
   }
 });

@@ -1,0 +1,48 @@
+(() => {
+  'use strict';
+
+  const TCO = (window.TCO = window.TCO || {});
+  const Utils = TCO.ExtractUtils;
+  const Feed = TCO.FeedAdapter;
+  const Dm = TCO.DmAdapter;
+
+  let snapshotCount = 0;
+
+  function snapshotPage() {
+    snapshotCount += 1;
+    if (snapshotCount % 10 === 0) {
+      Utils.pruneCaches();
+    }
+    if (Dm.isOnMessagesPage()) {
+      return Dm.readDmSnapshot();
+    }
+    return Feed.readFeedOrDetailSnapshot();
+  }
+
+  TCO.Extractor = {
+    snapshotPage,
+    getPageFeedKind: Feed.getPageFeedKind,
+    isOnHomeFeed: Feed.isOnHomeFeed,
+    isOnMessagesPage: Dm.isOnMessagesPage,
+    getPostDetailId: Feed.getPostDetailId,
+    getDmThreadId: Dm.getDmThreadId,
+    triggerPostAction: Feed.triggerPostAction,
+    openPostDetail: Feed.openPostDetail,
+    navigateFeed: Feed.navigateFeed,
+    navigateHome: Feed.navigateHome,
+    navigateBack: Feed.navigateBack,
+    scrollFeedDown: Feed.scrollFeedDown,
+    openNativeComposer: Feed.openNativeComposer,
+    expandSubReplies: Feed.expandSubReplies,
+    loadMoreReplies: Feed.loadMoreReplies,
+    openSidebarEntry: Feed.openSidebarEntry,
+    followSidebarEntry: Feed.followSidebarEntry,
+    getLiveVideo: Feed.getLiveVideo,
+    navigateMessages: Dm.navigateMessages,
+    openDmThread: Dm.openDmThread,
+    loadOlderDm: Dm.loadOlderDm,
+    scrollDmLatest: Dm.scrollDmLatest,
+    sendDm: Dm.sendDm,
+    unsendDm: Dm.unsendDm
+  };
+})();

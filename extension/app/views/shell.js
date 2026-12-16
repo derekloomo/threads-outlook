@@ -1,0 +1,653 @@
+(() => {
+  'use strict';
+
+  const TCO = (window.TCO = window.TCO || {});
+
+  const FEED_KINDS = new Set(['for_you', 'following', 'liked', 'saved']);
+
+  class MailboxView {
+    constructor(config) {
+      this.store = new TCO.Store(config);
+      this.videoMirror = new TCO.VideoMirror({
+        onToast: (msg) => this.toast(msg),
+        getStrings: () => this.store.t()
+      });
+      this.navView = new TCO.NavView(this.store);
+      this.chromeView = new TCO.ChromeView();
+
+      this.root = null;
+      this._pendingNav = null;
+
+      this._onKeydown = this.handleKeydown.bind(this);
+      this._onDocClick = this.handleDocClick.bind(this);
+    }
+
+    get feedOrder() {
+      const ids = this.store.getFolderFeedIds(this.store.folder);
+      if (ids.length) return ids;
+      return Array.from(this.store.postsById.keys());
+    }
+
+    activeViewId() {
+      return TCO.Nav.getActiveViewId(this.store);
+    }
+
+    activeView() {
+      return TCO.ViewRegistry.get(this.activeViewId());
+    }
+
+    buildCtx() {
+      return {
+        store: this.store,
+        root: this.root,
+        videoMirror: this.videoMirror,
+        listHead: this.root?.querySelector('#tco-list-head') || null,
+        toast: (msg) => this.toast(msg),
+        openMenu: (anchorEl, items) => this.openMenu(anchorEl, items),
+        openLightbox: (images, idx) => this.openLightbox(images, idx),
+        render: (parts) => this.render(parts),
+        renderAll: () => this.renderAll()
+      };
+    }
+
+    skeletonMarkup() {
+      return `
+        ${this.chromeView.titlebarMarkup()}
+        <div class="tco-body">
+          <nav class="tco-rail" id="tco-rail"></nav>
+          <div class="tco-stage">
+            <div class="tco-ribbon-host" id="tco-ribbon"></div>
+            <div class="tco-panes">
+              <aside class="tco-folder-pane" id="tco-folders"></aside>
+              <section class="tco-list-pane">
+                <div class="tco-list-head" id="tco-list-head"></div>
+                <div class="tco-list-scroll" id="tco-list-scroll"></div>
+              </section>
+              <main class="tco-reading empty" id="tco-reading"></main>
+            </div>
+          </div>
+        </div>
+        <footer class="tco-statusbar" id="tco-status"></footer>
+        <div id="tco-modal"></div>
+        <div id="tco-menu-slot"></div>
+        <div class="tco-toast" id="tco-toast"></div>
+      `;
+    }
+
+    syncInitialRoute() {
+      const kind = TCO.Extractor?.getPageFeedKind?.() || '';
+      if (kind === 'dm') {
+        this.store.rail = 'mail';
+        this.store.folder = 'dm';
+      } else if (FEED_KINDS.has(kind)) {
+        this.store.rail = 'mail';
+        this.store.folder = kind;
+        this.store.activeFeedKind = kind;
+      }
+    }
+
+    mount() {
+      if (this.root && document.contains(this.root)) return;
+      this.syncInitialRoute();
+
+      const el = document.createElement('div');
+      el.id = 'tco-app-root';
+      el.innerHTML = this.skeletonMarkup();
+      document.body.appendChild(el);
+      this.root = el;
+
+      this.wireEvents();
+      document.addEventListener('keydown', this._onKeydown, true);
+      document.addEventListener('click', this._onDocClick, true);
+      this.renderAll();
+    }
+
+    unmount() {
+      const ctx = this.buildCtx();
+      this.activeView()?.onLeave?.(ctx);
+      this.videoMirror.stop();
+      this.chromeView.dispose();
+      document.removeEventListener('keydown', this._onKeydown, true);
+      document.removeEventListener('click', this._onDocClick, true);
+      if (this.root) {
+        this.root.remove();
+        this.root = null;
+      }
+    }
+
+    applyConfig(next) {
+      this.store.applyConfig(next);
+      TCO.FeedView?.resetReadingCache?.();
+      TCO.DmView?.resetReadingCache?.();
+      if (this.root) this.renderAll();
+    }
+
+    wireEvents() {
+      if (!this.root) return;
+      const searchEl = this.root.querySelector('.tco-search-input');
+      const clearEl = this.root.querySelector('.tco-search-clear');
+      if (searchEl) {
+        searchEl.addEventListener('input', (e) => {
+          this.store.searchQuery = e.target.value.trim();
+          if (clearEl) clearEl.style.display = this.store.searchQuery ? 'inline-block' : 'none';
+          this.render(['list', 'status']);
+        });
+      }
+
+      this.root.addEventListener('click', (e) => {
+        const target = e.target?.closest?.('[data-act]');
+        if (!target) return;
+        this.dispatchAction(target.dataset.act, target, e);
+      });
+    }
+
+    handleDocClick(e) {
+      if (this.chromeView.menu && !e.target.closest('#tco-menu-slot') && !e.target.closest('[data-dd]')) {
+        this.chromeView.closeMenu(this.root?.querySelector('#tco-menu-slot'));
+      }
+    }
+
+    handleKeydown(e) {
+      if (!this.root) return;
+      const modalSlot = this.root.querySelector('#tco-modal');
+      const menuSlot = this.root.querySelector('#tco-menu-slot');
+
+      if (e.key === 'Escape') {
+        if (document.fullscreenElement) return;
+        if (this.chromeView.lightbox || this.chromeView.helpOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.chromeView.closeModal(this.store, modalSlot);
+          return;
+        }
+        if (this.chromeView.menu) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.chromeView.closeMenu(menuSlot);
+          return;
+        }
+        return;
+      }
+
+      if (this.chromeView.lightbox) {
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          this.chromeView.stepLightbox(1, this.store, modalSlot);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          this.chromeView.stepLightbox(-1, this.store, modalSlot);
+        }
+        return;
+      }
+
+      const inField = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+      if (inField) return;
+
+      this.activeView()?.onKeydown?.(e, this.buildCtx());
+    }
+
+    toast(msg) {
+      this.chromeView.toast(msg, this.root?.querySelector('#tco-toast'));
+    }
+
+    openMenu(anchor, items) {
+      this.chromeView.openMenu(anchor, items, this.root?.querySelector('#tco-menu-slot'));
+    }
+
+    openLightbox(images, index) {
+      this.chromeView.openLightbox(images, index, this.store, this.root?.querySelector('#tco-modal'));
+    }
+
+    leaveActiveView() {
+      const ctx = this.buildCtx();
+      this.activeView()?.onLeave?.(ctx);
+      this.videoMirror.stop();
+    }
+
+    scheduleResyncs(delays) {
+      for (const ms of delays) {
+        setTimeout(() => TCO.Runtime?.resync?.(), ms);
+      }
+    }
+
+    navigateToFolder(folderId) {
+      const desc = TCO.Nav.getFolder(folderId);
+      if (!desc) return;
+
+      const store = this.store;
+      if (desc.isOverlay === 'compose') {
+        this.videoMirror.stop();
+        store.readingOverlay = 'compose';
+        this.render(['folders', 'reading']);
+        return;
+      }
+
+      this.leaveActiveView();
+      store.rail = 'mail';
+      store.folder = desc.id;
+      store.readingOverlay = null;
+      store.authorScope = '';
+      store.topicScope = null;
+      store.openedDetailFromFeed = false;
+      store.loadingReplyId = null;
+
+      const gen = store.nextNavGen();
+
+      if (desc.id === 'dm') {
+        this._pendingNav = { targetKind: 'dm', navGen: gen, until: Date.now() + 4000 };
+        if (!TCO.Extractor?.isOnMessagesPage?.()) {
+          store.dmBusy = true;
+          this.renderAll();
+          TCO.Extractor?.navigateMessages?.();
+          this.scheduleResyncs([450, 1200, 2400]);
+        } else {
+          this._pendingNav = null;
+          TCO.Runtime?.resync?.();
+          this.renderAll();
+        }
+        return;
+      }
+
+      if (desc.feedKind && FEED_KINDS.has(desc.feedKind)) {
+        store.activeFeedKind = desc.feedKind;
+        const currentKind = TCO.Extractor?.getPageFeedKind?.() || '';
+        if (currentKind !== desc.feedKind) {
+          this._pendingNav = { targetKind: desc.feedKind, navGen: gen, until: Date.now() + 4000 };
+          store.loadingMore = true;
+          this.renderAll();
+          TCO.Extractor?.navigateFeed?.(desc.feedKind);
+          this.scheduleResyncs([450, 1200, 2400]);
+          setTimeout(() => {
+            if (store.navGen === gen && store.loadingMore) {
+              store.loadingMore = false;
+              this.render(['list', 'status']);
+            }
+          }, 2600);
+        } else {
+          this._pendingNav = null;
+          TCO.Runtime?.resync?.();
+          this.renderAll();
+        }
+        return;
+      }
+
+      // Local mailbox filter or sidebar folder (attachments, priority, trending, suggested, sent, deleted)
+      if (TCO.Extractor?.isOnMessagesPage?.()) {
+        // Leave DM cleanly while preserving the user's chosen target folder
+        const homeKind = 'for_you';
+        store.activeFeedKind = homeKind;
+        this._pendingNav = { targetKind: homeKind, preserveFolder: desc.id, navGen: gen, until: Date.now() + 4000 };
+        this.renderAll();
+        TCO.Extractor?.navigateFeed?.(homeKind);
+        this.scheduleResyncs([450, 1200, 2400]);
+        return;
+      }
+
+      this._pendingNav = null;
+      this.renderAll();
+    }
+
+    ingestSnapshot(snap) {
+      if (!snap || snap.pageType === 'detail-loading') return;
+      const store = this.store;
+      const ctx = this.buildCtx();
+
+      if (this._pendingNav) {
+        const p = this._pendingNav;
+        if (Date.now() > p.until || p.navGen !== store.navGen) {
+          this._pendingNav = null;
+        } else {
+          const snapKind = snap.pageType === 'dm' ? 'dm' : (snap.feedKind || '');
+          if (p.targetKind === 'dm' && snap.pageType !== 'dm') return;
+          if (p.targetKind !== 'dm' && snap.pageType === 'dm') return;
+          if (
+            p.targetKind !== 'dm' &&
+            snap.pageType === 'feed' &&
+            snapKind &&
+            snapKind !== 'other' &&
+            snapKind !== p.targetKind
+          ) {
+            return;
+          }
+          this._pendingNav = null;
+        }
+      }
+
+      if (snap.pageType === 'dm') {
+        const dmView = TCO.ViewRegistry.get('dm');
+        let res = { listDirty: false, readingDirty: false };
+        try {
+          res = dmView?.ingest?.(snap, ctx) || res;
+        } catch (err) {
+          console.warn('[TCO] ingestSnapshot error:', err);
+        }
+        store.lastPageType = snap.pageType;
+
+        let listDirty = Boolean(res.listDirty);
+        let readingDirty = Boolean(res.readingDirty);
+
+        if (store.folder !== 'dm') {
+          store.rail = 'mail';
+          store.folder = 'dm';
+          store.readingOverlay = null;
+          listDirty = true;
+          readingDirty = true;
+        }
+
+        if (this.root) {
+          const dirty = [];
+          if (listDirty) dirty.push('rail', 'folders', 'list', 'ribbon', 'status');
+          if (readingDirty) dirty.push('reading');
+          if (dirty.length) this.render(dirty);
+        }
+        return;
+      }
+
+      const feedView = TCO.ViewRegistry.get('feed');
+      const sidebarView = TCO.ViewRegistry.get('sidebar');
+      let feedRes = { listDirty: false, readingDirty: false };
+      let sideRes = { listDirty: false, readingDirty: false };
+      try {
+        feedRes = feedView?.ingest?.(snap, ctx) || feedRes;
+        sideRes = sidebarView?.ingest?.(snap, ctx) || sideRes;
+      } catch (err) {
+        console.warn('[TCO] ingestSnapshot error:', err);
+      }
+      store.lastPageType = snap.pageType;
+
+      const activeId = this.activeViewId();
+      const listDirty = Boolean(feedRes.listDirty || sideRes.listDirty);
+      const readingDirty = Boolean(
+        feedRes.readingDirty ||
+        (sideRes.readingDirty && activeId === 'sidebar')
+      );
+
+      if (this.root) {
+        const dirty = [];
+        if (listDirty) dirty.push('folders', 'list', 'ribbon', 'status');
+        if (readingDirty) dirty.push('reading');
+        if (dirty.length) this.render(dirty);
+      }
+    }
+
+    dispatchAction(act, el, e) {
+      const store = this.store;
+      const tr = store.t();
+      const ctx = this.buildCtx();
+      const modalSlot = this.root?.querySelector('#tco-modal');
+
+      switch (act) {
+        case 'rail': {
+          const target = el.dataset.rail;
+          if (target === 'apps') {
+            this.openMenu(el, [
+              { label: tr.menus.switchNative, run: () => TCO.Runtime?.setEnabled?.(false) },
+              { label: tr.menus.shortcuts, run: () => this.chromeView.openHelp(store, modalSlot) }
+            ]);
+            return;
+          }
+          if (target === 'dm') {
+            this.navigateToFolder('dm');
+            return;
+          }
+          if (target === 'mail') {
+            if (store.folder === 'dm') {
+              const nextFeed = FEED_KINDS.has(store.activeFeedKind) ? store.activeFeedKind : 'for_you';
+              this.navigateToFolder(nextFeed);
+              return;
+            }
+            this.leaveActiveView();
+            store.rail = 'mail';
+            store.readingOverlay = null;
+            store.authorScope = '';
+            if (TCO.Extractor?.isOnMessagesPage?.()) {
+              this.navigateToFolder(store.folder || 'for_you');
+              return;
+            }
+            this.renderAll();
+            return;
+          }
+          if (target === 'contacts' || target === 'todo') {
+            this.leaveActiveView();
+            store.rail = target;
+            store.readingOverlay = null;
+            this.renderAll();
+            return;
+          }
+          return;
+        }
+
+        case 'folder':
+          this.navigateToFolder(el.dataset.folder);
+          return;
+
+        case 'toggle-section':
+          store.toggleSection(el.dataset.section);
+          this.render(['folders']);
+          return;
+
+        case 'toggle-folders':
+          store.folderCollapsed = !store.folderCollapsed;
+          this.render(['folders']);
+          return;
+
+        case 'toggle-ribbon':
+          store.ribbonCollapsed = !store.ribbonCollapsed;
+          this.render(['ribbon']);
+          return;
+
+        case 'ribbon-tab':
+          store.activeRibbonTab = el.dataset.tab || 'home';
+          this.render(['ribbon']);
+          return;
+
+        case 'new-mail':
+          this.videoMirror.stop();
+          store.readingOverlay = 'compose';
+          this.render(['folders', 'reading']);
+          return;
+
+        case 'close-compose':
+        case 'discard-compose':
+          store.readingOverlay = null;
+          TCO.FeedView?.resetReadingCache?.();
+          this.render(['folders', 'reading']);
+          return;
+
+        case 'new-mail-menu':
+          this.openMenu(el, [
+            {
+              label: tr.menus.newDraft,
+              run: () => {
+                this.videoMirror.stop();
+                store.readingOverlay = 'compose';
+                this.render(['folders', 'reading']);
+              }
+            },
+            {
+              label: tr.menus.nativeCompose,
+              run: () => {
+                TCO.Runtime?.setEnabled?.(false);
+                setTimeout(() => TCO.Extractor?.openNativeComposer?.(), 200);
+              }
+            }
+          ]);
+          return;
+
+        case 'home':
+          store.activeRibbonTab = 'home';
+          if (store.folder === 'for_you' && store.rail === 'mail' && TCO.Extractor?.getPageFeedKind?.() === 'for_you') {
+            store.readingOverlay = null;
+            store.authorScope = '';
+            store.topicScope = null;
+            this.renderAll();
+          } else {
+            this.navigateToFolder('for_you');
+          }
+          return;
+
+        case 'sync':
+          if (this.activeViewId() === 'dm') {
+            TCO.ViewRegistry.findActionHandler('dm-refresh', 'dm')?.(ctx, el, e);
+            return;
+          }
+          TCO.FeedView?.pullMoreFeed?.(ctx);
+          TCO.Runtime?.resync?.();
+          return;
+
+        case 'disable-mode':
+          TCO.Runtime?.setEnabled?.(false);
+          return;
+
+        case 'focus-search': {
+          const inp = this.root?.querySelector('.tco-search-input');
+          if (inp) { inp.focus(); inp.select(); }
+          return;
+        }
+
+        case 'clear-search': {
+          store.searchQuery = '';
+          const inp = this.root?.querySelector('.tco-search-input');
+          if (inp) inp.value = '';
+          if (el) el.style.display = 'none';
+          this.render(['list', 'status']);
+          return;
+        }
+
+        case 'menu-file':
+          this.openMenu(el, [
+            { label: tr.menus.syncAll, run: () => { TCO.Runtime?.resync?.(); this.toast(tr.toasts.synced); } },
+            { label: tr.menus.loadMore, run: () => TCO.FeedView?.pullMoreFeed?.(ctx) },
+            { label: tr.menus.switchNative, run: () => TCO.Runtime?.setEnabled?.(false) }
+          ]);
+          return;
+
+        case 'menu-view':
+          this.openMenu(el, [
+            {
+              label: `${store.config.blurMedia ? '✓ ' : ''}${tr.menus.optBlur}`,
+              run: () => TCO.Runtime?.setOption?.('blurMedia', !store.config.blurMedia)
+            },
+            {
+              label: `${store.config.hoverPeek ? '✓ ' : ''}${tr.menus.optPeek}`,
+              run: () => TCO.Runtime?.setOption?.('hoverPeek', !store.config.hoverPeek)
+            },
+            {
+              label: `${store.config.externalPrefix ? '✓ ' : ''}${tr.menus.optPrefix}`,
+              run: () => TCO.Runtime?.setOption?.('externalPrefix', !store.config.externalPrefix)
+            },
+            {
+              label: `${store.folderCollapsed ? '' : '✓ '}${tr.menus.optFolders}`,
+              run: () => {
+                store.folderCollapsed = !store.folderCollapsed;
+                this.render(['folders']);
+              }
+            }
+          ]);
+          return;
+
+        case 'quick-steps':
+          this.openMenu(el, [
+            { label: tr.menus.qsSync, run: () => TCO.FeedView?.pullMoreFeed?.(ctx) },
+            { label: tr.menus.qsBlur, run: () => TCO.Runtime?.setOption?.('blurMedia', !store.config.blurMedia) },
+            { label: tr.menus.qsDisable, run: () => TCO.Runtime?.setEnabled?.(false) }
+          ]);
+          return;
+
+        case 'toggle-blur':
+          TCO.Runtime?.setOption?.('blurMedia', !store.config.blurMedia);
+          return;
+
+        case 'toggle-peek':
+          TCO.Runtime?.setOption?.('hoverPeek', !store.config.hoverPeek);
+          return;
+
+        case 'menu-help':
+        case 'help':
+          this.chromeView.openHelp(store, modalSlot);
+          return;
+
+        case 'lb-prev':
+        case 'lightbox-prev':
+          e?.stopPropagation?.();
+          this.chromeView.stepLightbox(-1, store, modalSlot);
+          return;
+
+        case 'lb-next':
+        case 'lightbox-next':
+          e?.stopPropagation?.();
+          this.chromeView.stepLightbox(1, store, modalSlot);
+          return;
+
+        case 'close-modal':
+        case 'lightbox-close':
+          if (el?.classList?.contains('tco-backdrop') && e?.target !== el) return;
+          this.chromeView.closeModal(store, modalSlot);
+          return;
+
+        case 'close-reading':
+          if (store.readingOverlay === 'compose') {
+            store.readingOverlay = null;
+            TCO.FeedView?.resetReadingCache?.();
+            this.render(['folders', 'reading']);
+            return;
+          }
+          break;
+      }
+
+      const handler = TCO.ViewRegistry.findActionHandler(act, this.activeViewId());
+      if (handler) {
+        handler(ctx, el, e);
+      }
+    }
+
+    render(parts) {
+      if (!this.root) return;
+      if (!parts || parts === 'all') {
+        this.renderAll();
+        return;
+      }
+
+      const set = new Set(Array.isArray(parts) ? parts : [parts]);
+      const ctx = this.buildCtx();
+      const view = this.activeView();
+
+      if (set.has('titlebar')) {
+        this.chromeView.updateTitlebar(this.store, this.root);
+      }
+      if (set.has('rail')) {
+        this.navView.renderRail(this.root.querySelector('#tco-rail'), this.store);
+      }
+      if (set.has('ribbon')) {
+        this.chromeView.renderRibbon(this.store, this.root.querySelector('#tco-ribbon'));
+      }
+      if (set.has('folders')) {
+        this.navView.renderFolders(this.root.querySelector('#tco-folders'), this.store);
+      }
+      if (set.has('list')) {
+        view?.renderList?.(ctx, this.root.querySelector('.tco-list-pane'));
+      }
+      if (set.has('reading')) {
+        view?.renderReading?.(ctx, this.root.querySelector('#tco-reading'));
+      }
+      if (set.has('status') || set.has('folders') || set.has('list')) {
+        this.chromeView.renderStatus(this.store, view, ctx, this.root.querySelector('#tco-status'));
+      }
+      if (set.has('modal')) {
+        this.chromeView.renderModal(this.store, this.root.querySelector('#tco-modal'));
+      }
+      if (set.has('menu')) {
+        this.chromeView.renderMenu(this.root.querySelector('#tco-menu-slot'));
+      }
+    }
+
+    renderAll() {
+      if (!this.root) return;
+      TCO.FeedView?.resetReadingCache?.();
+      TCO.DmView?.resetReadingCache?.();
+      this.render(['titlebar', 'rail', 'ribbon', 'folders', 'list', 'reading', 'status', 'modal', 'menu']);
+    }
+  }
+
+  TCO.MailboxView = MailboxView;
+})();

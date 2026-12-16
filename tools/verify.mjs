@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PACKAGE_JSON_PATH = path.join(ROOT_DIR, 'package.json');
@@ -167,6 +168,424 @@ function validatePopupHtml(popupAbsPath, checkedFiles, errors) {
   }
 }
 
+function extractAssignedLiteral(absPath, anchorRe, openChar, closeChar, label, errors) {
+  let code;
+  try {
+    code = fs.readFileSync(absPath, 'utf8');
+  } catch (err) {
+    errors.push(`Failed to read ${label}: ${err.message}`);
+    return null;
+  }
+
+  const m = anchorRe.exec(code);
+  if (!m) {
+    errors.push(`Missing ${label} declaration in ${normalizePosix(path.relative(ROOT_DIR, absPath))}`);
+    return null;
+  }
+
+  let start = m.index + m[0].length;
+  while (start < code.length && /\s/.test(code[start])) start++;
+  if (code[start] !== openChar) {
+    errors.push(`Expected '${openChar}' for ${label} in ${normalizePosix(path.relative(ROOT_DIR, absPath))}`);
+    return null;
+  }
+
+  let depth = 0;
+  let inStr = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+  let escaped = false;
+  let end = -1;
+
+  for (let i = start; i < code.length; i++) {
+    const ch = code[i];
+    const next = code[i + 1];
+
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (inStr) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === inStr) {
+        inStr = null;
+      }
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      inStr = ch;
+      continue;
+    }
+    if (ch === openChar) {
+      depth++;
+    } else if (ch === closeChar) {
+      depth--;
+      if (depth === 0) {
+        end = i + 1;
+        break;
+      }
+    }
+  }
+
+  if (end === -1) {
+    errors.push(`Unterminated ${label} literal in ${normalizePosix(path.relative(ROOT_DIR, absPath))}`);
+    return null;
+  }
+
+  const literal = code.slice(start, end);
+  try {
+    return vm.runInNewContext(`(${literal})`, Object.create(null));
+  } catch (err) {
+    errors.push(`Failed to evaluate ${label} in ${normalizePosix(path.relative(ROOT_DIR, absPath))}: ${err.message}`);
+    return null;
+  }
+}
+
+function checkOrphanAppJs(manifest, errors) {
+  const appDir = path.join(EXTENSION_DIR, 'app');
+  if (!fs.existsSync(appDir)) return;
+
+  const referenced = new Set();
+  if (typeof manifest?.background?.service_worker === 'string') {
+    referenced.add(normalizePosix(path.normalize(manifest.background.service_worker.trim())));
+  }
+  if (Array.isArray(manifest?.content_scripts)) {
+    for (const group of manifest.content_scripts) {
+      if (!Array.isArray(group?.js)) continue;
+      for (const jsPath of group.js) {
+        if (typeof jsPath === 'string') {
+          referenced.add(normalizePosix(path.normalize(jsPath.trim())));
+        }
+      }
+    }
+  }
+
+  const appJsFiles = collectJsFiles(appDir);
+  for (const absPath of appJsFiles) {
+    const extRel = normalizePosix(path.relative(EXTENSION_DIR, absPath));
+    if (!referenced.has(extRel)) {
+      errors.push(`Orphan JS file under extension/app/ not referenced in manifest.json: ${extRel}`);
+    }
+  }
+}
+
+function sortedUniqueStrings(arr) {
+  return Array.from(new Set(arr.map((v) => String(v)))).sort();
+}
+
+function checkConfigAndPatternsParity(manifest, errors) {
+  const workerPath = path.join(EXTENSION_DIR, 'app', 'worker.js');
+  const configPath = path.join(EXTENSION_DIR, 'app', 'config.js');
+  const popupPath = path.join(EXTENSION_DIR, 'popup', 'popup.js');
+
+  const configs = [
+    { label: 'extension/app/worker.js', val: extractAssignedLiteral(workerPath, /\bconst\s+DEFAULT_CONFIG\s*=/, '{', '}', 'DEFAULT_CONFIG', errors) },
+    { label: 'extension/app/config.js', val: extractAssignedLiteral(configPath, /\bTCO\.DEFAULT_CONFIG\s*=/, '{', '}', 'TCO.DEFAULT_CONFIG', errors) },
+    { label: 'extension/popup/popup.js', val: extractAssignedLiteral(popupPath, /\bconst\s+DEFAULT_CONFIG\s*=/, '{', '}', 'DEFAULT_CONFIG', errors) }
+  ];
+
+  const validConfigs = configs.filter((c) => c.val && typeof c.val === 'object' && !Array.isArray(c.val));
+  if (validConfigs.length === 3) {
+    const base = validConfigs[0];
+    const baseKeys = Object.keys(base.val).sort();
+    for (const other of validConfigs.slice(1)) {
+      const otherKeys = Object.keys(other.val).sort();
+      const missing = baseKeys.filter((k) => !Object.prototype.hasOwnProperty.call(other.val, k));
+      const extra = otherKeys.filter((k) => !Object.prototype.hasOwnProperty.call(base.val, k));
+      if (missing.length || extra.length) {
+        errors.push(
+          `DEFAULT_CONFIG key mismatch between ${base.label} and ${other.label}` +
+          (missing.length ? ` (missing: ${missing.join(', ')})` : '') +
+          (extra.length ? ` (extra: ${extra.join(', ')})` : '')
+        );
+      }
+      for (const k of baseKeys) {
+        if (Object.prototype.hasOwnProperty.call(other.val, k) && base.val[k] !== other.val[k]) {
+          errors.push(
+            `DEFAULT_CONFIG value mismatch for "${k}": ${base.label}=${JSON.stringify(base.val[k])} vs ${other.label}=${JSON.stringify(other.val[k])}`
+          );
+        }
+      }
+    }
+  }
+
+  const patternSources = [
+    { label: 'extension/app/worker.js THREADS_PATTERNS', val: extractAssignedLiteral(workerPath, /\bconst\s+THREADS_PATTERNS\s*=/, '[', ']', 'THREADS_PATTERNS', errors) },
+    { label: 'extension/popup/popup.js THREADS_PATTERNS', val: extractAssignedLiteral(popupPath, /\bconst\s+THREADS_PATTERNS\s*=/, '[', ']', 'THREADS_PATTERNS', errors) }
+  ];
+
+  if (Array.isArray(manifest?.host_permissions)) {
+    patternSources.push({ label: 'manifest.host_permissions', val: manifest.host_permissions });
+  } else {
+    errors.push('extension/manifest.json must define "host_permissions" array');
+  }
+
+  if (Array.isArray(manifest?.content_scripts)) {
+    manifest.content_scripts.forEach((group, idx) => {
+      if (Array.isArray(group?.matches)) {
+        patternSources.push({ label: `manifest.content_scripts[${idx}].matches`, val: group.matches });
+      } else {
+        errors.push(`manifest.content_scripts[${idx}].matches must be an array`);
+      }
+    });
+  }
+
+  const validPatterns = patternSources.filter((s) => Array.isArray(s.val));
+  if (validPatterns.length > 1) {
+    const base = validPatterns[0];
+    const baseSet = sortedUniqueStrings(base.val);
+    for (const other of validPatterns.slice(1)) {
+      const otherSet = sortedUniqueStrings(other.val);
+      if (JSON.stringify(baseSet) !== JSON.stringify(otherSet)) {
+        errors.push(
+          `URL pattern mismatch between ${base.label} (${JSON.stringify(baseSet)}) and ${other.label} (${JSON.stringify(otherSet)})`
+        );
+      }
+    }
+  }
+}
+
+function makeSandboxNode(tag = 'div') {
+  return {
+    tagName: String(tag).toUpperCase(),
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    dataset: {},
+    style: {},
+    children: [],
+    childNodes: [],
+    appendChild() {},
+    remove() {},
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    closest() { return null; },
+    contains() { return false; },
+    getAttribute() { return null; },
+    setAttribute() {},
+    getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+  };
+}
+
+function runContentScriptSmokeTest(manifest, errors) {
+  const scripts = manifest?.content_scripts?.[1]?.js;
+  if (!Array.isArray(scripts) || scripts.length === 0) {
+    errors.push('manifest.content_scripts[1].js must be a non-empty array for smoke test');
+    return { tco: null, loadedCount: 0 };
+  }
+
+  const sandbox = {
+    console,
+    URL,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    RegExp,
+    JSON,
+    Promise,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Error,
+    TypeError,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-verify', clipboard: { writeText: async () => {} } },
+    MutationObserver: class { observe() {} disconnect() {} },
+    document: {
+      readyState: 'loading',
+      title: 'Threads',
+      documentElement: makeSandboxNode('html'),
+      head: makeSandboxNode('head'),
+      body: makeSandboxNode('body'),
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      createElement: (tag) => makeSandboxNode(tag),
+      contains() { return false; }
+    },
+    chrome: {
+      runtime: { onMessage: { addListener() {} }, lastError: null },
+      storage: {
+        sync: { get(_k, cb) { cb?.({}); }, set(_v, cb) { cb?.(); } },
+        onChanged: { addListener() {} }
+      }
+    },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    getComputedStyle: () => ({ position: 'static', overflowY: 'visible', color: '', fontWeight: '400' })
+  };
+  sandbox.window = sandbox;
+  sandbox.self = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const ctx = vm.createContext(sandbox);
+  let loadedCount = 0;
+
+  for (const rel of scripts) {
+    if (typeof rel !== 'string') continue;
+    const fullPath = path.resolve(EXTENSION_DIR, rel.trim());
+    if (!fs.existsSync(fullPath)) continue;
+    let code;
+    try {
+      code = fs.readFileSync(fullPath, 'utf8');
+    } catch (err) {
+      errors.push(`Smoke test failed to read ${rel}: ${err.message}`);
+      return { tco: null, loadedCount };
+    }
+    try {
+      vm.runInContext(code, ctx, { filename: rel });
+      loadedCount++;
+    } catch (err) {
+      errors.push(`Content script load smoke test failed at ${rel}: ${err.stack || err.message}`);
+      return { tco: null, loadedCount };
+    }
+  }
+
+  const tco = sandbox.TCO;
+  if (!tco || typeof tco !== 'object') {
+    errors.push('Smoke test failed: window.TCO namespace was not initialized');
+    return { tco: null, loadedCount };
+  }
+
+  if (!tco.DEFAULT_CONFIG || typeof tco.DEFAULT_CONFIG !== 'object') {
+    errors.push('Smoke test failed: missing TCO.DEFAULT_CONFIG');
+  }
+  if (!tco.I18N || typeof tco.I18N !== 'object') {
+    errors.push('Smoke test failed: missing TCO.I18N');
+  }
+
+  const schemaExports = [
+    'createPostRecord',
+    'withThreadMeta',
+    'createTrendingItem',
+    'createSuggestedItem',
+    'createDmThread',
+    'createDmSharedCard',
+    'createDmMessage'
+  ];
+  if (!tco.Schema || typeof tco.Schema !== 'object') {
+    errors.push('Smoke test failed: missing TCO.Schema');
+  } else {
+    for (const fnName of schemaExports) {
+      if (typeof tco.Schema[fnName] !== 'function') {
+        errors.push(`Smoke test failed: missing TCO.Schema.${fnName}`);
+      }
+    }
+  }
+
+  if (typeof tco.Extractor?.snapshotPage !== 'function') {
+    errors.push('Smoke test failed: missing TCO.Extractor.snapshotPage');
+  }
+  if (typeof tco.MailboxView !== 'function') {
+    errors.push('Smoke test failed: missing TCO.MailboxView');
+  }
+  if (!tco.Runtime || typeof tco.Runtime !== 'object') {
+    errors.push('Smoke test failed: missing TCO.Runtime');
+  }
+
+  return { tco, loadedCount };
+}
+
+function flattenI18nLeaves(obj, prefix = '', out = new Map()) {
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      flattenI18nLeaves(v, key, out);
+    } else {
+      out.set(key, v);
+    }
+  }
+  return out;
+}
+
+function checkI18nParity(tco, errors) {
+  const i18n = tco?.I18N;
+  if (!i18n || typeof i18n !== 'object') return 0;
+
+  const en = i18n.en;
+  const zh = i18n['zh-Hant'];
+  if (!en || typeof en !== 'object' || Object.keys(en).length === 0) {
+    errors.push('TCO.I18N.en is missing or empty');
+    return 0;
+  }
+  if (!zh || typeof zh !== 'object' || Object.keys(zh).length === 0) {
+    errors.push('TCO.I18N["zh-Hant"] is missing or empty');
+    return 0;
+  }
+
+  const enMap = flattenI18nLeaves(en);
+  const zhMap = flattenI18nLeaves(zh);
+
+  const missingInZh = Array.from(enMap.keys()).filter((k) => !zhMap.has(k));
+  const extraInZh = Array.from(zhMap.keys()).filter((k) => !enMap.has(k));
+
+  if (missingInZh.length) {
+    errors.push(`TCO.I18N["zh-Hant"] missing ${missingInZh.length} key(s): ${missingInZh.join(', ')}`);
+  }
+  if (extraInZh.length) {
+    errors.push(`TCO.I18N["zh-Hant"] has ${extraInZh.length} extra key(s): ${extraInZh.join(', ')}`);
+  }
+
+  for (const [key, enVal] of enMap.entries()) {
+    if (!zhMap.has(key)) continue;
+    const zhVal = zhMap.get(key);
+    if (typeof enVal !== typeof zhVal || Array.isArray(enVal) !== Array.isArray(zhVal)) {
+      errors.push(`TCO.I18N type mismatch at "${key}": en=${Array.isArray(enVal) ? 'array' : typeof enVal} vs zh-Hant=${Array.isArray(zhVal) ? 'array' : typeof zhVal}`);
+      continue;
+    }
+    if (typeof enVal === 'string') {
+      if ((enVal.trim() === '') !== (zhVal.trim() === '')) {
+        errors.push(`TCO.I18N empty string mismatch at "${key}"`);
+      }
+    } else if (Array.isArray(enVal)) {
+      if (enVal.length !== zhVal.length) {
+        errors.push(`TCO.I18N array length mismatch at "${key}": en=${enVal.length} vs zh-Hant=${zhVal.length}`);
+      } else {
+        for (let i = 0; i < enVal.length; i++) {
+          if (typeof enVal[i] === 'string' && typeof zhVal[i] === 'string' && ((enVal[i].trim() === '') !== (zhVal[i].trim() === ''))) {
+            errors.push(`TCO.I18N empty array item mismatch at "${key}[${i}]"`);
+          }
+        }
+      }
+    }
+  }
+
+  return enMap.size;
+}
+
 export function verify({ throwOnError = true } = {}) {
   const errors = [];
   const checkedFiles = new Set();
@@ -310,12 +729,24 @@ export function verify({ throwOnError = true } = {}) {
     errors.push('Missing extension/ directory');
   }
 
+  let smokeLoadedCount = 0;
+  let i18nKeyCount = 0;
+  if (manifest) {
+    checkOrphanAppJs(manifest, errors);
+    checkConfigAndPatternsParity(manifest, errors);
+    const smoke = runContentScriptSmokeTest(manifest, errors);
+    smokeLoadedCount = smoke.loadedCount;
+    i18nKeyCount = checkI18nParity(smoke.tco, errors);
+  }
+
   const result = {
     ok: errors.length === 0,
     version: manifest?.version ?? null,
     manifest,
     checkedFiles: Array.from(checkedFiles).sort(),
     jsFiles: jsFiles.map((filePath) => normalizePosix(path.relative(EXTENSION_DIR, filePath))),
+    smokeLoadedCount,
+    i18nKeyCount,
     errors,
   };
 
@@ -332,7 +763,7 @@ if (isDirectRun(import.meta.url)) {
   try {
     const result = verify();
     console.log(
-      `[verify] OK — v${result.version} (${result.checkedFiles.length} referenced files verified, ${result.jsFiles.length} JS files passed node --check)`
+      `[verify] OK — v${result.version} (${result.checkedFiles.length} referenced files verified, ${result.jsFiles.length} JS syntax OK, 0 orphan app JS, config/patterns parity OK, ${result.smokeLoadedCount}-script vm smoke OK, ${result.i18nKeyCount} i18n keys parity OK)`
     );
   } catch (err) {
     console.error('[verify] FAILED:');

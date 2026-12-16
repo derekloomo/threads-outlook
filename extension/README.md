@@ -18,7 +18,7 @@ For full documentation, build scripts, and architecture contracts, see the root 
 2. Turn on **Developer mode**.
 3. Click **Load unpacked** and select **this `extension/` folder** (the directory containing `manifest.json`).
 4. Open `https://www.threads.com/` (or `https://www.threads.net/`).
-5. Click the **Threads Classic Outlook** toolbar icon to switch UI language (`English` / `繁體中文`), configure privacy blur, edit mailbox identity, or toggle **Work Offline**.
+5. Click the **Threads Classic Outlook** toolbar icon to switch UI language (`English` / `繁體中文`), configure privacy blur, or edit mailbox identity.
 
 ### 繁體中文
 1. 開啟瀏覽器擴充功能管理頁面：
@@ -27,7 +27,7 @@ For full documentation, build scripts, and architecture contracts, see the root 
 2. 開啟「**開發人員模式**」。
 3. 點擊「**載入未封裝項目**」，並選擇**此 `extension/` 資料夾**（內含 `manifest.json`）。
 4. 開啟 `https://www.threads.com/`（或 `https://www.threads.net/`）即可開始使用。
-5. 點擊瀏覽器工具列上的 **Threads Classic Outlook** 圖示，即可切換語言（`English` / `繁體中文`）、設定圖片／影片模糊、自訂信箱顯示名稱與分頁標題，或切換離線工作模式。
+5. 點擊瀏覽器工具列上的 **Threads Classic Outlook** 圖示，即可切換語言（`English` / `繁體中文`）、設定圖片／影片模糊，或自訂信箱顯示名稱與分頁標題。
 
 ---
 
@@ -36,7 +36,7 @@ For full documentation, build scripts, and architecture contracts, see the root 
 | Shortcut / 快速鍵 | Action (English) | 功能（繁體中文） |
 |---|---|---|
 | `Alt+Shift+O` (`MacCtrl+Shift+O` on macOS) | Toggle Classic Outlook overlay globally on Threads tabs | 全站開關傳統版 Outlook 介面 |
-| `Esc` | Close Lightbox / Help / Menu, or toggle Work Offline (Boss Key) | 關閉燈箱／說明／選單，或切換離線工作（老闆鍵） |
+| `Esc` | Close Lightbox, Help dialog, or open menu | 關閉燈箱、說明視窗或已開啟的選單 |
 | `↑` / `↓` or `k` / `j` | Select previous / next message | 切換上一封／下一封郵件 |
 | `Space` | Reveal or hide blurred images & videos in current post or DM | 顯示或隱藏目前貼文或私訊中的圖片與影片 |
 | `←` / `→` | Previous / next image in Lightbox | 於燈箱檢視中切換上／下一張圖片 |

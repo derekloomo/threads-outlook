@@ -1,0 +1,243 @@
+(() => {
+  'use strict';
+
+  const TCO = (window.TCO = window.TCO || {});
+
+  const FEED_KINDS = ['for_you', 'following', 'liked', 'saved'];
+  const MAX_KNOWN_REPLY_IDS = 2000;
+
+  class Store {
+    constructor(config = {}) {
+      this.config = { ...TCO.DEFAULT_CONFIG, ...(config || {}) };
+
+      this.rail = 'mail';
+      this.folder = 'for_you';
+      this.readingOverlay = null;
+      this.inboxTab = 'focused';
+      this.activeRibbonTab = 'home';
+      this.folderCollapsed = false;
+      this.ribbonCollapsed = false;
+      this.collapsedSections = new Set();
+      this.navGen = 0;
+
+      this.activeFeedKind = 'for_you';
+      this.feeds = {
+        for_you: [],
+        following: [],
+        liked: [],
+        saved: []
+      };
+      this.postsById = new Map();
+
+      this.readIds = new Set();
+      this.flaggedIds = new Set();
+      this.deletedIds = new Set();
+      this.sentIds = new Set();
+      this.revealedIds = new Set();
+      this.summaryIds = new Set();
+      this.repliesOpenIds = new Set();
+      this.repliesById = new Map();
+      this.knownReplyIds = new Set();
+
+      this.selectedId = null;
+      this.detailPost = null;
+      this.detailReplies = [];
+
+      this.searchQuery = '';
+      this.sortOrder = 'default';
+      this.unreadOnly = false;
+      this.filterMode = 'all';
+      this.authorScope = '';
+      this.topicScope = null;
+
+      this.sidebarTrending = [];
+      this.sidebarSuggested = [];
+      this.selectedSidebarId = null;
+
+      this.dmThreads = [];
+      this.dmActiveThreadId = null;
+      this.dmPartner = null;
+      this.dmMessages = [];
+      this.dmHistoryByThread = new Map();
+      this.dmChat = null;
+      this.dmHasMore = false;
+      this.dmOlderWindowUntil = 0;
+      this.dmLoadingOlder = false;
+      this.dmSending = false;
+      this.dmUnsendingId = null;
+      this.dmDraftByThread = new Map();
+      this.dmLastMsgCount = 0;
+      this.dmBusy = false;
+
+      this.selectedContactHandle = null;
+
+      this.loadingMore = false;
+      this.loadingReplyId = null;
+      this.openedDetailFromFeed = false;
+      this.lastPageType = '';
+
+      this._listeners = new Set();
+    }
+
+    applyConfig(patch) {
+      this.config = { ...this.config, ...(patch || {}) };
+    }
+
+    lang() {
+      return this.config.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en';
+    }
+
+    t() {
+      return TCO.I18N[this.lang()] || TCO.I18N.en;
+    }
+
+    nextNavGen() {
+      this.navGen += 1;
+      return this.navGen;
+    }
+
+    toggleSection(sectionId) {
+      if (!sectionId) return false;
+      if (this.collapsedSections.has(sectionId)) {
+        this.collapsedSections.delete(sectionId);
+        return false;
+      }
+      this.collapsedSections.add(sectionId);
+      return true;
+    }
+
+    getPost(id) {
+      if (!id) return null;
+      const found = this.postsById.get(id);
+      if (found) return found;
+      if (this.detailPost && this.detailPost.id === id) return this.detailPost;
+      return null;
+    }
+
+    getSelectedPost() {
+      return this.getPost(this.selectedId);
+    }
+
+    getFolderFeedIds(folderId) {
+      if (Object.prototype.hasOwnProperty.call(this.feeds, folderId)) {
+        return this.feeds[folderId].slice();
+      }
+      const seen = new Set();
+      const combined = [];
+      for (const kind of FEED_KINDS) {
+        const list = this.feeds[kind] || [];
+        for (const id of list) {
+          if (!seen.has(id) && this.postsById.has(id)) {
+            seen.add(id);
+            combined.push(id);
+          }
+        }
+      }
+      for (const id of this.postsById.keys()) {
+        if (this.knownReplyIds.has(id)) continue;
+        if (!seen.has(id)) {
+          seen.add(id);
+          combined.push(id);
+        }
+      }
+      combined.sort((a, b) => {
+        const pa = this.postsById.get(a);
+        const pb = this.postsById.get(b);
+        return (pb?.timestamp || 0) - (pa?.timestamp || 0);
+      });
+      return combined;
+    }
+
+    registerReplyIds(ids) {
+      let removed = false;
+      for (const rawId of ids || []) {
+        const id = rawId ? String(rawId) : '';
+        if (!id) continue;
+        if (this.knownReplyIds.has(id)) this.knownReplyIds.delete(id);
+        this.knownReplyIds.add(id);
+        if (this.postsById.delete(id)) removed = true;
+        for (const kind of FEED_KINDS) {
+          const list = this.feeds[kind];
+          if (!list) continue;
+          const idx = list.indexOf(id);
+          if (idx !== -1) {
+            list.splice(idx, 1);
+            removed = true;
+          }
+        }
+      }
+      while (this.knownReplyIds.size > MAX_KNOWN_REPLY_IDS) {
+        const oldest = this.knownReplyIds.values().next();
+        if (oldest.done) break;
+        this.knownReplyIds.delete(oldest.value);
+      }
+      return removed;
+    }
+
+    ingestFeed(feedKind, posts) {
+      const kind = Object.prototype.hasOwnProperty.call(this.feeds, feedKind) ? feedKind : 'for_you';
+      const bucket = this.feeds[kind];
+      const bucketSet = new Set(bucket);
+      let changed = false;
+      let readingChanged = false;
+      let addedCount = 0;
+
+      for (const post of posts || []) {
+        if (!post || !post.id) continue;
+        if (this.knownReplyIds.has(post.id)) continue;
+        const prev = this.postsById.get(post.id);
+        if (!prev) {
+          this.postsById.set(post.id, post);
+          changed = true;
+          addedCount += 1;
+        } else {
+          const merged = TCO.Schema?.preserveVideoPosters
+            ? TCO.Schema.preserveVideoPosters(prev, post)
+            : post;
+          const postChanged = TCO.Schema?.hasPostChanged
+            ? TCO.Schema.hasPostChanged(prev, merged)
+            : prev !== merged;
+          if (postChanged) {
+            this.postsById.set(post.id, merged);
+            changed = true;
+            if (this.selectedId === post.id) readingChanged = true;
+          }
+        }
+        if (!bucketSet.has(post.id)) {
+          bucket.push(post.id);
+          bucketSet.add(post.id);
+          changed = true;
+        }
+      }
+
+      return { feedKind: kind, changed, readingChanged, addedCount };
+    }
+
+    getAllCachedPosts() {
+      return this.getFolderFeedIds('__all__')
+        .map((id) => this.postsById.get(id))
+        .filter(Boolean);
+    }
+
+    subscribe(fn) {
+      if (typeof fn !== 'function') return () => {};
+      this._listeners.add(fn);
+      return () => {
+        this._listeners.delete(fn);
+      };
+    }
+
+    notify(dirtySet) {
+      const dirty = dirtySet instanceof Set
+        ? dirtySet
+        : new Set(Array.isArray(dirtySet) ? dirtySet : (dirtySet ? [dirtySet] : []));
+      for (const fn of this._listeners) {
+        try {
+          fn(dirty, this);
+        } catch (_) {}
+      }
+    }
+  }
+
+  TCO.Store = Store;
+})();
