@@ -238,6 +238,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:6px">
             <button type="button" class="tco-pill-btn ${r.viewerState.isLiked ? 'liked' : ''}" data-act="like" data-id="${esc(r.id)}">${r.viewerState.isLiked ? TCO.Icons.get('threadsHeartOn') : TCO.Icons.get('threadsHeart')}${r.metrics.likesLabel ? `<span>${esc(r.metrics.likesLabel)}</span>` : ''}</button>
+            <button type="button" class="tco-pill-btn" data-act="compose-reply" data-id="${esc(r.id)}" title="${rd.replyAction}">${TCO.Icons.get('threadsComment')}</button>
             <span class="tco-date-text">${esc(ts.full)}</span>
           </div>
         </div>
@@ -269,33 +270,138 @@
     `;
   }
 
+  function submitCompose(ctx) {
+    const store = ctx.store;
+    if (!store || store.composeSending) return;
+    const tr = store.t();
+    const rd = tr.reading;
+    const isReply = store.composeMode === 'reply' && Boolean(store.composeTargetId);
+    const targetId = isReply ? store.composeTargetId : null;
+    const draftKey = isReply ? `reply:${targetId}` : 'new';
+
+    const inputEl = ctx.root?.querySelector('#tco-compose-input');
+    const raw = inputEl ? inputEl.value : (store.composeDraftByKey?.get(draftKey) || '');
+    const clean = String(raw || '').trim();
+    if (!clean) {
+      ctx.toast?.(tr.toasts.composeEmpty);
+      return;
+    }
+
+    store.composeDraftByKey?.set(draftKey, raw);
+    store.composeSending = true;
+
+    const syncSendBtn = (sending) => {
+      const btn = ctx.root?.querySelector('#tco-compose-send');
+      if (btn) {
+        btn.disabled = sending;
+        btn.textContent = sending ? rd.sending : rd.send;
+      }
+    };
+    syncSendBtn(true);
+
+    Promise.resolve()
+      .then(() => (isReply
+        ? TCO.Extractor?.replyToPost?.(targetId, clean)
+        : TCO.Extractor?.createNewPost?.(clean)))
+      .then((res) => {
+        store.composeSending = false;
+        if (res && res.ok) {
+          store.composeDraftByKey?.delete(draftKey);
+          store.composeMode = 'new';
+          store.composeTargetId = null;
+          store.readingOverlay = null;
+          clearDetailCache(true);
+          ctx.toast?.(isReply ? tr.toasts.replySent : tr.toasts.postSent);
+          renderParts(ctx, ['folders', 'reading', 'status']);
+          TCO.Runtime?.resync?.();
+          setTimeout(() => TCO.Runtime?.resync?.(), 800);
+          setTimeout(() => TCO.Runtime?.resync?.(), 2000);
+        } else {
+          syncSendBtn(false);
+          ctx.toast?.(isReply ? tr.toasts.replyFail : tr.toasts.postFail);
+        }
+      })
+      .catch((err) => {
+        console.warn('[TCO] submitCompose failed:', err);
+        store.composeSending = false;
+        syncSendBtn(false);
+        ctx.toast?.(isReply ? tr.toasts.replyFail : tr.toasts.postFail);
+      });
+  }
+
   function renderCompose(ctx, pane) {
     const store = ctx.store;
     const lang = store.lang();
     const rd = store.t().reading;
-    const fp = `compose:${lang}`;
-    if (lastReadingFp === fp && pane.querySelector('.tco-compose-wrap')) return;
+    const esc = TCO.escapeHtml;
+    const isReply = store.composeMode === 'reply' && Boolean(store.composeTargetId);
+    const target = isReply ? (store.findPostById?.(store.composeTargetId) || store.getSelectedPost()) : null;
+    const activeReply = Boolean(isReply && target);
+    const draftKey = activeReply ? `reply:${target.id}` : 'new';
+    const fp = `compose:${lang}:${draftKey}`;
+
+    if (lastReadingFp === fp && pane.querySelector('.tco-compose-wrap')) {
+      const sendBtn = pane.querySelector('#tco-compose-send');
+      if (sendBtn) {
+        sendBtn.disabled = Boolean(store.composeSending);
+        sendBtn.textContent = store.composeSending ? rd.sending : rd.send;
+      }
+      return;
+    }
+
     clearDetailCache();
     lastReadingFp = fp;
     ctx.videoMirror?.stop?.();
     pane.classList.remove('empty');
+
+    const title = activeReply ? rd.replyMessage : rd.newMessage;
+    const toValue = activeReply
+      ? `@${target.author.username} <${target.author.email}>`
+      : 'Threads <feed@threads.mail>';
+    const rawSubj = activeReply
+      ? (target.content?.subject || TCO.deriveSubject(target, store.config))
+      : '';
+    const replySubject = activeReply ? `Re: ${rawSubj}` : '';
+    const rawText = activeReply ? String(target.content?.text || '').replace(/\s+/g, ' ').trim() : '';
+    const snippet = rawText.length > 180 ? `${rawText.slice(0, 180)}…` : (rawText || rd.noText);
+    const draftVal = store.composeDraftByKey?.get(draftKey) || '';
+
     pane.innerHTML = `
       <div class="tco-card">
         <div class="tco-subject-bar" style="display:flex;justify-content:space-between;align-items:center">
-          <div class="tco-subject-text">${rd.newMessage}</div>
+          <div class="tco-subject-text">${esc(title)}</div>
           <div style="display:flex;gap:8px">
-            <button type="button" class="tco-btn" data-act="save-draft">${rd.saveDraft}</button>
+            <button type="button" class="tco-btn tco-btn-primary" id="tco-compose-send" data-act="send-compose" ${store.composeSending ? 'disabled' : ''}>${store.composeSending ? rd.sending : rd.send}</button>
+            <button type="button" class="tco-btn" data-act="save-draft" ${store.composeSending ? 'disabled' : ''}>${rd.saveDraft}</button>
+            <button type="button" class="tco-btn" data-act="discard-compose" ${store.composeSending ? 'disabled' : ''}>${rd.discard}</button>
             <button type="button" class="tco-btn" data-act="close-compose">${rd.close}</button>
           </div>
         </div>
         <div class="tco-compose-wrap">
-          <div class="tco-compose-row"><label>${rd.toField}</label><input type="text" placeholder="${rd.toPh}" /></div>
-          <div class="tco-compose-row"><label>${rd.ccField}</label><input type="text" placeholder="${rd.ccPh}" /></div>
-          <div class="tco-compose-row"><label>${rd.subjField}</label><input type="text" placeholder="${rd.subjPh}" /></div>
-          <textarea class="tco-compose-area" placeholder="${rd.composePh}"></textarea>
+          <div class="tco-compose-row"><label>${rd.toField}</label><input type="text" readonly value="${esc(toValue)}" /></div>
+          ${activeReply
+            ? `<div class="tco-compose-row"><label>${rd.subjField}</label><input type="text" readonly value="${esc(replySubject)}" /></div>`
+            : `<div class="tco-compose-row"><label>${rd.subjField}</label><input type="text" placeholder="${rd.subjPh}" /></div>`}
+          ${activeReply ? `<div class="tco-compose-quote"><strong>@${esc(target.author.username)}</strong><span>${esc(snippet)}</span></div>` : ''}
+          <textarea class="tco-compose-area" id="tco-compose-input" placeholder="${activeReply ? rd.composeReplyPh : rd.composeNewPh}">${esc(draftVal)}</textarea>
         </div>
       </div>
     `;
+
+    const ta = pane.querySelector('#tco-compose-input');
+    if (ta) {
+      ta.addEventListener('input', () => {
+        store.composeDraftByKey?.set(draftKey, ta.value);
+      });
+      ta.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing && !e.repeat) {
+          e.preventDefault();
+          e.stopPropagation();
+          submitCompose(ctx);
+        }
+      });
+      requestAnimationFrame(() => ta.focus());
+    }
   }
 
   function renderListHeader(ctx, head, opts = {}) {
@@ -630,6 +736,10 @@
               <button type="button" class="tco-btn" data-act="load-replies" data-id="${esc(post.id)}">
                 ${TCO.Icons.get('reply')}
                 <span class="tco-thread-btn-label">${threadLabel}</span>
+              </button>
+              <button type="button" class="tco-btn" data-act="compose-reply" data-id="${esc(post.id)}">
+                ${TCO.Icons.get('threadsComment')}
+                <span>${rd.replyAction}</span>
               </button>
               <a href="${esc(post.url)}" target="_blank" rel="noopener noreferrer" style="font-size:12px">${rd.openOriginal}</a>
             </div>
@@ -1173,8 +1283,20 @@
         ctx.toast?.(ctx.store.t().toasts.draftSaved);
       },
 
+      'send-compose'(ctx) {
+        submitCompose(ctx);
+      },
+
       'discard-compose'(ctx) {
-        ctx.store.readingOverlay = null;
+        const store = ctx.store;
+        const draftKey = store.composeMode === 'reply' && store.composeTargetId
+          ? `reply:${store.composeTargetId}`
+          : 'new';
+        store.composeDraftByKey?.delete?.(draftKey);
+        store.composeMode = 'new';
+        store.composeTargetId = null;
+        store.composeSending = false;
+        store.readingOverlay = null;
         clearDetailCache(true);
         renderParts(ctx, ['folders', 'reading']);
       },
@@ -1224,6 +1346,7 @@
     renderLinkCardsHtml,
     renderRepliesHtml,
     renderCompose,
+    submitCompose,
     renderListHeader,
     renderPostList,
     renderPostReading,

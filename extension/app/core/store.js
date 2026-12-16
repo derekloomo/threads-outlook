@@ -13,6 +13,10 @@
       this.rail = 'mail';
       this.folder = 'for_you';
       this.readingOverlay = null;
+      this.composeMode = 'new';
+      this.composeTargetId = null;
+      this.composeSending = false;
+      this.composeDraftByKey = new Map();
       this.inboxTab = 'focused';
       this.activeRibbonTab = 'home';
       this.folderCollapsed = false;
@@ -116,6 +120,20 @@
 
     getSelectedPost() {
       return this.getPost(this.selectedId);
+    }
+
+    findPostById(id) {
+      if (!id) return null;
+      const direct = this.postsById.get(id);
+      if (direct) return direct;
+      if (this.detailPost && this.detailPost.id === id) return this.detailPost;
+      const inDetail = this.detailReplies.find((r) => r && r.id === id);
+      if (inDetail) return inDetail;
+      for (const list of this.repliesById.values()) {
+        const hit = list?.find?.((r) => r && r.id === id);
+        if (hit) return hit;
+      }
+      return null;
     }
 
     getFolderFeedIds(folderId) {

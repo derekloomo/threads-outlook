@@ -19,8 +19,8 @@
             <button class="tco-app-badge" data-act="home" title="Outlook">${I.get('app')}</button>
             <button class="tco-qat-btn" data-act="sync" title="Send/Receive All Folders">${I.get('sync')}</button>
             <button class="tco-qat-btn" data-act="close-reading" title="Undo">${I.get('undo')}</button>
-            <button class="tco-qat-btn" data-act="load-replies" title="Reply">${I.get('qatReply')}</button>
-            <button class="tco-qat-btn" data-act="repost" title="Reply All">${I.get('qatReplyAll')}</button>
+            <button class="tco-qat-btn" data-act="compose-reply" title="Reply">${I.get('qatReply')}</button>
+            <button class="tco-qat-btn" data-act="compose-reply" title="Reply All">${I.get('qatReplyAll')}</button>
             <button class="tco-qat-btn narrow" data-act="menu-view" data-dd="1" title="Customize Quick Access Toolbar">${I.get('qatMore')}</button>
           </div>
           <div class="tco-search-slot">
@@ -122,11 +122,11 @@
 
           <div class="tco-group">
             <div class="tco-group-row">
-              <button class="tco-rbtn" data-act="load-replies" data-id="${esc(sel?.id || '')}" ${hasSel ? '' : 'disabled'} title="${rb.reply}">
+              <button class="tco-rbtn" data-act="compose-reply" data-id="${esc(sel?.id || '')}" ${hasSel ? '' : 'disabled'} title="${rb.reply}">
                 <span class="tco-rbtn-icon">${I.get('replyBig')}</span>
                 <span class="tco-rbtn-label"><span>${rb.reply}</span></span>
               </button>
-              <button class="tco-rbtn" data-act="repost" data-id="${esc(sel?.id || '')}" ${hasSel ? '' : 'disabled'} title="${rb.replyAll.join(' ')}">
+              <button class="tco-rbtn" data-act="compose-reply" data-id="${esc(sel?.id || '')}" ${hasSel ? '' : 'disabled'} title="${rb.replyAll.join(' ')}">
                 <span class="tco-rbtn-icon">${I.get('replyAllBig')}</span>
                 <span class="tco-rbtn-label"><span>${rb.replyAll[0]}</span><span>${rb.replyAll[1]}</span></span>
               </button>

@@ -217,6 +217,8 @@
       const store = this.store;
       if (desc.isOverlay === 'compose') {
         this.videoMirror.stop();
+        store.composeMode = 'new';
+        store.composeTargetId = null;
         store.readingOverlay = 'compose';
         this.render(['folders', 'reading']);
         return;
@@ -441,17 +443,51 @@
           this.render(['ribbon']);
           return;
 
+        case 'compose-reply': {
+          const targetId = el.dataset.id || store.selectedId || store.detailPost?.id || '';
+          const target = store.findPostById?.(targetId) || store.getSelectedPost();
+          if (!target) {
+            this.toast(tr.toasts.selectPostFirst);
+            return;
+          }
+          this.videoMirror.stop();
+          store.composeMode = 'reply';
+          store.composeTargetId = target.id;
+          store.readingOverlay = 'compose';
+          this.render(['folders', 'reading']);
+          return;
+        }
+
         case 'new-mail':
           this.videoMirror.stop();
+          store.composeMode = 'new';
+          store.composeTargetId = null;
           store.readingOverlay = 'compose';
           this.render(['folders', 'reading']);
           return;
 
-        case 'close-compose':
-        case 'discard-compose':
+        case 'discard-compose': {
+          const draftKey = store.composeMode === 'reply' && store.composeTargetId
+            ? `reply:${store.composeTargetId}`
+            : 'new';
+          store.composeDraftByKey?.delete?.(draftKey);
+          store.composeMode = 'new';
+          store.composeTargetId = null;
+          store.composeSending = false;
           store.readingOverlay = null;
           TCO.FeedView?.resetReadingCache?.();
           this.render(['folders', 'reading']);
+          return;
+        }
+
+        case 'close-compose':
+          store.readingOverlay = null;
+          TCO.FeedView?.resetReadingCache?.();
+          this.render(['folders', 'reading']);
+          return;
+
+        case 'send-compose':
+          TCO.FeedView?.submitCompose?.(ctx);
           return;
 
         case 'new-mail-menu':
@@ -460,6 +496,8 @@
               label: tr.menus.newDraft,
               run: () => {
                 this.videoMirror.stop();
+                store.composeMode = 'new';
+                store.composeTargetId = null;
                 store.readingOverlay = 'compose';
                 this.render(['folders', 'reading']);
               }

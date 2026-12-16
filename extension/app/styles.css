@@ -994,6 +994,23 @@ html.tco-ready::before {
   border-color: #a19f9d !important;
 }
 
+.tco-btn-primary {
+  background: var(--tco-accent) !important;
+  border-color: var(--tco-accent) !important;
+  color: #ffffff !important;
+  font-weight: 500;
+}
+
+.tco-btn-primary:hover:not(:disabled) {
+  background: var(--tco-accent-hover) !important;
+  border-color: var(--tco-accent-hover) !important;
+}
+
+.tco-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* ---------- Reading Pane ---------- */
 .tco-reading {
   flex: 1;
@@ -1771,6 +1788,25 @@ html.tco-lang-zh .tco-reading.empty::after {
   line-height: 1.7;
   color: var(--tco-ink);
   resize: vertical;
+}
+
+.tco-compose-quote {
+  margin-top: 10px;
+  padding: 8px 10px;
+  background: var(--tco-surface-subtle);
+  border-left: 3px solid var(--tco-accent);
+  border-radius: 0 4px 4px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--tco-ink-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tco-compose-quote strong {
+  color: var(--tco-ink);
+  font-weight: 600;
 }
 
 /* ---------- Status Bar ---------- */

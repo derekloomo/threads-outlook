@@ -33,6 +33,8 @@
     navigateBack: Feed.navigateBack,
     scrollFeedDown: Feed.scrollFeedDown,
     openNativeComposer: Feed.openNativeComposer,
+    replyToPost: Feed.replyToPost,
+    createNewPost: Feed.createNewPost,
     expandSubReplies: Feed.expandSubReplies,
     loadMoreReplies: Feed.loadMoreReplies,
     openSidebarEntry: Feed.openSidebarEntry,

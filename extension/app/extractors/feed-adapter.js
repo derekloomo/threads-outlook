@@ -1081,9 +1081,239 @@
 
   function openNativeComposer() {
     const btn = Array.from(document.querySelectorAll('button, [role="button"], a'))
-      .find((el) => !isForeign(el) && /^(Create|建立|發文|新串文)$/i.test(controlLabel(el)));
-    if (btn) { btn.click(); return true; }
+      .find((el) => (
+        !isForeign(el)
+        && isVisibleControl(el)
+        && !el.closest('[data-pressable-container="true"]')
+        && (
+          /^(Create|New thread|建立|發文|新串文)$/i.test(controlLabel(el))
+          || /^(Create|New thread|建立|發文|新串文)$/i.test(plainTextNoSvg(el))
+        )
+      ));
+    if (btn) {
+      clickWithoutWindowScroll(btn);
+      return true;
+    }
     return false;
+  }
+
+  let replyLocked = false;
+
+  function waitMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function findComposerTextbox(preferDialog = true) {
+    const all = Array.from(document.querySelectorAll('[role="textbox"][contenteditable="true"], div[contenteditable="true"]'))
+      .filter((el) => {
+        if (isForeign(el) || el.closest('[hidden]')) return false;
+        const lbl = controlLabel(el);
+        if (lbl && /search|搜尋/i.test(lbl)) return false;
+        const r = el.getBoundingClientRect();
+        return (r.width > 0 && r.height > 0) || el === document.activeElement;
+      });
+    if (!all.length) return null;
+    if (preferDialog) {
+      const inDialog = all.filter((el) => Boolean(el.closest('[role="dialog"]')));
+      if (inDialog.length) return inDialog[inDialog.length - 1];
+    }
+    if (document.activeElement && all.includes(document.activeElement)) {
+      return document.activeElement;
+    }
+    return all[all.length - 1];
+  }
+
+  async function waitForComposerTextbox(preferDialog = true, timeoutMs = 1500) {
+    await waitMs(150);
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() <= deadline) {
+      const box = findComposerTextbox(preferDialog);
+      if (box) return box;
+      await waitMs(80);
+    }
+    return null;
+  }
+
+  async function injectLexicalText(box, text) {
+    if (!box || !document.contains(box)) return false;
+    box.focus();
+    const sel = window.getSelection();
+    if (sel) {
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(box);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } catch (_) {}
+    }
+    try { document.execCommand('insertText', false, text); } catch (_) {}
+    await waitMs(60);
+
+    if (!(box.textContent || '').trim() && typeof ClipboardEvent === 'function' && typeof DataTransfer === 'function') {
+      try {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        box.dispatchEvent(new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt
+        }));
+      } catch (_) {}
+      await waitMs(60);
+    }
+
+    if (!(box.textContent || '').trim() && typeof InputEvent === 'function') {
+      try {
+        box.dispatchEvent(new InputEvent('beforeinput', {
+          inputType: 'insertText',
+          data: text,
+          bubbles: true,
+          cancelable: true
+        }));
+        box.dispatchEvent(new InputEvent('input', {
+          inputType: 'insertText',
+          data: text,
+          bubbles: true
+        }));
+      } catch (_) {}
+      await waitMs(60);
+    }
+
+    return Boolean((box.textContent || '').trim());
+  }
+
+  function findComposerSubmitButton(box, labelPat) {
+    if (!box || !labelPat) return null;
+    const matchIn = (scope) => {
+      const matches = Array.from(scope.querySelectorAll('button, [role="button"]')).filter((b) => {
+        if (isForeign(b) || b === box || b.closest('[hidden]')) return false;
+        if (!isVisibleControl(b)) return false;
+        if (b.disabled || b.getAttribute('aria-disabled') === 'true' || b.getAttribute('tabindex') === '-1') return false;
+        return labelPat.test(plainTextNoSvg(b)) || labelPat.test(controlLabel(b));
+      });
+      return matches.length ? matches[matches.length - 1] : null;
+    };
+
+    const dialog = box.closest('[role="dialog"]');
+    if (dialog) return matchIn(dialog);
+
+    let cur = box.parentElement;
+    for (let i = 0; i < 6 && cur && cur !== document.body; i++, cur = cur.parentElement) {
+      const hit = matchIn(cur);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  async function waitForSubmitButton(box, primaryPat, fallbackPat, timeoutMs = 560) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() <= deadline) {
+      const btn = findComposerSubmitButton(box, primaryPat)
+        || (fallbackPat ? findComposerSubmitButton(box, fallbackPat) : null);
+      if (btn) return btn;
+      await waitMs(80);
+    }
+    return null;
+  }
+
+  async function replyToPost(postId, text) {
+    const clean = String(text || '').trim();
+    if (!clean) return { ok: false, reason: 'empty' };
+    if (replyLocked) return { ok: false, reason: 'busy' };
+
+    replyLocked = true;
+    let released = false;
+    const unlock = () => {
+      if (released) return;
+      released = true;
+      replyLocked = false;
+    };
+
+    try {
+      let node = postId ? postNodeIndex.get(postId) : null;
+      if ((!node || !document.contains(node)) && getPostDetailId()) {
+        node = topLevelPostNodes()[0] || null;
+      }
+
+      let replyBtn = null;
+      if (node && document.contains(node)) {
+        replyBtn = readActions(node).replyBtn
+          || Array.from(node.querySelectorAll('button, [role="button"]'))
+            .find((b) => ownedBy(b, node) && /^(Comment|Reply|留言|回覆)/i.test(controlLabel(b)))
+          || null;
+      }
+
+      if (replyBtn) {
+        clickWithoutWindowScroll(replyBtn);
+      } else if (getPostDetailId()) {
+        const inlineTrigger = Array.from(document.querySelectorAll('button, [role="button"]'))
+          .find((b) => !isForeign(b) && isVisibleControl(b) && /^(Reply to|回覆)\s+/i.test(plainTextNoSvg(b)));
+        if (inlineTrigger) {
+          clickWithoutWindowScroll(inlineTrigger);
+        } else if (!findComposerTextbox(false)) {
+          return { ok: false, reason: 'no-reply-button' };
+        }
+      } else if (!findComposerTextbox(false)) {
+        return { ok: false, reason: 'no-reply-button' };
+      }
+
+      const box = await waitForComposerTextbox(true, 1500);
+      if (!box) return { ok: false, reason: 'no-composer' };
+
+      const inserted = await injectLexicalText(box, clean);
+      if (!inserted) return { ok: false, reason: 'insert-failed' };
+
+      const submitBtn = await waitForSubmitButton(box, /^(Post|發佈|發布)$/i, /^(Reply|回覆)$/i, 560);
+      if (!submitBtn) return { ok: false, reason: 'no-submit-button' };
+
+      clickWithoutWindowScroll(submitBtn);
+      await waitMs(120);
+      return { ok: true };
+    } catch (err) {
+      console.warn('[TCO] replyToPost error:', err);
+      return { ok: false, reason: 'exception' };
+    } finally {
+      unlock();
+    }
+  }
+
+  async function createNewPost(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return { ok: false, reason: 'empty' };
+    if (replyLocked) return { ok: false, reason: 'busy' };
+
+    replyLocked = true;
+    let released = false;
+    const unlock = () => {
+      if (released) return;
+      released = true;
+      replyLocked = false;
+    };
+
+    try {
+      const opened = openNativeComposer();
+      if (!opened && !findComposerTextbox(true)) {
+        return { ok: false, reason: 'no-create-button' };
+      }
+
+      const box = await waitForComposerTextbox(true, 1500);
+      if (!box) return { ok: false, reason: 'no-composer' };
+
+      const inserted = await injectLexicalText(box, clean);
+      if (!inserted) return { ok: false, reason: 'insert-failed' };
+
+      const submitBtn = await waitForSubmitButton(box, /^(Post|發佈|發布)$/i, null, 560);
+      if (!submitBtn) return { ok: false, reason: 'no-submit-button' };
+
+      clickWithoutWindowScroll(submitBtn);
+      await waitMs(120);
+      return { ok: true };
+    } catch (err) {
+      console.warn('[TCO] createNewPost error:', err);
+      return { ok: false, reason: 'exception' };
+    } finally {
+      unlock();
+    }
   }
 
   function expandSubReplies(replyId) {
@@ -1159,6 +1389,8 @@
     navigateBack,
     scrollFeedDown,
     openNativeComposer,
+    replyToPost,
+    createNewPost,
     expandSubReplies,
     loadMoreReplies,
     openSidebarEntry,
