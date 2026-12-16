@@ -739,6 +739,8 @@
     const scroller = shell.querySelector('.tco-reading-scroll');
     const mainEl = shell.querySelector('.tco-detail-main');
     const repliesEl = shell.querySelector('.tco-replies-list');
+    const samePost = lastRenderedId === post.id;
+    const savedTop = scroller && samePost ? scroller.scrollTop : 0;
     const threadLabel = loadingRep
       ? rd.loadingReplies
       : repliesOpen && replies.length
@@ -746,8 +748,6 @@
         : rd.viewReplies(post.metrics.repliesLabel);
 
     if (lastMainFp !== mainFp || !mainEl.querySelector('.tco-msg-card')) {
-      const samePost = lastRenderedId === post.id;
-      const savedTop = scroller && samePost ? scroller.scrollTop : 0;
 
       let detached = false;
       if (ctx.videoMirror?.isActive?.()) {
@@ -840,7 +840,15 @@
         </div>
       `);
 
-      if (scroller) scroller.scrollTop = samePost ? savedTop : 0;
+      if (scroller) {
+        const targetTop = samePost ? savedTop : 0;
+        scroller.scrollTop = targetTop;
+        requestAnimationFrame(() => {
+          if (ctx.store?.selectedId === post.id && scroller) {
+            scroller.scrollTop = targetTop;
+          }
+        });
+      }
       if (detached) {
         ctx.videoMirror?.reattach?.(pane);
       }
@@ -908,6 +916,13 @@
       TCO.Dom.preserveScroll(scroller, () => {
         TCO.Dom.patchKeyedChildren(repliesEl, items);
       });
+      if (samePost && scroller) {
+        requestAnimationFrame(() => {
+          if (ctx.store?.selectedId === post.id && scroller) {
+            scroller.scrollTop = savedTop;
+          }
+        });
+      }
       lastRepliesFp = repliesFp;
     }
   }
@@ -976,9 +991,12 @@
           store.repliesById.set(main.id, nextReplies);
           store.detailReplies = nextReplies;
           store.repliesOpenIds.add(main.id);
-          const expectMore = Boolean(main.metrics?.repliesCount || main.metrics?.repliesLabel);
-          if (store.loadingReplyId === main.id && (nextReplies.length > 0 || !expectMore)) {
-            store.loadingReplyId = null;
+          if (store.loadingReplyId === main.id) {
+            const elapsed = Date.now() - (store.loadingReplyStartedAt || 0);
+            if (nextReplies.length > 0 || elapsed >= 2400) {
+              store.loadingReplyId = null;
+              store.loadingReplyStartedAt = 0;
+            }
           }
           readingDirty = true;
         }
@@ -1277,14 +1295,16 @@
         }
       },
 
-      'load-replies'(ctx, el) {
+      'load-replies'(ctx, el, e) {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
         const store = ctx.store;
         const id = el.dataset.id || store.selectedId;
         const post = id ? store.getPost(id) : null;
         if (!post) return;
         const keepScroll = (fn) => preserveReadingScroll(ctx, id, fn);
         const scheduleReplyRetries = () => {
-          for (const delay of [500, 1300, 4500]) {
+          for (const delay of [450, 1200, 3800]) {
             setTimeout(() => {
               if (store.loadingReplyId === id) {
                 TCO.Runtime?.resync?.();
@@ -1299,16 +1319,17 @@
               });
             }
             TCO.Runtime?.resync?.();
-          }, 2600);
+          }, 2400);
           setTimeout(() => {
             if (store.loadingReplyId === id) {
               store.loadingReplyId = null;
+              store.loadingReplyStartedAt = 0;
               keepScroll(() => {
                 TCO.Runtime?.resync?.();
                 renderParts(ctx, ['reading']);
               });
             }
-          }, 6500);
+          }, 5000);
         };
 
         if (store.repliesOpenIds.has(id) && store.repliesById.has(id)) {
@@ -1325,6 +1346,7 @@
           const hasReplies = (store.repliesById.get(id) || []).length > 0;
           if (!hasReplies) {
             store.loadingReplyId = id;
+            store.loadingReplyStartedAt = Date.now();
           }
           keepScroll(() => {
             renderParts(ctx, ['reading']);
@@ -1334,6 +1356,7 @@
           return;
         }
         store.loadingReplyId = id;
+        store.loadingReplyStartedAt = Date.now();
         store.openedDetailFromFeed = true;
         keepScroll(() => {
           renderParts(ctx, ['reading']);
@@ -1356,6 +1379,7 @@
           if (obj) {
             store.openedDetailFromFeed = true;
             store.loadingReplyId = obj.id;
+            store.loadingReplyStartedAt = Date.now();
             store.selectedId = obj.id;
             store.registerReplyIds?.([obj.id]);
             store.detailPost = obj;

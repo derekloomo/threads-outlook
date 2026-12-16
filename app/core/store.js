@@ -77,6 +77,7 @@
 
       this.loadingMore = false;
       this.loadingReplyId = null;
+      this.loadingReplyStartedAt = 0;
       this.openedDetailFromFeed = false;
       this.lastPageType = '';
 

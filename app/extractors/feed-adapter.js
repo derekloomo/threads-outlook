@@ -998,16 +998,12 @@
       }
 
       const mainPost = mainEntry.post;
-      const mainRect = mainEntry.node.getBoundingClientRect();
+      const mainEl = mainEntry.node;
       const replyEntries = entries.filter((e) => {
-        if (e.node === mainEntry.node || e.post.id === mainPost.id) return false;
-        if (!(mainEntry.node.compareDocumentPosition(e.node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
-        const r = e.node.getBoundingClientRect();
-        if (mainRect.width > 0 && r.width > 0) {
-          const overlapX = Math.min(mainRect.right, r.right) - Math.max(mainRect.left, r.left);
-          return overlapX >= Math.min(mainRect.width, r.width) * 0.35;
-        }
-        return true;
+        if (e.node === mainEl || e.post.id === mainPost.id) return false;
+        if (e.node.contains(mainEl)) return false;
+        if (Boolean(e.node.closest('[role="link"]')) && mainEl.contains(e.node)) return false;
+        return (mainEl.compareDocumentPosition(e.node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
       });
       for (const e of entries) {
         if (e.node !== mainEntry.node && e.post.id !== mainPost.id) {
@@ -1114,6 +1110,14 @@
 
   function openPostDetail(post) {
     if (!post) return false;
+    const scheduleNavFallback = (targetUrl) => {
+      if (!targetUrl) return;
+      setTimeout(() => {
+        if (getPostDetailId() !== post.id) {
+          location.assign(targetUrl);
+        }
+      }, 250);
+    };
     const matchesPostId = (a) => (a.getAttribute('href') || '').includes(`/post/${post.id}`);
     const node = postNodeIndex.get(post.id);
     if (node && document.contains(node)) {
@@ -1124,16 +1128,21 @@
         || ownedLinks.find((a) => matchesPostId(a))
         || ownedLinks.find((a) => a.querySelector('time'))
         || ownedLinks.find((a) => /^\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(a.getAttribute('href') || ''));
-      if (link) { clickWithoutWindowScroll(link); return true; }
+      if (link) {
+        clickWithoutWindowScroll(link);
+        scheduleNavFallback(link.href || post.url);
+        return true;
+      }
     }
     const liveLinks = Array.from(document.querySelectorAll('a[href*="/post/"]'))
       .filter((a) => !isForeign(a) && !a.closest('[hidden]') && matchesPostId(a));
     const liveLink = liveLinks.find((a) => a.querySelector('time')) || liveLinks[0] || null;
     if (liveLink) {
       clickWithoutWindowScroll(liveLink);
+      scheduleNavFallback(liveLink.href || post.url);
       return true;
     }
-    if (post.url) { location.href = post.url; return true; }
+    if (post.url) { location.assign(post.url); return true; }
     return false;
   }
 
@@ -1602,14 +1611,23 @@
   }
 
   function loadMoreReplies() {
+    const sx = window.scrollX, sy = window.scrollY;
     const more = Array.from(document.querySelectorAll('button, [role="button"], a'))
       .filter((el) => !isForeign(el))
       .find((el) => /^(顯示更多回覆|查看其他回覆|View more replies|Show more replies|Load more replies)/i.test((el.innerText || el.textContent || '').trim()));
     if (more) {
       clickWithoutWindowScroll(more);
-      requestAnimationFrame(() => scrollFeedDown());
+      requestAnimationFrame(() => {
+        scrollFeedDown();
+        window.scrollTo(sx, sy);
+      });
     } else {
       scrollFeedDown();
+      requestAnimationFrame(() => {
+        if (window.scrollX !== sx || window.scrollY !== sy) {
+          window.scrollTo(sx, sy);
+        }
+      });
     }
     return true;
   }
