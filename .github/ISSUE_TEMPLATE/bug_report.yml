@@ -1,0 +1,85 @@
+name: "Bug Report / 問題回報"
+description: "Report a broken layout, missing posts, or unexpected behavior / 回報版面異常、缺貼文或操作錯誤"
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Privacy Reminder / 隱私提醒**
+        > Please do **NOT** include private account info, cookies, tokens, or personal messages in screenshots or logs.
+        > 截圖或錯誤紀錄中請**勿**包含私人帳號資訊、Cookies、Token 或私人訊息內容。
+
+  - type: input
+    id: version
+    attributes:
+      label: "Extension Version / 擴充功能版本"
+      placeholder: "e.g. 1.5.0"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: "Browser & OS / 瀏覽器與作業系統"
+      placeholder: "e.g. Chrome 131 on Windows 11 / macOS"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: domain
+    attributes:
+      label: "Threads Domain / 使用網域"
+      options:
+        - "threads.com"
+        - "threads.net"
+        - "Both / 兩者皆有"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: language
+    attributes:
+      label: "UI Language / 介面語言"
+      options:
+        - "English"
+        - "繁體中文"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Affected Area / 發生位置"
+      options:
+        - "For You / 為你推薦"
+        - "Following / 追蹤中"
+        - "Liked / 已讚好"
+        - "Saved / 已儲存"
+        - "Post Detail & Replies / 串文與回覆"
+        - "Media Blur & Lightbox / 媒體模糊與燈箱"
+        - "Popup & Settings / 工具列彈窗與設定"
+        - "Keyboard Shortcuts / 快捷鍵"
+        - "Other / 其他"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "What happened & Steps to reproduce / 問題描述與重現步驟"
+      description: "Describe the issue and the steps needed to reproduce it. / 請簡述發生的問題及重現步驟。"
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Expected vs. actual result ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Screenshots or Console errors / 截圖或 Console 錯誤訊息"
+      placeholder: "Paste screenshots or F12 Console errors here / 可直接貼上截圖或 F12 Console 錯誤"
+    validations:
+      required: false
