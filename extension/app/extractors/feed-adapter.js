@@ -1080,16 +1080,23 @@
   }
 
   function openNativeComposer() {
-    const btn = Array.from(document.querySelectorAll('button, [role="button"], a'))
-      .find((el) => (
-        !isForeign(el)
-        && isVisibleControl(el)
-        && !el.closest('[data-pressable-container="true"]')
-        && (
-          /^(Create|New thread|建立|發文|新串文)$/i.test(controlLabel(el))
-          || /^(Create|New thread|建立|發文|新串文)$/i.test(plainTextNoSvg(el))
-        )
-      ));
+    const controls = Array.from(document.querySelectorAll('a, button, [role="button"]'));
+    const inlinePat = /^(What's new\??|Start a thread\.{0,3}|有什麼新鮮事[？?]?|開始發串文\.{0,3}|建立串文)$/i;
+    const inlineTrigger = controls.find((el) => {
+      if (isForeign(el) || !isVisibleControl(el)) return false;
+      return inlinePat.test(plainTextNoSvg(el)) || inlinePat.test(controlLabel(el));
+    });
+    if (inlineTrigger) {
+      clickWithoutWindowScroll(inlineTrigger);
+      return true;
+    }
+
+    const createPat = /^(Create|New thread|建立|發文|新串文|發佈)$/i;
+    const btn = controls.find((el) => {
+      if (isForeign(el) || !isVisibleControl(el) || el.closest('[data-pressable-container="true"]')) return false;
+      const svgLbl = (el.querySelector('svg[aria-label]')?.getAttribute('aria-label') || '').trim();
+      return createPat.test(controlLabel(el)) || createPat.test(svgLbl) || createPat.test(plainTextNoSvg(el));
+    });
     if (btn) {
       clickWithoutWindowScroll(btn);
       return true;
@@ -1123,8 +1130,20 @@
     return all[all.length - 1];
   }
 
-  async function waitForComposerTextbox(preferDialog = true, timeoutMs = 1500) {
-    await waitMs(150);
+  function findOpenDialogTextbox() {
+    const inDialog = Array.from(document.querySelectorAll('[role="dialog"] [contenteditable="true"][role="textbox"], [role="dialog"] div[contenteditable="true"]'))
+      .filter((el) => {
+        if (isForeign(el) || el.closest('[hidden]')) return false;
+        const lbl = controlLabel(el);
+        if (lbl && /search|搜尋/i.test(lbl)) return false;
+        const r = el.getBoundingClientRect();
+        return (r.width > 0 && r.height > 0) || el === document.activeElement;
+      });
+    return inDialog.length ? inDialog[inDialog.length - 1] : null;
+  }
+
+  async function waitForComposerTextbox(preferDialog = true, timeoutMs = 1500, initialDelayMs = 180) {
+    await waitMs(initialDelayMs);
     const deadline = Date.now() + timeoutMs;
     while (Date.now() <= deadline) {
       const box = findComposerTextbox(preferDialog);
@@ -1147,7 +1166,7 @@
       } catch (_) {}
     }
     try { document.execCommand('insertText', false, text); } catch (_) {}
-    await waitMs(60);
+    await waitMs(70);
 
     if (!(box.textContent || '').trim() && typeof ClipboardEvent === 'function' && typeof DataTransfer === 'function') {
       try {
@@ -1291,12 +1310,14 @@
     };
 
     try {
-      const opened = openNativeComposer();
-      if (!opened && !findComposerTextbox(true)) {
-        return { ok: false, reason: 'no-create-button' };
+      let box = findOpenDialogTextbox();
+      if (!box) {
+        const opened = openNativeComposer();
+        if (!opened && !findComposerTextbox(true)) {
+          return { ok: false, reason: 'no-create-button' };
+        }
+        box = await waitForComposerTextbox(true, 1500, 180);
       }
-
-      const box = await waitForComposerTextbox(true, 1500);
       if (!box) return { ok: false, reason: 'no-composer' };
 
       const inserted = await injectLexicalText(box, clean);
