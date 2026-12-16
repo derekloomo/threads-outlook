@@ -32,6 +32,10 @@
   const SIDEBAR_CACHE_TTL_MS = 2500;
   const BACK_TRANSITION_GRACE_MS = 1200;
   const MAX_DETAIL_REPLY_IDS = 500;
+  const STRICT_POST_PATH_RE = /\/@([^/]+)\/post\/([A-Za-z0-9_-]+)\/?(?:$|\?)/;
+  const POST_SUBROUTE_RE = /\/(activity|likes|reposts|quotes)(?:\/|$|\?)/i;
+  const FOLLOWER_CARD_RE = /(?:\b[\d,.]+\s*[KMB]?\s*followers?\b|位粉絲)/i;
+  const escapeRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const parsedPostCache = new WeakMap();
   let lastDetailId = '';
   let lastDetailLeftAt = 0;
@@ -97,7 +101,7 @@
   }
 
   function getPostDetailInfo() {
-    const m = location.pathname.match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+    const m = location.pathname.match(/^\/@([^/]+)\/post\/([A-Za-z0-9_-]+)\/?$/);
     return m ? { detailAuthor: m[1], detailId: m[2] } : null;
   }
 
@@ -114,7 +118,8 @@
       isLiked: false,
       likeBtn: null,
       replyBtn: null,
-      repostBtn: null
+      repostBtn: null,
+      shareBtn: null
     };
     const btns = Array.from(container.querySelectorAll('button, [role="button"]')).filter((b) => ownedBy(b, container));
     for (const b of btns) {
@@ -134,6 +139,7 @@
         out.repostBtn = b;
         out.repostsLabel = num;
       } else if (/^(Share|分享)/i.test(lbl)) {
+        out.shareBtn = b;
         out.sharesLabel = num;
       }
     }
@@ -534,19 +540,20 @@
   }
 
   function getExplicitPostId(container) {
-    if (!container) return '';
+    if (!container || container.closest('[role="dialog"], [role="tooltip"]')) return '';
+    const isStrictPostHref = (h) => STRICT_POST_PATH_RE.test(h) && !POST_SUBROUTE_RE.test(h);
     const links = Array.from(container.querySelectorAll('a[href]')).filter((a) => ownedBy(a, container));
     const timeAnchor = links.find((a) => {
       const t = a.querySelector('time');
       return t && ownedBy(t, container);
     });
     const timeHref = timeAnchor?.getAttribute('href') || '';
-    const postLinkAnchor = /\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(timeHref)
+    const postLinkAnchor = isStrictPostHref(timeHref)
       ? timeAnchor
-      : links.find((a) => /^\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(a.getAttribute('href') || '')) || timeAnchor;
+      : links.find((a) => isStrictPostHref(a.getAttribute('href') || '')) || null;
     const postHref = postLinkAnchor?.getAttribute('href') || '';
-    const m = postHref.match(/\/@[^/]+\/post\/([A-Za-z0-9_-]+)/);
-    return m?.[1] || '';
+    const m = postHref.match(STRICT_POST_PATH_RE);
+    return m?.[2] || '';
   }
 
   const TRAILING_SECTION_RE = /^(More from|Related threads|Suggested for you|More threads|更多串文|相關串文|為你推薦)/i;
@@ -567,7 +574,7 @@
   }
 
   function parsePostNode(container, nested = false, detailHint = null) {
-    if (!container) return null;
+    if (!container || container.closest('[role="dialog"], [role="tooltip"]')) return null;
     const detailKey = !nested && detailHint?.detailId
       ? `${detailHint.detailId}:${detailHint.allowFallbackId ? '1' : '0'}:${detailHint.isFocal ? '1' : '0'}`
       : '';
@@ -591,12 +598,13 @@
       : Array.from(container.querySelectorAll('time')).find((t) => ownedBy(t, container)) || null;
 
     const timeHref = timeAnchor?.getAttribute('href') || '';
-    const postLinkAnchor = /\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(timeHref)
+    const isStrictPostHref = (h) => STRICT_POST_PATH_RE.test(h) && !POST_SUBROUTE_RE.test(h);
+    const postLinkAnchor = isStrictPostHref(timeHref)
       ? timeAnchor
-      : links.find((a) => /^\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(a.getAttribute('href') || '')) || timeAnchor;
+      : links.find((a) => isStrictPostHref(a.getAttribute('href') || '')) || null;
 
     let postHref = postLinkAnchor?.getAttribute('href') || '';
-    const postMatch = postHref.match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+    const postMatch = postHref.match(STRICT_POST_PATH_RE);
     const authorAnchor = links.find((a) => /^\/@[^/]+\/?$/.test(a.getAttribute('href') || ''));
 
     const username =
@@ -604,6 +612,17 @@
       (authorAnchor?.getAttribute('href') || '').replace(/^\/@/, '').replace(/\/$/, '') ||
       '';
     if (!username && !postMatch) return null;
+
+    if (!postMatch) {
+      if (!timeEl && FOLLOWER_CARD_RE.test((container.innerText || container.textContent || '').trim())) {
+        return null;
+      }
+      if (!timeEl) return null;
+    }
+
+    const actions = readActions(container);
+    const hasActionControl = Boolean(actions.likeBtn || actions.replyBtn || actions.repostBtn || actions.shareBtn);
+    if (!postMatch && !(timeEl && hasActionControl)) return null;
 
     let id = postMatch?.[2] || '';
     if (!id && !nested && detailHint?.detailId && detailHint.allowFallbackId && detailHint.isFocal) {
@@ -640,7 +659,6 @@
     const topLines = (container.innerText || '').split('\n').slice(0, 6).map((s) => s.trim());
     const isOp = topLines.some((l) => /^(Author|作者)$/i.test(l));
 
-    const actions = readActions(container);
     const media = readMedia(container, avatarUrl, id, nested);
     const linkCards = readLinkCards(container);
     const text = readBodyText(container, username, topicTag, actions);
@@ -975,7 +993,9 @@
     const memo = createSnapshotMemo();
     const sidebar = readSidebar();
     memo.sideRoots = sidebar.roots;
-    const nodes = topLevelPostNodes(memo).filter((c) => !sidebar.roots.some((r) => r.contains(c)));
+    const nodes = topLevelPostNodes(memo).filter(
+      (c) => !c.closest('[role="dialog"], [role="tooltip"]') && !sidebar.roots.some((r) => r.contains(c))
+    );
     const entries = [];
     const seen = new Set();
     const detailInfo = getPostDetailInfo();
@@ -1165,6 +1185,22 @@
     requestAnimationFrame(() => window.scrollTo(sx, sy));
   }
 
+  function buildCleanPostUrl(rawUrl, fallbackAuthor, postId) {
+    const origin = /^https?:$/i.test(location.protocol) ? location.origin : 'https://www.threads.com';
+    const m = String(rawUrl || '').match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+    const author = m?.[1] || fallbackAuthor || '';
+    const id = m?.[2] || postId || '';
+    if (author && id) return `${origin}/@${author}/post/${id}`;
+    if (rawUrl) {
+      const parsed = U.safeParseUrl(rawUrl, origin);
+      if (parsed) {
+        const cleanedPath = parsed.pathname.replace(/\/(activity|likes|reposts|quotes)(?:\/.*)?$/i, '');
+        return `${parsed.origin}${cleanedPath}`;
+      }
+    }
+    return '';
+  }
+
   function openPostDetail(post) {
     if (!post) return false;
     const scheduleNavFallback = (targetUrl) => {
@@ -1175,7 +1211,11 @@
         }
       }, 250);
     };
-    const matchesPostId = (a) => (a.getAttribute('href') || '').includes(`/post/${post.id}`);
+    const strictPostRe = new RegExp('/@[^/]+/post/' + escapeRegex(post.id) + '/?(?:$|\\?)');
+    const matchesPostId = (a) => {
+      const h = a.getAttribute('href') || '';
+      return strictPostRe.test(h) && !POST_SUBROUTE_RE.test(h);
+    };
     const node = postNodeIndex.get(post.id);
     if (node && document.contains(node)) {
       const ownedLinks = Array.from(node.querySelectorAll('a[href*="/post/"]'))
@@ -1183,23 +1223,23 @@
       const link =
         ownedLinks.find((a) => matchesPostId(a) && a.querySelector('time'))
         || ownedLinks.find((a) => matchesPostId(a))
-        || ownedLinks.find((a) => a.querySelector('time'))
-        || ownedLinks.find((a) => /^\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(a.getAttribute('href') || ''));
+        || null;
       if (link) {
         clickWithoutWindowScroll(link);
-        scheduleNavFallback(link.href || post.url);
+        scheduleNavFallback(buildCleanPostUrl(link.href || post.url, post.author?.username, post.id));
         return true;
       }
     }
     const liveLinks = Array.from(document.querySelectorAll('a[href*="/post/"]'))
-      .filter((a) => !isForeign(a) && !a.closest('[hidden]') && matchesPostId(a));
+      .filter((a) => !isForeign(a) && !a.closest('[hidden]') && !a.closest('[role="dialog"], [role="tooltip"]') && matchesPostId(a));
     const liveLink = liveLinks.find((a) => a.querySelector('time')) || liveLinks[0] || null;
     if (liveLink) {
       clickWithoutWindowScroll(liveLink);
-      scheduleNavFallback(liveLink.href || post.url);
+      scheduleNavFallback(buildCleanPostUrl(liveLink.href || post.url, post.author?.username, post.id));
       return true;
     }
-    if (post.url) { location.assign(post.url); return true; }
+    const cleanUrl = buildCleanPostUrl(post.url, post.author?.username, post.id);
+    if (cleanUrl) { location.assign(cleanUrl); return true; }
     return false;
   }
 

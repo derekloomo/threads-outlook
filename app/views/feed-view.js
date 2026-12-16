@@ -735,7 +735,7 @@
     const revealed = !store.config.blurMedia || store.revealedIds.has(post.id);
     const summaryOpen = store.summaryIds.has(post.id);
     const flagged = store.flaggedIds.has(post.id);
-    const replies = store.repliesById.get(post.id) || [];
+    const replies = (store.selectedId && post.id === store.selectedId) ? (store.repliesById.get(post.id) || []) : [];
     const repliesOpen = store.repliesOpenIds.has(post.id);
     const loadingRep = store.loadingReplyId === post.id;
 
@@ -914,20 +914,20 @@
     let repliesFp;
     let items;
     if (loadingRep && !replies.length) {
-      repliesFp = `loading:${lang}`;
+      repliesFp = `loading:${post.id}:${lang}`;
       items = [{
         key: '__loading__',
         html: `<div class="tco-reply" style="color:var(--tco-ink-muted)">${rd.loadingRepliesCard}</div>`
       }];
     } else if (!replies.length) {
-      repliesFp = `empty:${lang}`;
+      repliesFp = `empty:${post.id}:${lang}`;
       items = [{
         key: '__empty__',
         html: `<div class="tco-reply" style="color:var(--tco-ink-muted)">${rd.noReplies}</div>`
       }];
     } else {
       const nextKeys = new Set();
-      const fpParts = [lang, revealed ? '1' : '0', store.config.hoverPeek ? '1' : '0', rd.loadMoreReplies];
+      const fpParts = [post.id, lang, revealed ? '1' : '0', store.config.hoverPeek ? '1' : '0', rd.loadMoreReplies];
       items = replies.map((r) => {
         const rFp = computeReplyFp(r, revealed, store, lang);
         fpParts.push(rFp);
@@ -1003,6 +1003,9 @@
         if (store.loadingReplyId && store.loadingReplyId !== mainId) {
           return { listDirty, readingDirty };
         }
+        if (store.selectedId && mainId !== store.selectedId) {
+          return { listDirty, readingDirty };
+        }
         if (store.registerReplyIds?.((snap.replies || []).map((r) => r.id))) {
           listDirty = true;
         }
@@ -1010,13 +1013,17 @@
         const prev = isKnownReply
           ? (store.detailPost?.id === snap.mainPost.id ? store.detailPost : null)
           : store.postsById.get(snap.mainPost.id);
-        const main = TCO.Schema.preserveVideoPosters(prev, snap.mainPost);
+        const authorMismatch = Boolean(
+          prev && prev.author?.username && snap.mainPost.author?.username &&
+          prev.author.username.toLowerCase() !== snap.mainPost.author.username.toLowerCase()
+        );
+        const main = authorMismatch ? prev : TCO.Schema.preserveVideoPosters(prev, snap.mainPost);
         store.detailPost = main;
         if (isKnownReply) {
           if ((!prev || TCO.Schema.hasPostChanged(prev, main)) && store.selectedId === main.id) {
             readingDirty = true;
           }
-        } else if (!prev || TCO.Schema.hasPostChanged(prev, main)) {
+        } else if (!authorMismatch && (!prev || TCO.Schema.hasPostChanged(prev, main))) {
           store.postsById.set(main.id, main);
           const bucketKind = FEED_KINDS.has(store.activeFeedKind) ? store.activeFeedKind : 'for_you';
           const bucket = store.feeds[bucketKind];
@@ -1036,9 +1043,12 @@
           nextReplies.length !== prevReplies.length ||
           nextReplies.some((r, idx) => !prevReplies[idx] || prevReplies[idx].id !== r.id || TCO.Schema.hasPostChanged(prevReplies[idx], r));
         if (changed || store.loadingReplyId === main.id) {
-          store.repliesById.set(main.id, nextReplies);
-          store.detailReplies = nextReplies;
-          store.repliesOpenIds.add(main.id);
+          if (!store.selectedId || main.id === store.selectedId) {
+            store.repliesById.set(main.id, nextReplies);
+            store.detailReplies = nextReplies;
+            store.repliesOpenIds.add(main.id);
+            readingDirty = true;
+          }
           if (store.loadingReplyId === main.id) {
             const elapsed = Date.now() - (store.loadingReplyStartedAt || 0);
             if (nextReplies.length > 0 || elapsed >= 2400) {
@@ -1046,7 +1056,6 @@
               store.loadingReplyStartedAt = 0;
             }
           }
-          readingDirty = true;
         }
       } else if (snap.pageType === 'feed') {
         const targetKind = FEED_KINDS.has(snap.feedKind)
@@ -1109,7 +1118,7 @@
       if (e.key === ' ') {
         const post = store.getSelectedPost();
         if (!post) return false;
-        const replies = store.repliesById.get(post.id) || [];
+        const replies = (store.selectedId && post.id === store.selectedId) ? (store.repliesById.get(post.id) || []) : [];
         const hasVisual =
           post.hasMedia ||
           post.content.linkCards.some((c) => c.thumb) ||
