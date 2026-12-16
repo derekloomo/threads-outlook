@@ -4,6 +4,41 @@
   const TCO = (window.TCO = window.TCO || {});
 
   let lastContactFp = '';
+  const contactSliceStores = new WeakSet();
+  let contactSliceCtx = null;
+  let contactFlushTimer = null;
+
+  function clearContactFlush() {
+    if (contactFlushTimer !== null) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(contactFlushTimer);
+      else clearTimeout(contactFlushTimer);
+      contactFlushTimer = null;
+    }
+  }
+
+  function ensureContactsSubscription(ctx) {
+    if (!ctx?.store || typeof ctx.store.subscribe !== 'function') return;
+    contactSliceCtx = ctx;
+    if (contactSliceStores.has(ctx.store)) return;
+    contactSliceStores.add(ctx.store);
+    const onSlice = (store) => {
+      if (contactFlushTimer !== null) return;
+      const runFlush = () => {
+        contactFlushTimer = null;
+        const activeCtx = contactSliceCtx;
+        if (!activeCtx?.root || !document.contains(activeCtx.root)) return;
+        if (TCO.Nav?.getActiveViewId?.(store) !== 'contacts') return;
+        renderParts(activeCtx, ['list', 'reading', 'status']);
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        contactFlushTimer = requestAnimationFrame(runFlush);
+      } else {
+        contactFlushTimer = setTimeout(runFlush, 16);
+      }
+    };
+    ctx.store.subscribe('contacts', onSlice);
+    ctx.store.subscribe('feed', onSlice);
+  }
 
   function renderParts(ctx, parts) {
     if (typeof ctx.render === 'function') {
@@ -24,6 +59,21 @@
 
   function buildContacts(store) {
     const map = new Map();
+    const users = store.entities?.users || {};
+    for (const [uname, u] of Object.entries(users)) {
+      if (!uname || !u) continue;
+      map.set(uname, {
+        username: uname,
+        fullName: u.fullName || '',
+        email: u.email || `${uname}@threads.mail`,
+        avatarUrl: u.avatarUrl || '',
+        avatarColor: u.avatarColor || TCO.hashColor(uname),
+        avatarLetter: u.avatarLetter || (uname[0] || 'U').toUpperCase(),
+        count: 0,
+        posts: []
+      });
+    }
+
     for (const p of store.getAllCachedPosts()) {
       if (!p || store.deletedIds.has(p.id)) continue;
       const username = p.author?.username;
@@ -32,7 +82,9 @@
       if (!entry) {
         entry = {
           username,
+          fullName: users[username]?.fullName || '',
           email: p.author.email || `${username}@threads.mail`,
+          avatarUrl: p.author.avatarUrl || users[username]?.avatarUrl || '',
           avatarColor: p.author.avatarColor || TCO.hashColor(username),
           avatarLetter: p.author.avatarLetter || (username[0] || 'U').toUpperCase(),
           count: 0,
@@ -44,11 +96,12 @@
       entry.posts.push(p);
     }
 
-    let entries = Array.from(map.values());
+    let entries = Array.from(map.values()).filter((c) => c.count > 0 || c.fullName || c.avatarUrl);
     const q = String(store.searchQuery || '').trim().toLowerCase();
     if (q) {
-      entries = entries.filter((c) => `${c.username} ${c.email}`.toLowerCase().includes(q));
+      entries = entries.filter((c) => `${c.username} ${c.fullName} ${c.email}`.toLowerCase().includes(q));
     }
+    entries.sort((a, b) => (b.count - a.count) || a.username.localeCompare(b.username));
     return entries;
   }
 
@@ -65,6 +118,7 @@
     },
 
     renderList(ctx, el) {
+      ensureContactsSubscription(ctx);
       const store = ctx.store;
       const { head, scroll } = resolveListNodes(ctx, el);
       const tr = store.t();
@@ -108,6 +162,7 @@
 
     renderReading(ctx, pane) {
       if (!pane) return;
+      ensureContactsSubscription(ctx);
       const store = ctx.store;
 
       if (store.readingOverlay === 'compose' && TCO.FeedView?.renderCompose) {
@@ -203,6 +258,7 @@
     },
 
     onLeave(ctx) {
+      clearContactFlush();
       lastContactFp = '';
       ctx.videoMirror?.stop?.();
     },
@@ -266,6 +322,7 @@
     },
 
     renderList(ctx, el) {
+      ensureContactsSubscription(ctx);
       const store = ctx.store;
       const { head, scroll } = resolveListNodes(ctx, el);
       const tr = store.t();

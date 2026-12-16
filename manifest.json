@@ -57,6 +57,7 @@
       "js": [
         "app/config.js",
         "app/schema.js",
+        "app/extractors/relay-parser.js",
         "app/core/icons.js",
         "app/core/dom.js",
         "app/core/store.js",

@@ -5,9 +5,15 @@
   window.__tcoNetTapInstalled = true;
 
   const SOURCE_TAG = 'tco-net-tap';
+  const READY_TAG = 'tco-net-tap-ready';
+  const MAX_BUFFER_SIZE = 30;
   const GRAPHQL_RE = /\/(?:api\/graphql|graphql\/query)(?:\/|\?|$)/i;
   const DIRECT_API_RE = /\/(?:api\/v1\/direct_v2|direct_v2)(?:\/|\?|$)/i;
+  const RELEVANT_FRIENDLY_RE = /LikeMutation|UnlikeMutation|CreateReplyMutation|ReplyMutation|Feed|Timeline|Following|Liked|Saved|PostPage|Thread|Replies|Search|Profile|Direct|Inbox|Message/i;
+  const NOISE_FRIENDLY_RE = /Logger|Logging|Telemetry|Analytics|QPL|Falco|Heartbeat|Presence|Typing|Experiment|Bootloader|WebBloks/i;
   const seenScripts = new WeakSet();
+  const ringBuffer = [];
+  let bridgeReady = false;
 
   function hasInterestingToken(text) {
     return (
@@ -17,15 +23,55 @@
       text.includes('"thread_v2_id"') ||
       text.includes('"inbox"') ||
       text.includes('"thread_title"') ||
-      text.includes('"viewer_id"')
+      text.includes('"viewer_id"') ||
+      text.includes('"reply_control"') ||
+      text.includes('"text_post_app_info"') ||
+      text.includes('"quoted_post"') ||
+      text.includes('"xdt_create_reply"')
+    );
+  }
+
+  function isRelevantTapPayload(payload, meta, rawText = '') {
+    if (meta && meta.ok === false) return true;
+    if (meta?.url && DIRECT_API_RE.test(meta.url)) return true;
+    const fname = String(meta?.friendlyName || '');
+    if (fname && RELEVANT_FRIENDLY_RE.test(fname)) return true;
+    if (fname && NOISE_FRIENDLY_RE.test(fname)) {
+      return Boolean(rawText && hasInterestingToken(rawText));
+    }
+    if (rawText) return hasInterestingToken(rawText);
+    return Boolean(
+      payload &&
+      (payload.errors || payload.inbox || payload.direct_inbox || payload.thread || payload.direct_thread || payload.thread_items)
     );
   }
 
   function emitPayload(payload, meta = null) {
     if (!payload || typeof payload !== 'object') return;
+    if (!bridgeReady) {
+      ringBuffer.push({ payload, meta });
+      if (ringBuffer.length > MAX_BUFFER_SIZE) {
+        ringBuffer.shift();
+      }
+      return;
+    }
     try {
       window.postMessage({ source: SOURCE_TAG, payload, meta }, '*');
     } catch (_) {}
+  }
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('message', (event) => {
+      if (event.source !== window || event.data?.source !== READY_TAG) return;
+      bridgeReady = true;
+      while (ringBuffer.length) {
+        const item = ringBuffer.shift();
+        if (!item) continue;
+        try {
+          window.postMessage({ source: SOURCE_TAG, payload: item.payload, meta: item.meta }, '*');
+        } catch (_) {}
+      }
+    });
   }
 
   function extractGraphqlMeta(body) {
@@ -70,6 +116,7 @@
       return;
     }
     if (!meta && !hasInterestingToken(rawText)) return;
+    if (meta && meta.ok !== false && !isRelevantTapPayload(null, meta, rawText)) return;
     const cleaned = rawText.replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
     if (!cleaned) {
       if (meta && !meta.ok) {
@@ -78,7 +125,10 @@
       return;
     }
     try {
-      emitPayload(JSON.parse(cleaned), meta);
+      const parsed = JSON.parse(cleaned);
+      if (isRelevantTapPayload(parsed, meta, cleaned)) {
+        emitPayload(parsed, meta);
+      }
       return;
     } catch (_) {}
 
@@ -89,8 +139,11 @@
       if (!part) continue;
       if (!meta && !hasInterestingToken(part)) continue;
       try {
-        emitPayload(JSON.parse(part), meta);
-        emitted = true;
+        const parsedLine = JSON.parse(part);
+        if (isRelevantTapPayload(parsedLine, meta, part)) {
+          emitPayload(parsedLine, meta);
+          emitted = true;
+        }
       } catch (_) {}
     }
     if (!emitted && meta && !meta.ok) {

@@ -99,6 +99,10 @@
     );
 
     const pk = asStr(src.pk).split('_')[0];
+    const timestamp = Math.max(0, Math.floor(asFiniteNum(src.timestamp ?? src.ts, 0)));
+    const likes = Math.max(0, Math.floor(asFiniteNum(src.likes ?? metricsSrc?.likes, TCO.parseCompactCount(likesLabel))));
+    const replies = Math.max(0, Math.floor(asFiniteNum(src.replies ?? metricsSrc?.replies, TCO.parseCompactCount(repliesLabel))));
+    const reposts = Math.max(0, Math.floor(asFiniteNum(src.reposts ?? metricsSrc?.reposts, TCO.parseCompactCount(repostsLabel))));
 
     return {
       schemaVersion: SCHEMA_VERSION,
@@ -106,7 +110,8 @@
       pk,
       url: asStr(src.url),
       postHref: asStr(src.postHref),
-      timestamp: Math.max(0, asFiniteNum(src.timestamp, 0)),
+      timestamp,
+      ts: timestamp,
       rawTime: asStr(src.rawTime),
       author: {
         username,
@@ -129,9 +134,9 @@
         likesLabel,
         repliesLabel,
         repostsLabel,
-        likes: TCO.parseCompactCount(likesLabel),
-        replies: TCO.parseCompactCount(repliesLabel),
-        reposts: TCO.parseCompactCount(repostsLabel)
+        likes,
+        replies,
+        reposts
       },
       viewerState: {
         isLiked: Boolean(src.isLiked ?? viewerSrc?.isLiked)
@@ -352,16 +357,40 @@
     return preferPrepend ? [...incoming, ...existing] : [...existing, ...incoming];
   }
 
+  function createStandardBatch(source = 'relay', feedKey = null) {
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      source: asStr(source) || 'relay',
+      feedKey: feedKey ? asStr(feedKey) : null,
+      capturedAt: Date.now(),
+      entities: {
+        users: Object.create(null),
+        posts: Object.create(null),
+        dmThreads: Object.create(null),
+        dmMessages: Object.create(null)
+      },
+      collections: {
+        feedsByKey: Object.create(null),
+        repliesByPostId: Object.create(null),
+        replyPageInfoByPostId: Object.create(null),
+        dmMessageIdsByThreadId: Object.create(null)
+      }
+    };
+  }
+
   TCO.Schema = {
     SCHEMA_VERSION,
+    createStandardBatch,
     createUserRecord,
     createPostRecord,
     withThreadMeta,
     createTrendingItem,
     createSuggestedItem,
     createDmThread,
+    createDmThreadRecord: createDmThread,
     createDmSharedCard,
     createDmMessage,
+    createDmMessageRecord: createDmMessage,
     hasPostChanged,
     preserveVideoPosters,
     dmMessageSignature,

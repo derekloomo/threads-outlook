@@ -198,6 +198,10 @@
     const parts = [];
     if (dirtySlices.has('feed')) parts.push('folders', 'list', 'status');
     if (dirtySlices.has('reading')) parts.push('reading');
+    if (dirtySlices.has('chrome')) parts.push('ribbon', 'status');
+    if (dirtySlices.has('contacts') && TCO.Nav?.getActiveViewId?.(view.store) === 'contacts') {
+      parts.push('list', 'reading', 'status');
+    }
     dirtySlices.clear();
     if (parts.length) {
       view.render(Array.from(new Set(parts)));
@@ -232,30 +236,24 @@
     if (!view?.store?.subscribe) return;
     sliceUnsubs.push(view.store.subscribe('feed', () => scheduleSliceFlush('feed')));
     sliceUnsubs.push(view.store.subscribe('reading', () => scheduleSliceFlush('reading')));
+    sliceUnsubs.push(view.store.subscribe('chrome', () => scheduleSliceFlush('chrome')));
+    sliceUnsubs.push(view.store.subscribe('contacts', () => scheduleSliceFlush('contacts')));
   }
 
   function startBodyWatch() {
     if (bodyObs) return;
-    bodyObs = new MutationObserver((records) => {
+    bodyObs = new MutationObserver(() => {
       try {
         if (!config.enabled) return;
         if (view && (!view.root || !document.contains(view.root))) {
           view.unmount();
           view.mount();
         }
-        for (const m of records) {
-          if (m.target?.closest?.('#tco-app-root')) continue;
-          if (m.addedNodes.length || m.removedNodes.length) {
-            const delay = TCO.Extractor?.isOnMessagesPage?.() ? 400 : 1200;
-            scheduleSync(delay);
-            break;
-          }
-        }
       } catch (err) {
         console.warn('[TCO] runtime error:', err);
       }
     });
-    bodyObs.observe(document.body, { childList: true, subtree: true });
+    bodyObs.observe(document.body, { childList: true });
   }
 
   function stopBodyWatch() {
@@ -279,8 +277,12 @@
     syncTabIdentity(true);
     startBodyWatch();
     startHrefWatch();
+    if (typeof window.postMessage === 'function') {
+      try {
+        window.postMessage({ source: 'tco-net-tap-ready' }, '*');
+      } catch (_) {}
+    }
     scheduleSync(120);
-    scheduleDelayedSync(1200);
   }
 
   function disable() {

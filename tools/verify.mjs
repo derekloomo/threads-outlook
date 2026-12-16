@@ -494,13 +494,17 @@ function runContentScriptSmokeTest(manifest, errors) {
   }
 
   const schemaExports = [
+    'createStandardBatch',
+    'createUserRecord',
     'createPostRecord',
     'withThreadMeta',
     'createTrendingItem',
     'createSuggestedItem',
     'createDmThread',
+    'createDmThreadRecord',
     'createDmSharedCard',
-    'createDmMessage'
+    'createDmMessage',
+    'createDmMessageRecord'
   ];
   if (!tco.Schema || typeof tco.Schema !== 'object') {
     errors.push('Smoke test failed: missing TCO.Schema');
@@ -510,6 +514,13 @@ function runContentScriptSmokeTest(manifest, errors) {
         errors.push(`Smoke test failed: missing TCO.Schema.${fnName}`);
       }
     }
+  }
+
+  if (!tco.RelayParser || typeof tco.RelayParser.normalizeRelayPayload !== 'function' || typeof tco.RelayParser.normalizeDmPayload !== 'function' || typeof tco.RelayParser.inferFeedKey !== 'function') {
+    errors.push('Smoke test failed: missing TCO.RelayParser APIs');
+  }
+  if (typeof tco.Store?.ingestBatch !== 'function' || typeof tco.Store?.exportStandardJson !== 'function' || typeof tco.Store?.getFeedPosts !== 'function') {
+    errors.push('Smoke test failed: missing TCO.Store batch/export/feed APIs');
   }
 
   if (typeof tco.Extractor?.snapshotPage !== 'function') {
@@ -523,6 +534,208 @@ function runContentScriptSmokeTest(manifest, errors) {
   }
 
   return { tco, loadedCount };
+}
+
+function runOfflineFixtureTests(tco, errors) {
+  if (!tco?.Schema || !tco?.RelayParser || !tco?.Store) {
+    errors.push('Offline fixture tests skipped: missing TCO modules');
+    return 0;
+  }
+
+  const assert = (cond, msg) => {
+    if (!cond) errors.push(`Offline fixture failed: ${msg}`);
+  };
+
+  const store = new tco.Store({});
+  let casesRun = 0;
+
+  // 1. Home feed + embedded quoted post + numeric pk normalization
+  casesRun++;
+  const homeFixture = {
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk: '111222333_999',
+                    code: 'C_HOME_1',
+                    taken_at: 1730000100,
+                    user: { pk: '10', username: 'alice', full_name: 'Alice', profile_pic_url: 'https://img/a.jpg' },
+                    caption: { text: 'Hello home feed' },
+                    like_count: 12,
+                    has_liked: false,
+                    text_post_app_info: {
+                      direct_reply_count: 3,
+                      repost_count: 1,
+                      share_info: {
+                        quoted_post: {
+                          pk: '444555666',
+                          code: 'C_QUOTE_1',
+                          taken_at: 1730000050,
+                          user: { pk: '20', username: 'bob', full_name: 'Bob', profile_pic_url: 'https://img/b.jpg' },
+                          caption: { text: 'Quoted content' },
+                          like_count: 4
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  };
+  const homeBatch = tco.RelayParser.normalizeRelayPayload(homeFixture, { friendlyName: 'HomeTimelineQuery' });
+  assert(homeBatch.schemaVersion === '1.0', 'homeBatch.schemaVersion must be 1.0');
+  assert(homeBatch.feedKey === 'home', `expected home feedKey, got ${homeBatch.feedKey}`);
+  assert(homeBatch.entities.posts.C_HOME_1?.pk === '111222333', 'numeric pk mismatch on C_HOME_1');
+  assert(homeBatch.entities.posts.C_HOME_1?.quotedPostId === 'C_QUOTE_1', 'quotedPostId mismatch on C_HOME_1');
+  assert(Boolean(homeBatch.entities.posts.C_QUOTE_1), 'quoted post C_QUOTE_1 missing from entities.posts');
+  store.ingestBatch(homeBatch);
+  assert(store.getFeedPosts('home').some((p) => p.id === 'C_HOME_1'), 'C_HOME_1 missing from store home feed');
+
+  // 2. Following feed isolation
+  casesRun++;
+  const followingFixture = {
+    data: {
+      following_feed: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk: '777888999',
+                    code: 'C_FOL_1',
+                    taken_at: 1730000200,
+                    user: { pk: '30', username: 'carol', full_name: 'Carol' },
+                    caption: { text: 'Following only post' },
+                    like_count: 5
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  };
+  const folBatch = tco.RelayParser.normalizeRelayPayload(followingFixture, { friendlyName: 'FollowingFeedQuery' });
+  assert(folBatch.feedKey === 'following', `expected following feedKey, got ${folBatch.feedKey}`);
+  store.ingestBatch(folBatch);
+  assert(store.collections.feedsByKey.following.includes('C_FOL_1'), 'C_FOL_1 missing from feedsByKey.following');
+  assert(!store.collections.feedsByKey.home.includes('C_FOL_1'), 'C_FOL_1 leaked into feedsByKey.home');
+
+  // 3. Permalink reply chain + page_info cursor
+  casesRun++;
+  const detailFixture = {
+    data: {
+      containing_thread: {
+        thread_items: [
+          {
+            post: {
+              pk: '111222333',
+              code: 'C_HOME_1',
+              taken_at: 1730000100,
+              user: { pk: '10', username: 'alice' },
+              caption: { text: 'Hello home feed' }
+            }
+          }
+        ]
+      },
+      reply_threads_connection: {
+        page_info: { end_cursor: 'CURSOR_ABC', has_next_page: true }
+      },
+      reply_threads: [
+        {
+          thread_items: [
+            {
+              post: {
+                pk: '999000111',
+                code: 'C_REP_1',
+                taken_at: 1730000300,
+                user: { pk: '40', username: 'dave' },
+                caption: { text: 'First reply' }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  };
+  const detailBatch = tco.RelayParser.normalizeRelayPayload(detailFixture, null, { focalPostId: 'C_HOME_1', detailOnly: true });
+  assert(detailBatch.collections.repliesByPostId.C_HOME_1?.includes('C_REP_1'), 'C_REP_1 missing from repliesByPostId');
+  assert(detailBatch.collections.replyPageInfoByPostId.C_HOME_1?.endCursor === 'CURSOR_ABC', 'endCursor mismatch');
+  assert(detailBatch.collections.replyPageInfoByPostId.C_HOME_1?.hasNextPage === true, 'hasNextPage mismatch');
+  store.ingestBatch(detailBatch, { commitFeed: false });
+  assert(store.getReplyPageInfo('C_HOME_1')?.endCursor === 'CURSOR_ABC', 'store replyPageInfoByPostId missing CURSOR_ABC');
+
+  // 4. DM inbox + out-of-order messages chronological sorting
+  casesRun++;
+  const dmFixture = {
+    viewer_id: '9001',
+    inbox: {
+      threads: [
+        {
+          thread_v2_id: 'T_DM_1',
+          thread_title: 'Erin',
+          users: [
+            { pk: '9001', username: 'me_user' },
+            { pk: '9002', username: 'erin', full_name: 'Erin' }
+          ],
+          items: [
+            { item_id: 'M_2', user_id: '9001', text: 'Second msg', timestamp: 1730000500000000 },
+            { item_id: 'M_1', user_id: '9002', text: 'First msg', timestamp: 1730000400000000 }
+          ]
+        }
+      ]
+    }
+  };
+  const dmBatch = tco.RelayParser.normalizeDmPayload(dmFixture, { url: 'https://www.threads.com/api/v1/direct_v2/inbox/' });
+  assert(Boolean(dmBatch.entities.dmThreads.T_DM_1), 'DM thread T_DM_1 missing');
+  assert(dmBatch.collections.dmMessageIdsByThreadId.T_DM_1?.[0] === 'M_1', 'DM messages must be sorted ascending by timestamp');
+  assert(dmBatch.entities.dmMessages.M_2?.isSelf === true, 'DM outgoing message isSelf must be true');
+  store.ingestBatch(dmBatch);
+  assert(store.getDmMessages('T_DM_1').map((m) => m.id).join(',') === 'M_1,M_2', 'store getDmMessages order mismatch');
+
+  // 5. Memory eviction cap (<= 600) preserving selectedId and pending.likes
+  casesRun++;
+  store.selectedId = 'C_HOME_1';
+  store.applyOptimisticLike('C_FOL_1', true, 6, 4500, '6');
+  const bulkBatch = tco.Schema.createStandardBatch('bulk-test', 'search');
+  const bulkIds = [];
+  for (let i = 0; i < 650; i++) {
+    const pid = `C_BULK_${i}`;
+    bulkIds.push(pid);
+    bulkBatch.entities.posts[pid] = tco.Schema.createPostRecord({
+      id: pid,
+      pk: String(500000 + i),
+      username: 'bulk_user',
+      timestamp: 1730001000000 + i,
+      text: `Bulk ${i}`
+    });
+  }
+  bulkBatch.collections.feedsByKey.search = bulkIds;
+  store.ingestBatch(bulkBatch);
+  const storedCount = Object.keys(store.entities.posts).length;
+  assert(storedCount <= 600, `post eviction cap exceeded: ${storedCount}`);
+  assert(Boolean(store.entities.posts.C_HOME_1), 'selectedId C_HOME_1 must survive eviction');
+  assert(Boolean(store.entities.posts.C_FOL_1), 'pending.likes post C_FOL_1 must survive eviction');
+
+  // 6. exportStandardJson round-trip
+  casesRun++;
+  const exported = store.exportStandardJson();
+  const roundTripped = JSON.parse(JSON.stringify(exported));
+  assert(roundTripped.schemaVersion === '1.0', 'exported schemaVersion must be 1.0');
+  assert(Array.isArray(roundTripped.collections?.feedsByKey?.following), 'exported feedsByKey.following missing');
+  assert(Boolean(roundTripped.entities?.dmThreads?.T_DM_1), 'exported dmThreads.T_DM_1 missing');
+
+  return casesRun;
 }
 
 function runMainWorldSmokeTest(manifest, errors) {
@@ -797,6 +1010,7 @@ export function verify({ throwOnError = true } = {}) {
 
   let smokeLoadedCount = 0;
   let i18nKeyCount = 0;
+  let fixtureCases = 0;
   if (manifest) {
     checkOrphanAppJs(manifest, errors);
     checkConfigAndPatternsParity(manifest, errors);
@@ -804,6 +1018,7 @@ export function verify({ throwOnError = true } = {}) {
     runMainWorldSmokeTest(manifest, errors);
     smokeLoadedCount = smoke.loadedCount;
     i18nKeyCount = checkI18nParity(smoke.tco, errors);
+    fixtureCases = runOfflineFixtureTests(smoke.tco, errors);
   }
 
   const result = {
@@ -814,6 +1029,7 @@ export function verify({ throwOnError = true } = {}) {
     jsFiles: jsFiles.map((filePath) => normalizePosix(path.relative(EXTENSION_DIR, filePath))),
     smokeLoadedCount,
     i18nKeyCount,
+    fixtureCases,
     errors,
   };
 
@@ -830,7 +1046,7 @@ if (isDirectRun(import.meta.url)) {
   try {
     const result = verify();
     console.log(
-      `[verify] OK — v${result.version} (${result.checkedFiles.length} referenced files verified, ${result.jsFiles.length} JS syntax OK, 0 orphan app JS, config/patterns parity OK, ${result.smokeLoadedCount}-script vm smoke OK, ${result.i18nKeyCount} i18n keys parity OK)`
+      `[verify] OK — v${result.version} (${result.checkedFiles.length} referenced files verified, ${result.jsFiles.length} JS syntax OK, 0 orphan app JS, config/patterns parity OK, ${result.smokeLoadedCount}-script vm smoke OK, ${result.i18nKeyCount} i18n keys parity OK, ${result.fixtureCases} offline fixtures OK)`
     );
   } catch (err) {
     console.error('[verify] FAILED:');

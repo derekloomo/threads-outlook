@@ -4,12 +4,28 @@
   const TCO = (window.TCO = window.TCO || {});
 
   const FEED_KINDS = ['for_you', 'following', 'liked', 'saved'];
-  const SLICE_NAMES = ['feed', 'reading', 'chrome', 'dm'];
+  const SLICE_NAMES = ['feed', 'reading', 'chrome', 'dm', 'contacts'];
   const MAX_KNOWN_REPLY_IDS = 2000;
   const MAX_KNOWN_POST_IDS = 2000;
+  const MAX_POSTS_CACHE = 600;
+  const MAX_DM_MESSAGES_CACHE = 1000;
+  const MAX_PROTECTED_FEED_HEAD = 80;
+  const MAX_PROTECTED_DM_TAIL = 30;
   const MAX_READ_IDS = 500;
   const MAX_EARLY_OPS = 100;
   const READ_IDS_STORAGE_KEY = 'tco-read-post-ids';
+
+  function normalizeFeedKey(key) {
+    const k = String(key || '').trim();
+    if (!k || k === 'for_you') return 'home';
+    return k;
+  }
+
+  function feedKeyToBucket(key) {
+    const k = String(key || '').trim();
+    if (!k || k === 'home') return 'for_you';
+    return k;
+  }
 
   let activeStore = null;
   const earlyRelayOps = [];
@@ -101,11 +117,21 @@
       };
       this.collections = {
         feedIds: [],
+        feedsByKey: {
+          home: [],
+          following: [],
+          search: [],
+          profile: [],
+          liked: [],
+          saved: []
+        },
         repliesByPostId: Object.create(null),
         replyPageInfoByPostId: Object.create(null),
         dmThreadIds: [],
         dmMessageIdsByThreadId: Object.create(null)
       };
+      this._postOrder = new Set();
+      this._dmMsgOrder = new Set();
       this.pending = {
         likes: Object.create(null),
         replies: Object.create(null)
@@ -121,12 +147,13 @@
         unlockedMediaKeys: this.unlockedMediaKeys
       };
 
-      this._sliceRevs = { feed: 0, reading: 0, chrome: 0, dm: 0 };
+      this._sliceRevs = { feed: 0, reading: 0, chrome: 0, dm: 0, contacts: 0 };
       this._sliceListeners = {
         feed: new Set(),
         reading: new Set(),
         chrome: new Set(),
-        dm: new Set()
+        dm: new Set(),
+        contacts: new Set()
       };
       this._listenerLastRev = new WeakMap();
       this._listeners = new Set();
@@ -336,9 +363,16 @@
       return this.applyPendingLikeToPost(post);
     }
 
-    upsertEntities({ users, posts } = {}) {
+    upsertEntities({ users, posts } = {}, { silent = false } = {}) {
       let changed = false;
       let readingChanged = false;
+      let usersChanged = false;
+
+      const touchPostOrder = (postId) => {
+        if (!postId) return;
+        if (this._postOrder.has(postId)) this._postOrder.delete(postId);
+        this._postOrder.add(postId);
+      };
 
       const userList = Array.isArray(users) ? users : Object.values(users || {});
       for (const u of userList) {
@@ -351,6 +385,7 @@
           : { ...(prevUser || {}), ...u, username: uname };
         if (!prevUser || prevUser.avatarUrl !== nextUser.avatarUrl || prevUser.fullName !== nextUser.fullName) {
           this.entities.users[uname] = nextUser;
+          usersChanged = true;
         }
       }
 
@@ -374,6 +409,7 @@
             this.entities.users[uname] = TCO.Schema?.createUserRecord
               ? TCO.Schema.createUserRecord({ ...(prevUser || {}), ...rawPost.author })
               : { ...(prevUser || {}), ...rawPost.author };
+            usersChanged = true;
           }
         }
 
@@ -386,6 +422,7 @@
               this.entities.users[qUname] = TCO.Schema?.createUserRecord
                 ? TCO.Schema.createUserRecord({ ...(prevQUser || {}), ...qp.author })
                 : { ...(prevQUser || {}), ...qp.author };
+              usersChanged = true;
             }
           }
           const prevQ = this.entities.posts[qp.id] || null;
@@ -397,6 +434,7 @@
             mergedQ = { ...mergedQ, timestamp: prevQ.timestamp, rawTime: mergedQ.rawTime || prevQ.rawTime };
           }
           this.entities.posts[qp.id] = this.applyPendingLikeToPost(mergedQ);
+          touchPostOrder(qp.id);
         }
 
         const prev = this.entities.posts[id] || this.postsById.get(id) || null;
@@ -431,6 +469,7 @@
           };
         }
         merged = this.applyPendingLikeToPost(merged);
+        touchPostOrder(id);
 
         const isChanged = !prev || (TCO.Schema?.hasPostChanged ? TCO.Schema.hasPostChanged(prev, merged) : prev !== merged);
         if (!prev || isChanged) {
@@ -451,12 +490,13 @@
       const slices = [];
       if (changed) slices.push('feed');
       if (readingChanged) slices.push('reading');
-      if (slices.length) this.notifySlices(slices);
+      if (usersChanged || changed) slices.push('contacts');
+      if (!silent && slices.length) this.notifySlices(slices);
 
-      return { changed, readingChanged };
+      return { changed, readingChanged, usersChanged };
     }
 
-    upsertDmData({ threads, messagesByThreadId, activeThreadId, preferPrepend = false } = {}) {
+    upsertDmData({ threads, messagesByThreadId, activeThreadId, preferPrepend = false, silent = false } = {}) {
       let changed = false;
 
       if (threads !== undefined && threads !== null) {
@@ -550,6 +590,8 @@
             }
             seenMsgIds.add(msg.id);
             nextMsgIds.push(msg.id);
+            if (this._dmMsgOrder.has(msg.id)) this._dmMsgOrder.delete(msg.id);
+            this._dmMsgOrder.add(msg.id);
             const prevStored = this.entities.dmMessages[msg.id];
             if (!prevStored || dmMessageChanged(prevStored, msg)) {
               this.entities.dmMessages[msg.id] = msg;
@@ -585,7 +627,7 @@
         }
       }
 
-      if (changed) {
+      if (!silent && changed) {
         this.notifySlices(['dm']);
       }
       return { changed };
@@ -611,12 +653,15 @@
       return this.dmHistoryByThread.get(tid) || [];
     }
 
-    commitFeed(orderedIds, { append = false, feedKind = null } = {}) {
-      const kind = Object.prototype.hasOwnProperty.call(this.feeds, feedKind)
-        ? feedKind
-        : (Object.prototype.hasOwnProperty.call(this.feeds, this.activeFeedKind) ? this.activeFeedKind : 'for_you');
-      const bucket = this.feeds[kind];
-      const bucketSet = new Set(bucket);
+    commitFeed(orderedIds, { append = false, feedKind = null, silent = false } = {}) {
+      const rawKey = feedKind || this.activeFeedKind || 'for_you';
+      const normKey = normalizeFeedKey(rawKey);
+      const bucketKind = feedKeyToBucket(normKey);
+      if (!Array.isArray(this.collections.feedsByKey[normKey])) {
+        this.collections.feedsByKey[normKey] = [];
+      }
+      const existingList = this.collections.feedsByKey[normKey];
+      const existingSet = new Set(existingList);
       const cleanIds = [];
       const seenIncoming = new Set();
 
@@ -630,32 +675,38 @@
       let changed = false;
       if (append) {
         for (const id of cleanIds) {
-          if (!bucketSet.has(id)) {
-            bucket.push(id);
-            bucketSet.add(id);
+          if (!existingSet.has(id)) {
+            existingList.push(id);
+            existingSet.add(id);
             changed = true;
           }
         }
       } else {
-        for (const existingId of bucket) {
+        for (const existingId of existingList) {
           if (!seenIncoming.has(existingId)) {
             cleanIds.push(existingId);
           }
         }
-        if (cleanIds.length !== bucket.length || cleanIds.some((id, i) => bucket[i] !== id)) {
-          this.feeds[kind] = cleanIds;
+        if (cleanIds.length !== existingList.length || cleanIds.some((id, i) => existingList[i] !== id)) {
+          this.collections.feedsByKey[normKey] = cleanIds;
           changed = true;
         }
       }
 
-      this.collections.feedIds = this.feeds[kind].slice();
-      if (changed) {
-        this.notifySlices(['feed', 'chrome']);
+      const nextList = this.collections.feedsByKey[normKey];
+      if (Object.prototype.hasOwnProperty.call(this.feeds, bucketKind)) {
+        this.feeds[bucketKind] = nextList.slice();
       }
-      return { changed, feedKind: kind };
+      if (normKey === normalizeFeedKey(this.activeFeedKind) || !this.collections.feedIds.length) {
+        this.collections.feedIds = nextList.slice();
+      }
+      if (!silent && changed) {
+        this.notifySlices(['feed', 'chrome', 'contacts']);
+      }
+      return { changed, feedKind: bucketKind, feedKey: normKey };
     }
 
-    commitReplies(parentId, orderedReplyIds, { merge = true, pageInfo = null } = {}) {
+    commitReplies(parentId, orderedReplyIds, { merge = true, pageInfo = null, silent = false } = {}) {
       if (!parentId) return { changed: false, replies: [] };
       const pid = String(parentId);
       const seen = new Set();
@@ -727,7 +778,7 @@
         if (this.ui.selectedId === pid) {
           this.detailReplies = nextResolved;
         }
-        if (changed || pageInfoChanged) this.notifySlices(['reading']);
+        if (!silent && (changed || pageInfoChanged)) this.notifySlices(['reading']);
       }
 
       return { changed: Boolean(changed || pageInfoChanged), replies: nextResolved };
@@ -939,6 +990,189 @@
       return true;
     }
 
+    evictStaleEntities() {
+      if (this._postOrder.size > MAX_POSTS_CACHE) {
+        const protectedPosts = new Set();
+        const protectId = (id) => {
+          if (!id) return;
+          protectedPosts.add(String(id));
+          const ent = this.entities.posts[String(id)];
+          if (ent?.quotedPostId) protectedPosts.add(String(ent.quotedPostId));
+        };
+
+        protectId(this.ui.selectedId);
+        protectId(this.detailPost?.id);
+        for (const rid of this.collections.repliesByPostId[this.ui.selectedId] || []) {
+          protectId(rid);
+        }
+        for (const list of Object.values(this.collections.feedsByKey || {})) {
+          for (const fid of (list || []).slice(0, MAX_PROTECTED_FEED_HEAD)) {
+            protectId(fid);
+          }
+        }
+        for (const pid of Object.keys(this.pending.likes || {})) {
+          protectId(pid);
+        }
+        for (const [tid, item] of Object.entries(this.pending.replies || {})) {
+          protectId(tid);
+          if (item?.parentId) protectId(item.parentId);
+        }
+
+        const evictedIds = new Set();
+        for (const id of Array.from(this._postOrder)) {
+          if (this._postOrder.size <= MAX_POSTS_CACHE) break;
+          if (protectedPosts.has(id)) continue;
+          this._postOrder.delete(id);
+          delete this.entities.posts[id];
+          this.postsById.delete(id);
+          evictedIds.add(id);
+        }
+        if (evictedIds.size) {
+          for (const [fk, list] of Object.entries(this.collections.feedsByKey || {})) {
+            if (Array.isArray(list) && list.length > MAX_PROTECTED_FEED_HEAD) {
+              this.collections.feedsByKey[fk] = list.filter((id) => !evictedIds.has(id));
+            }
+          }
+          for (const bk of FEED_KINDS) {
+            const list = this.feeds[bk];
+            if (Array.isArray(list) && list.length > MAX_PROTECTED_FEED_HEAD) {
+              this.feeds[bk] = list.filter((id) => !evictedIds.has(id));
+            }
+          }
+        }
+      }
+
+      if (this._dmMsgOrder.size > MAX_DM_MESSAGES_CACHE) {
+        const protectedDm = new Set();
+        if (this.dmActiveThreadId) {
+          for (const mid of this.collections.dmMessageIdsByThreadId[this.dmActiveThreadId] || []) {
+            protectedDm.add(String(mid));
+          }
+        }
+        for (const list of Object.values(this.collections.dmMessageIdsByThreadId || {})) {
+          if (!Array.isArray(list)) continue;
+          for (const mid of list.slice(-MAX_PROTECTED_DM_TAIL)) {
+            protectedDm.add(String(mid));
+          }
+        }
+        for (const mid of Array.from(this._dmMsgOrder)) {
+          if (this._dmMsgOrder.size <= MAX_DM_MESSAGES_CACHE) break;
+          if (protectedDm.has(mid)) continue;
+          this._dmMsgOrder.delete(mid);
+          delete this.entities.dmMessages[mid];
+        }
+      }
+    }
+
+    ingestBatch(batch, options = {}) {
+      const expectedVer = TCO.Schema?.SCHEMA_VERSION || '1.0';
+      if (!batch || typeof batch !== 'object' || batch.schemaVersion !== expectedVer) {
+        return { ok: false, changed: false, slices: [] };
+      }
+
+      const dirtySlices = new Set();
+      const entities = batch.entities || {};
+      const collections = batch.collections || {};
+
+      if (entities.users || entities.posts) {
+        const entRes = this.upsertEntities({ users: entities.users, posts: entities.posts }, { silent: true });
+        if (entRes.changed) dirtySlices.add('feed');
+        if (entRes.readingChanged) dirtySlices.add('reading');
+        if (entRes.usersChanged || entRes.changed) dirtySlices.add('contacts');
+      }
+
+      const replyMap = collections.repliesByPostId || {};
+      const pageInfoMap = collections.replyPageInfoByPostId || {};
+      for (const [parentId, replyIds] of Object.entries(replyMap)) {
+        if (!parentId || !Array.isArray(replyIds)) continue;
+        const repRes = this.commitReplies(parentId, replyIds, {
+          merge: options.mergeReplies !== false,
+          pageInfo: pageInfoMap[parentId] || null,
+          silent: true
+        });
+        if (repRes.changed) dirtySlices.add('reading');
+      }
+      for (const [parentId, pageInfo] of Object.entries(pageInfoMap)) {
+        if (!parentId || Object.prototype.hasOwnProperty.call(replyMap, parentId)) continue;
+        if (!pageInfo || typeof pageInfo !== 'object') continue;
+        const repRes = this.commitReplies(parentId, [], {
+          merge: true,
+          pageInfo,
+          silent: true
+        });
+        if (repRes.changed) dirtySlices.add('reading');
+      }
+
+      if (options.commitFeed !== false) {
+        const feedsMap = collections.feedsByKey || {};
+        for (const [rawKey, ids] of Object.entries(feedsMap)) {
+          if (!Array.isArray(ids) || !ids.length) continue;
+          const fRes = this.commitFeed(ids, {
+            append: options.append !== undefined ? Boolean(options.append) : true,
+            feedKind: rawKey,
+            silent: true
+          });
+          if (fRes.changed) {
+            dirtySlices.add('feed');
+            dirtySlices.add('chrome');
+            dirtySlices.add('contacts');
+          }
+        }
+      }
+
+      const hasDmThreads = Boolean(entities.dmThreads && Object.keys(entities.dmThreads).length);
+      const hasDmMsgs = Boolean(collections.dmMessageIdsByThreadId && Object.keys(collections.dmMessageIdsByThreadId).length);
+      if (hasDmThreads || hasDmMsgs || options.activeThreadId) {
+        const messagesByThreadId = Object.create(null);
+        for (const [tid, idList] of Object.entries(collections.dmMessageIdsByThreadId || {})) {
+          if (!tid || !Array.isArray(idList)) continue;
+          messagesByThreadId[tid] = idList
+            .map((mid) => entities.dmMessages?.[mid])
+            .filter(Boolean);
+        }
+        const dmRes = this.upsertDmData({
+          threads: hasDmThreads ? Object.values(entities.dmThreads) : undefined,
+          messagesByThreadId: Object.keys(messagesByThreadId).length ? messagesByThreadId : undefined,
+          activeThreadId: options.activeThreadId,
+          preferPrepend: Boolean(options.preferPrepend),
+          silent: true
+        });
+        if (dmRes.changed) dirtySlices.add('dm');
+      }
+
+      this.evictStaleEntities();
+
+      const slices = Array.from(dirtySlices);
+      if (slices.length) {
+        this.notifySlices(slices);
+      }
+      return { ok: true, changed: slices.length > 0, slices };
+    }
+
+    exportStandardJson() {
+      const base = TCO.Schema?.createStandardBatch
+        ? TCO.Schema.createStandardBatch('store-export', normalizeFeedKey(this.activeFeedKind))
+        : {
+            schemaVersion: '1.0',
+            source: 'store-export',
+            feedKey: normalizeFeedKey(this.activeFeedKind),
+            capturedAt: Date.now(),
+            entities: { users: {}, posts: {}, dmThreads: {}, dmMessages: {} },
+            collections: { feedsByKey: {}, repliesByPostId: {}, replyPageInfoByPostId: {}, dmMessageIdsByThreadId: {} }
+          };
+
+      const cloneJson = (obj) => JSON.parse(JSON.stringify(obj));
+      base.entities.users = cloneJson(this.entities.users || {});
+      base.entities.posts = cloneJson(this.entities.posts || {});
+      base.entities.dmThreads = cloneJson(this.entities.dmThreads || {});
+      base.entities.dmMessages = cloneJson(this.entities.dmMessages || {});
+      base.collections.feedsByKey = cloneJson(this.collections.feedsByKey || {});
+      base.collections.repliesByPostId = cloneJson(this.collections.repliesByPostId || {});
+      base.collections.replyPageInfoByPostId = cloneJson(this.collections.replyPageInfoByPostId || {});
+      base.collections.dmMessageIdsByThreadId = cloneJson(this.collections.dmMessageIdsByThreadId || {});
+      return base;
+    }
+
     getPost(id) {
       if (!id) return null;
       const sid = String(id);
@@ -946,13 +1180,18 @@
       return found ? this.resolvePost(found) : null;
     }
 
-    getFeedPosts(feedKind = null) {
-      const kind = feedKind && Object.prototype.hasOwnProperty.call(this.feeds, feedKind)
-        ? feedKind
-        : null;
-      const ids = kind
-        ? this.feeds[kind]
-        : (this.collections.feedIds.length ? this.collections.feedIds : (this.feeds[this.activeFeedKind] || []));
+    getFeedPosts(feedKey = null) {
+      const normKey = feedKey ? normalizeFeedKey(feedKey) : normalizeFeedKey(this.activeFeedKind);
+      const bucketKey = feedKeyToBucket(normKey);
+      const ids =
+        (Array.isArray(this.collections.feedsByKey[normKey]) && this.collections.feedsByKey[normKey].length
+          ? this.collections.feedsByKey[normKey]
+          : null) ||
+        (Object.prototype.hasOwnProperty.call(this.feeds, bucketKey) && this.feeds[bucketKey].length
+          ? this.feeds[bucketKey]
+          : null) ||
+        this.collections.feedIds ||
+        [];
       return ids.map((id) => this.getPost(id)).filter(Boolean);
     }
 
@@ -988,15 +1227,18 @@
     }
 
     getFolderFeedIds(folderId) {
+      const normKey = normalizeFeedKey(folderId);
+      if (folderId !== '__all__' && Array.isArray(this.collections.feedsByKey[normKey]) && (folderId === 'for_you' || Object.prototype.hasOwnProperty.call(this.collections.feedsByKey, normKey))) {
+        return this.collections.feedsByKey[normKey].filter((id) => !this.knownReplyIds.has(id) && Boolean(this.entities.posts[id] || this.postsById.has(id)));
+      }
       if (Object.prototype.hasOwnProperty.call(this.feeds, folderId)) {
         return this.feeds[folderId].slice();
       }
       const seen = new Set();
       const combined = [];
-      for (const kind of FEED_KINDS) {
-        const list = this.feeds[kind] || [];
-        for (const id of list) {
-          if (!seen.has(id) && this.postsById.has(id)) {
+      for (const list of Object.values(this.collections.feedsByKey || {})) {
+        for (const id of list || []) {
+          if (!seen.has(id) && !this.knownReplyIds.has(id) && (this.entities.posts[id] || this.postsById.has(id))) {
             seen.add(id);
             combined.push(id);
           }
@@ -1010,8 +1252,8 @@
         }
       }
       combined.sort((a, b) => {
-        const pa = this.postsById.get(a);
-        const pb = this.postsById.get(b);
+        const pa = this.entities.posts[a] || this.postsById.get(a);
+        const pb = this.entities.posts[b] || this.postsById.get(b);
         return (pb?.timestamp || 0) - (pa?.timestamp || 0);
       });
       return combined;
@@ -1025,6 +1267,14 @@
         if (this.knownReplyIds.has(id)) this.knownReplyIds.delete(id);
         this.knownReplyIds.add(id);
         if (this.postsById.delete(id)) removed = true;
+        for (const list of Object.values(this.collections.feedsByKey || {})) {
+          if (!Array.isArray(list)) continue;
+          const idx = list.indexOf(id);
+          if (idx !== -1) {
+            list.splice(idx, 1);
+            removed = true;
+          }
+        }
         for (const kind of FEED_KINDS) {
           const list = this.feeds[kind];
           if (!list) continue;
@@ -1115,6 +1365,13 @@
 
   Store.getActive = () => activeStore;
   Store.getPost = (id) => (activeStore ? activeStore.getPost(id) : null);
+  Store.getFeedPosts = (feedKey) => (activeStore ? activeStore.getFeedPosts(feedKey) : []);
+  Store.ingestBatch = (batch, opts) => (
+    activeStore ? activeStore.ingestBatch(batch, opts) : queueEarlyOp('ingestBatch', [batch, opts])
+  );
+  Store.exportStandardJson = () => (
+    activeStore ? activeStore.exportStandardJson() : null
+  );
   Store.upsertEntities = (payload) => (
     activeStore ? activeStore.upsertEntities(payload) : queueEarlyOp('upsertEntities', [payload])
   );

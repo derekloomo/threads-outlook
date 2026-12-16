@@ -1,0 +1,702 @@
+(() => {
+  'use strict';
+
+  const TCO = (window.TCO = window.TCO || {});
+  const U = TCO.ExtractUtils;
+
+  function getBaseOrigin() {
+    if (typeof window !== 'undefined' && window.location && /^https?:$/i.test(window.location.protocol)) {
+      return window.location.origin;
+    }
+    if (typeof location !== 'undefined' && location && /^https?:$/i.test(location.protocol)) {
+      return location.origin;
+    }
+    return 'https://www.threads.com';
+  }
+
+  function formatApiCount(n) {
+    const num = Number(n);
+    if (!Number.isFinite(num) || num <= 0) return '';
+    if (num < 10000) return String(Math.round(num));
+    if (num < 1000000) return `${(num / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+    return `${(num / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+  }
+
+  function inferFeedKey(meta = null, pathname = '') {
+    const fname = String(meta?.friendlyName || '');
+    if (/Following/i.test(fname)) return 'following';
+    if (/Search/i.test(fname)) return 'search';
+    if (/Profile|UserPosts/i.test(fname)) return 'profile';
+    if (/Liked/i.test(fname)) return 'liked';
+    if (/Saved/i.test(fname)) return 'saved';
+    if (/Home|ForYou|Timeline/i.test(fname)) return 'home';
+
+    const rawPath = String(
+      pathname || (typeof location !== 'undefined' && location.pathname) || '/'
+    );
+    if (/^\/following(\/|$)/i.test(rawPath)) return 'following';
+    if (/^\/search(\/|$)/i.test(rawPath)) return 'search';
+    if (/^\/liked(\/|$)/i.test(rawPath)) return 'liked';
+    if (/^\/saved(\/|$)/i.test(rawPath)) return 'saved';
+    if (/^\/@[^/]+\/?$/i.test(rawPath)) return 'profile';
+    return 'home';
+  }
+
+  function extractMediaFromRelayPost(rawPost) {
+    const items = Array.isArray(rawPost?.carousel_media) && rawPost.carousel_media.length
+      ? rawPost.carousel_media
+      : [rawPost];
+    const media = [];
+    const seen = new Set();
+
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      if (Array.isArray(item.video_versions) && item.video_versions.length) {
+        const vidUrl = item.video_versions[0]?.url || '';
+        const poster = item.image_versions2?.candidates?.[0]?.url || '';
+        const key = vidUrl || poster;
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          media.push({
+            type: 'video',
+            url: vidUrl,
+            poster,
+            liveKey: '',
+            isLiveStream: !vidUrl,
+            alt: item.accessibility_caption || rawPost.accessibility_caption || ''
+          });
+        }
+        continue;
+      }
+      const candidates = item.image_versions2?.candidates;
+      if (Array.isArray(candidates) && candidates.length) {
+        const imgUrl = candidates[0]?.url || '';
+        if (imgUrl && !seen.has(imgUrl)) {
+          seen.add(imgUrl);
+          media.push({
+            type: 'image',
+            url: imgUrl,
+            alt: item.accessibility_caption || rawPost.accessibility_caption || ''
+          });
+        }
+      }
+    }
+    return media;
+  }
+
+  function extractTextFromRelayPost(rawPost) {
+    const cap = rawPost?.caption?.text;
+    if (typeof cap === 'string' && cap.trim()) return cap.trim();
+    const frags = rawPost?.text_post_app_info?.text_fragments?.fragments;
+    if (Array.isArray(frags) && frags.length) {
+      return frags
+        .map((f) => f?.plaintext || f?.text_fragment?.plaintext || '')
+        .join('')
+        .trim();
+    }
+    return '';
+  }
+
+  function extractLinkCardsFromRelayPost(rawPost) {
+    const linkAtt = rawPost?.text_post_app_info?.link_preview_attachment;
+    if (!linkAtt || typeof linkAtt !== 'object' || !linkAtt.url) return [];
+    const origin = getBaseOrigin();
+    const parsed = U?.safeParseUrl ? U.safeParseUrl(linkAtt.url, origin) : null;
+    return [{
+      url: linkAtt.url,
+      domain: linkAtt.display_url || parsed?.hostname?.replace(/^www\./, '') || '',
+      title: linkAtt.title || '',
+      subtitle: '',
+      thumb: linkAtt.image_url || ''
+    }];
+  }
+
+  function relayPostToRecord(rawPost, depth = 0) {
+    if (!rawPost || typeof rawPost !== 'object') return null;
+    const code = typeof rawPost.code === 'string' ? rawPost.code.trim() : '';
+    if (!code || !/^[A-Za-z0-9_-]+$/.test(code)) return null;
+    const takenAt = Number(rawPost.taken_at);
+    if (!Number.isFinite(takenAt) || takenAt <= 1000000000) return null;
+    const username = typeof rawPost.user?.username === 'string' ? rawPost.user.username.trim() : '';
+    if (!username) return null;
+
+    const origin = getBaseOrigin();
+    const postHref = `/@${username}/post/${code}`;
+    const url = `${origin}${postHref}`;
+    const rawPk = String(rawPost.pk || rawPost.id || '').split('_')[0];
+    const appInfo = rawPost.text_post_app_info || {};
+    const quotedRaw = depth < 1 ? (appInfo.share_info?.quoted_post || rawPost.quoted_post) : null;
+    const quotedPost = quotedRaw ? relayPostToRecord(quotedRaw, depth + 1) : null;
+
+    const likeCountNum = Number(rawPost.like_count);
+    const replyCountNum = Number(appInfo.direct_reply_count);
+    const repostCountNum = Number(appInfo.repost_count);
+
+    return TCO.Schema.createPostRecord({
+      id: code,
+      pk: rawPk,
+      username,
+      avatarUrl: rawPost.user?.profile_pic_url || '',
+      topicTag: appInfo.related_tags?.tag_name || '',
+      url,
+      postHref,
+      timestamp: takenAt * 1000,
+      rawTime: '',
+      text: extractTextFromRelayPost(rawPost),
+      media: extractMediaFromRelayPost(rawPost),
+      linkCards: extractLinkCardsFromRelayPost(rawPost),
+      quotedPostId: quotedPost?.id || '',
+      quotedPost,
+      likesLabel: formatApiCount(rawPost.like_count),
+      repliesLabel: formatApiCount(appInfo.direct_reply_count),
+      repostsLabel: formatApiCount(appInfo.repost_count),
+      likes: Number.isFinite(likeCountNum) ? likeCountNum : undefined,
+      replies: Number.isFinite(replyCountNum) ? replyCountNum : undefined,
+      reposts: Number.isFinite(repostCountNum) ? repostCountNum : undefined,
+      isLiked: Boolean(rawPost.has_liked)
+    });
+  }
+
+  function normalizeRelayPayload(rawPayload, metaOrOpts = null, maybeOpts = {}) {
+    let meta = null;
+    let opts = maybeOpts || {};
+    if (typeof metaOrOpts === 'string') {
+      opts = { ...opts, focalPostId: metaOrOpts };
+    } else if (metaOrOpts && typeof metaOrOpts === 'object') {
+      meta = metaOrOpts;
+    }
+
+    const focalPostId = String(opts.focalPostId || '');
+    const feedKey = opts.feedKey || inferFeedKey(meta, opts.pathname || '');
+    const batch = TCO.Schema.createStandardBatch(opts.source || 'relay', feedKey);
+    if (!rawPayload || typeof rawPayload !== 'object') return batch;
+
+    const stack = [rawPayload];
+    const visited = new WeakSet();
+    const chains = [];
+    const replyChains = [];
+    const orderedFeedIds = [];
+    const quotedIds = new Set();
+    let containingChain = null;
+    let replyPageInfo = null;
+    let steps = 0;
+    const MAX_NODES = 40000;
+
+    const addUser = (rawUser) => {
+      if (!rawUser || typeof rawUser !== 'object') return;
+      const uname = typeof rawUser.username === 'string' ? rawUser.username.trim() : '';
+      if (!uname) return;
+      const prev = batch.entities.users[uname];
+      batch.entities.users[uname] = TCO.Schema.createUserRecord({
+        ...(prev || {}),
+        username: uname,
+        fullName: rawUser.full_name || prev?.fullName || '',
+        avatarUrl: rawUser.profile_pic_url || prev?.avatarUrl || ''
+      });
+    };
+
+    const recordPost = (rawPost) => {
+      const rec = relayPostToRecord(rawPost);
+      if (!rec) return null;
+      addUser(rawPost?.user);
+      const qRec = rec.content?.quotedPost;
+      if (qRec && qRec.id && qRec.id !== rec.id) {
+        const quotedRawUser = rawPost?.text_post_app_info?.share_info?.quoted_post?.user || rawPost?.quoted_post?.user;
+        addUser(quotedRawUser);
+        batch.entities.posts[qRec.id] = qRec;
+        quotedIds.add(qRec.id);
+      }
+      batch.entities.posts[rec.id] = rec;
+      return rec;
+    };
+
+    const parseThreadItems = (arr) => {
+      const recs = [];
+      for (const item of arr) {
+        const rec = recordPost(item?.post || item);
+        if (rec) recs.push(rec);
+      }
+      return recs;
+    };
+
+    const extractListContainer = (arr, isEdgeList = false) => {
+      for (const entry of arr) {
+        const item = isEdgeList ? (entry?.node || entry) : entry;
+        if (!item || typeof item !== 'object') continue;
+        if (Array.isArray(item.thread_items) && item.thread_items.length) {
+          const recs = parseThreadItems(item.thread_items);
+          if (recs.length) {
+            chains.push(recs);
+            if (recs[0]?.id) orderedFeedIds.push(recs[0].id);
+          }
+        } else if (item.post && typeof item.post === 'object') {
+          const rec = recordPost(item.post);
+          if (rec?.id) orderedFeedIds.push(rec.id);
+        } else if (typeof item.code === 'string' && typeof item.taken_at === 'number' && item.user) {
+          const rec = recordPost(item);
+          if (rec?.id) orderedFeedIds.push(rec.id);
+        }
+      }
+    };
+
+    while (stack.length && steps < MAX_NODES) {
+      steps++;
+      const cur = stack.pop();
+      if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
+      visited.add(cur);
+
+      if (Array.isArray(cur)) {
+        for (let i = cur.length - 1; i >= 0; i--) {
+          if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
+        }
+        continue;
+      }
+
+      if (Array.isArray(cur.edges) && cur.edges.length) {
+        extractListContainer(cur.edges, true);
+      }
+      if (Array.isArray(cur.items) && cur.items.length) {
+        extractListContainer(cur.items, false);
+      }
+      if (Array.isArray(cur.results) && cur.results.length) {
+        extractListContainer(cur.results, false);
+      }
+
+      if (Array.isArray(cur.thread_items) && cur.thread_items.length) {
+        const recs = parseThreadItems(cur.thread_items);
+        if (recs.length) {
+          chains.push(recs);
+          if (recs[0]?.id) orderedFeedIds.push(recs[0].id);
+        }
+      }
+
+      if (cur.containing_thread && Array.isArray(cur.containing_thread.thread_items)) {
+        const recs = parseThreadItems(cur.containing_thread.thread_items);
+        if (recs.length) containingChain = recs;
+      }
+
+      if (Array.isArray(cur.reply_threads) && cur.reply_threads.length) {
+        if (cur.page_info && typeof cur.page_info.has_next_page === 'boolean') {
+          replyPageInfo = cur.page_info;
+        }
+        for (const rt of cur.reply_threads) {
+          if (Array.isArray(rt?.thread_items) && rt.thread_items.length) {
+            const recs = parseThreadItems(rt.thread_items);
+            if (recs.length) replyChains.push(recs);
+          }
+        }
+      }
+
+      if (cur.reply_threads_connection?.page_info && typeof cur.reply_threads_connection.page_info.has_next_page === 'boolean') {
+        replyPageInfo = cur.reply_threads_connection.page_info;
+      } else if (
+        !replyPageInfo &&
+        cur.page_info &&
+        typeof cur.page_info.has_next_page === 'boolean' &&
+        (Array.isArray(cur.edges) || Array.isArray(cur.reply_threads)) &&
+        (focalPostId || containingChain || replyChains.length > 0)
+      ) {
+        replyPageInfo = cur.page_info;
+      }
+
+      if (cur.post && typeof cur.post === 'object') {
+        recordPost(cur.post);
+      } else if (typeof cur.code === 'string' && typeof cur.taken_at === 'number' && cur.user) {
+        recordPost(cur);
+      }
+
+      const vals = Object.values(cur);
+      for (let i = vals.length - 1; i >= 0; i--) {
+        const val = vals[i];
+        if (val && typeof val === 'object' && !visited.has(val)) {
+          stack.push(val);
+        }
+      }
+    }
+
+    const focalRec = (focalPostId && batch.entities.posts[focalPostId]) ||
+      (containingChain ? containingChain[containingChain.length - 1] : null);
+    const detailId = focalPostId || ((replyChains.length > 0 || containingChain) ? (focalRec?.id || '') : '');
+    const replyIds = new Set();
+
+    if (detailId && (replyChains.length > 0 || containingChain || (focalPostId && chains.length > 0))) {
+      const mainPost = batch.entities.posts[detailId] || focalRec || null;
+      const opAuthor = mainPost?.author?.username || '';
+      const targetChains = replyChains.length > 0
+        ? replyChains
+        : (focalPostId ? chains.filter((ch) => ch[0]?.id !== detailId && !ch.some((r) => r.id === detailId)) : []);
+
+      const seenIds = new Set([detailId]);
+      const focalChain = containingChain || (focalPostId ? chains.find((ch) => ch.some((r) => r.id === detailId)) : null);
+      const focalIdx = focalChain ? focalChain.findIndex((c) => c?.id === detailId) : -1;
+      if (focalChain && focalIdx >= 0) {
+        for (let i = 0; i <= focalIdx; i++) {
+          if (focalChain[i]?.id) seenIds.add(focalChain[i].id);
+        }
+      } else if (containingChain) {
+        for (const c of containingChain) {
+          if (c?.id) seenIds.add(c.id);
+        }
+      }
+
+      const replies = [];
+      if (focalChain && focalIdx >= 0 && focalIdx + 1 < focalChain.length) {
+        for (let i = focalIdx + 1; i < focalChain.length; i++) {
+          const item = focalChain[i];
+          if (!item?.id || seenIds.has(item.id)) continue;
+          seenIds.add(item.id);
+          const isOp = Boolean(opAuthor && item.author?.username === opAuthor);
+          const replyRec = TCO.Schema.withThreadMeta(item, {
+            isOp,
+            depth: 0,
+            parentAuthor: ''
+          });
+          batch.entities.posts[replyRec.id] = replyRec;
+          replies.push(replyRec);
+          replyIds.add(replyRec.id);
+        }
+      }
+
+      for (const chain of targetChains) {
+        const rootAuthor = chain[0]?.author?.username || '';
+        for (let i = 0; i < chain.length; i++) {
+          const item = chain[i];
+          if (!item?.id || seenIds.has(item.id)) continue;
+          seenIds.add(item.id);
+          const isOp = Boolean(opAuthor && item.author?.username === opAuthor);
+          const replyRec = TCO.Schema.withThreadMeta(item, {
+            isOp,
+            depth: i === 0 ? 0 : 1,
+            parentAuthor: i === 0 ? '' : rootAuthor
+          });
+          batch.entities.posts[replyRec.id] = replyRec;
+          replies.push(replyRec);
+          replyIds.add(replyRec.id);
+        }
+      }
+
+      if (replies.length) {
+        batch.collections.repliesByPostId[detailId] = replies.map((r) => r.id);
+      }
+      if (replyPageInfo) {
+        batch.collections.replyPageInfoByPostId[detailId] = {
+          endCursor: replyPageInfo.end_cursor ? String(replyPageInfo.end_cursor) : '',
+          hasNextPage: Boolean(replyPageInfo.has_next_page && replyPageInfo.end_cursor),
+          loadingMore: false
+        };
+      }
+    }
+
+    const isDetailPayload = Boolean(opts.detailOnly || focalPostId || containingChain || replyChains.length > 0);
+    if (!isDetailPayload) {
+      const seenFeed = new Set();
+      const feedIds = [];
+      for (const id of orderedFeedIds) {
+        if (!id || seenFeed.has(id) || replyIds.has(id)) continue;
+        seenFeed.add(id);
+        feedIds.push(id);
+      }
+      for (const id of Object.keys(batch.entities.posts)) {
+        if (!seenFeed.has(id) && !replyIds.has(id) && !quotedIds.has(id)) {
+          seenFeed.add(id);
+          feedIds.push(id);
+        }
+      }
+      if (feedIds.length) {
+        batch.collections.feedsByKey[feedKey] = feedIds;
+      }
+    }
+
+    return batch;
+  }
+
+  let cachedViewerUserId = '';
+
+  function detectViewerUserId(payload) {
+    if (payload && typeof payload === 'object') {
+      const cand =
+        payload.viewer_id ||
+        payload.viewer?.pk ||
+        payload.viewer?.id ||
+        payload.inbox?.viewer_id ||
+        payload.direct_inbox?.viewer_id ||
+        payload.data?.viewer?.user?.pk ||
+        payload.data?.viewer?.user?.id ||
+        '';
+      if (cand) {
+        cachedViewerUserId = String(cand);
+        return cachedViewerUserId;
+      }
+    }
+    if (!cachedViewerUserId && typeof document !== 'undefined' && typeof document.cookie === 'string') {
+      try {
+        const m = document.cookie.match(/(?:^|;\s*)ds_user_id=(\d+)/);
+        if (m) cachedViewerUserId = m[1];
+      } catch (_) {}
+    }
+    return cachedViewerUserId;
+  }
+
+  function formatDmTimestampMs(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    if (n > 1e14) return Math.floor(n / 1000);
+    if (n < 1e12) return Math.floor(n * 1000);
+    return Math.floor(n);
+  }
+
+  function formatDmTimeLabel(tsMs) {
+    if (!tsMs || tsMs <= 0) return '';
+    if (typeof TCO.formatTimestamp === 'function') {
+      const lang = TCO.Store?.getActive?.()?.lang?.() || 'en';
+      return TCO.formatTimestamp(tsMs, lang)?.short || '';
+    }
+    return '';
+  }
+
+  function extractDmItemText(item) {
+    if (!item || typeof item !== 'object') return '';
+    const candidates = [
+      item.text,
+      item.message,
+      item.action_log?.description,
+      item.link?.text,
+      item.placeholder?.message
+    ];
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim()) return c.trim();
+    }
+    return '';
+  }
+
+  function extractDmItemMedia(item) {
+    const media = [];
+    const seen = new Set();
+    const pushObj = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      if (Array.isArray(obj.video_versions) && obj.video_versions.length) {
+        const url = obj.video_versions[0]?.url || '';
+        const poster = obj.image_versions2?.candidates?.[0]?.url || '';
+        const key = url || poster;
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          media.push({ type: 'video', url, poster, liveKey: '', isLiveStream: !url, alt: '' });
+        }
+        return;
+      }
+      const imgUrl = obj.image_versions2?.candidates?.[0]?.url || '';
+      if (imgUrl && !seen.has(imgUrl)) {
+        seen.add(imgUrl);
+        media.push({ type: 'image', url: imgUrl, alt: '' });
+      }
+    };
+
+    pushObj(item.media);
+    pushObj(item.visual_media?.media);
+    pushObj(item.raven_media);
+    const gifUrl = item.animated_media?.images?.fixed_height?.url || item.animated_media?.images?.original?.url || '';
+    if (gifUrl && !seen.has(gifUrl)) {
+      seen.add(gifUrl);
+      media.push({ type: 'image', url: gifUrl, alt: 'GIF' });
+    }
+    return media;
+  }
+
+  function extractDmItemSharedPosts(item) {
+    const origin = getBaseOrigin();
+    const cards = [];
+    const seen = new Set();
+
+    const addShare = (share) => {
+      if (!share || typeof share !== 'object') return;
+      const post = share.media || share.clip || share.video || share;
+      const code = post.code || share.code || '';
+      const author = post.user?.username || share.user?.username || share.header_title_text || '';
+      const rawUrl = share.action_url || share.target_url || share.url || (author && code ? `/@${author}/post/${code}` : '');
+      const parsed = rawUrl && U?.safeParseUrl ? U.safeParseUrl(rawUrl, origin) : null;
+      const url = parsed?.href || rawUrl || '';
+      if (!url || seen.has(url)) return;
+      seen.add(url);
+      const text = post.caption?.text || share.title_text || share.subtitle_text || share.preview_text || '';
+      const thumb =
+        post.image_versions2?.candidates?.[0]?.url ||
+        share.preview_url ||
+        share.header_icon_url ||
+        '';
+      cards.push(TCO.Schema.createDmSharedCard({ url, author, text, thumb }));
+    };
+
+    if (item.media_share) addShare(item.media_share);
+    if (item.clip?.clip) addShare(item.clip.clip);
+    if (item.felix_share?.video) addShare(item.felix_share.video);
+    if (Array.isArray(item.xma_media_share)) {
+      for (const x of item.xma_media_share) addShare(x);
+    } else if (item.xma_media_share) {
+      addShare(item.xma_media_share);
+    }
+    if (item.link?.link_context?.link_url) {
+      addShare({
+        url: item.link.link_context.link_url,
+        title_text: item.link.link_context.link_title || '',
+        preview_url: item.link.link_context.link_image_url || ''
+      });
+    }
+    return cards;
+  }
+
+  function normalizeDmPayload(rawPayload, _meta = null, opts = {}) {
+    const batch = TCO.Schema.createStandardBatch(opts.source || 'dm-relay', null);
+    if (!rawPayload || typeof rawPayload !== 'object') return batch;
+
+    const vId = detectViewerUserId(rawPayload);
+    const activeId = opts.activeThreadId || (typeof TCO.DmAdapter?.getDmThreadId === 'function' ? TCO.DmAdapter.getDmThreadId() : null);
+    const stack = [rawPayload];
+    const visited = new WeakSet();
+    let steps = 0;
+    const MAX_NODES = 20000;
+
+    const addParticipant = (rawUser) => {
+      if (!rawUser || typeof rawUser !== 'object') return;
+      const uname = typeof rawUser.username === 'string' ? rawUser.username.trim() : '';
+      if (!uname) return;
+      const prev = batch.entities.users[uname];
+      batch.entities.users[uname] = TCO.Schema.createUserRecord({
+        ...(prev || {}),
+        username: uname,
+        fullName: rawUser.full_name || prev?.fullName || '',
+        avatarUrl: rawUser.profile_pic_url || prev?.avatarUrl || ''
+      });
+    };
+
+    const ingestRawThread = (raw) => {
+      if (!raw || typeof raw !== 'object') return;
+      const id = String(raw.thread_v2_id || raw.thread_id || raw.id || '').trim();
+      if (!id) return;
+
+      const users = Array.isArray(raw.users) ? raw.users : [];
+      for (const u of users) addParticipant(u);
+
+      const partners = vId
+        ? users.filter((u) => u && String(u.pk || u.id || u.interop_messaging_user_id || '') !== vId)
+        : users;
+      const primaryPartner = partners[0] || users[0] || null;
+      const partnerUsername = String(primaryPartner?.username || '').trim();
+      const titleNames = partners.map((u) => u?.full_name || u?.username).filter(Boolean).join(', ');
+      const name = String(raw.thread_title || titleNames || partnerUsername || `Thread ${id.slice(-4)}`).trim();
+      const lastActivityAt = formatDmTimestampMs(raw.last_activity_at || raw.last_permanent_item?.timestamp || 0);
+      const preview = extractDmItemText(raw.last_permanent_item) || '';
+
+      let unread = Boolean(raw.read_state > 0 || raw.has_unread || raw.unread_count > 0);
+      if (!unread && vId && raw.last_seen_at && raw.last_permanent_item?.timestamp) {
+        const seenTs = Number(raw.last_seen_at[vId]?.timestamp || 0);
+        const lastTs = Number(raw.last_permanent_item.timestamp || 0);
+        const lastSender = String(raw.last_permanent_item.user_id || '');
+        if (seenTs > 0 && lastTs > seenTs && lastSender !== vId) unread = true;
+      }
+
+      batch.entities.dmThreads[id] = TCO.Schema.createDmThreadRecord({
+        id,
+        name,
+        partnerUsername,
+        preview,
+        timeLabel: formatDmTimeLabel(lastActivityAt),
+        lastActivityAt,
+        unread,
+        isActive: Boolean(activeId && id === activeId),
+        avatarUrl: String(primaryPartner?.profile_pic_url || ''),
+        avatarLetter: (name[0] || 'M').toUpperCase(),
+        avatarColor: TCO.hashColor(name)
+      });
+
+      const rawItems = Array.isArray(raw.items)
+        ? raw.items
+        : (Array.isArray(raw.messages?.edges)
+          ? raw.messages.edges.map((e) => e?.node || e)
+          : (Array.isArray(raw.messages?.nodes) ? raw.messages.nodes : []));
+
+      const msgs = [];
+      for (let idx = 0; idx < rawItems.length; idx++) {
+        const item = rawItems[idx];
+        if (!item || typeof item !== 'object') continue;
+        const mid = String(item.item_id || item.client_context || item.id || `dm-${id}-${idx}`);
+        const timestamp = formatDmTimestampMs(item.timestamp || item.created_at || 0);
+        const senderId = String(item.user_id || item.sender_id || item.user?.pk || item.user?.id || '');
+        const isSelf = typeof item.is_sent_by_viewer === 'boolean'
+          ? item.is_sent_by_viewer
+          : Boolean(vId && senderId && senderId === vId);
+        const text = extractDmItemText(item);
+        const media = extractDmItemMedia(item);
+        const sharedPosts = extractDmItemSharedPosts(item);
+        if (!text && !media.length && !sharedPosts.length) continue;
+
+        msgs.push(TCO.Schema.createDmMessageRecord({
+          id: mid,
+          kind: 'message',
+          isSelf,
+          text,
+          timestamp,
+          media,
+          sharedPosts,
+          hasMedia: media.length > 0
+        }));
+      }
+
+      if (msgs.length) {
+        if (msgs.length > 1) {
+          msgs.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+        }
+        const ids = [];
+        for (const m of msgs) {
+          batch.entities.dmMessages[m.id] = m;
+          ids.push(m.id);
+        }
+        batch.collections.dmMessageIdsByThreadId[id] = ids;
+      }
+    };
+
+    while (stack.length && steps < MAX_NODES) {
+      steps++;
+      const cur = stack.pop();
+      if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
+      visited.add(cur);
+
+      if (Array.isArray(cur)) {
+        for (let i = cur.length - 1; i >= 0; i--) {
+          if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
+        }
+        continue;
+      }
+
+      const inboxObj = cur.inbox || cur.direct_inbox || null;
+      if (inboxObj && Array.isArray(inboxObj.threads)) {
+        for (const rt of inboxObj.threads) ingestRawThread(rt);
+      }
+
+      if (cur.thread && typeof cur.thread === 'object' && (cur.thread.thread_id || cur.thread.thread_v2_id)) {
+        ingestRawThread(cur.thread);
+      } else if (cur.direct_thread && typeof cur.direct_thread === 'object') {
+        ingestRawThread(cur.direct_thread);
+      } else if ((cur.thread_id || cur.thread_v2_id) && (Array.isArray(cur.users) || Array.isArray(cur.items) || cur.last_permanent_item || cur.messages)) {
+        ingestRawThread(cur);
+      }
+
+      const vals = Object.values(cur);
+      for (let i = vals.length - 1; i >= 0; i--) {
+        const val = vals[i];
+        if (val && typeof val === 'object' && !visited.has(val)) {
+          stack.push(val);
+        }
+      }
+    }
+
+    return batch;
+  }
+
+  TCO.RelayParser = {
+    inferFeedKey,
+    formatApiCount,
+    relayPostToRecord,
+    normalizeRelayPayload,
+    normalizeDmPayload
+  };
+})();
