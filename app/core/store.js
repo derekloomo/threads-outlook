@@ -5,6 +5,26 @@
 
   const FEED_KINDS = ['for_you', 'following', 'liked', 'saved'];
   const MAX_KNOWN_REPLY_IDS = 2000;
+  const MAX_KNOWN_POST_IDS = 2000;
+  const MAX_READ_IDS = 500;
+  const READ_IDS_STORAGE_KEY = 'tco-read-post-ids';
+
+  function loadPersistedReadIds() {
+    try {
+      const raw = localStorage.getItem(READ_IDS_STORAGE_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr.filter((v) => typeof v === 'string' && v).slice(-MAX_READ_IDS) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function savePersistedReadIds(set) {
+    try {
+      localStorage.setItem(READ_IDS_STORAGE_KEY, JSON.stringify(Array.from(set).slice(-MAX_READ_IDS)));
+    } catch (_) {}
+  }
 
   class Store {
     constructor(config = {}) {
@@ -33,7 +53,11 @@
       };
       this.postsById = new Map();
 
-      this.readIds = new Set();
+      this.readIds = new Set(loadPersistedReadIds());
+      this.readPostIds = this.readIds;
+      this.knownPostIds = new Set();
+      this.hasUserSelectedPost = false;
+      this.unlockedMediaKeys = new Set();
       this.flaggedIds = new Set();
       this.deletedIds = new Set();
       this.sentIds = new Set();
@@ -99,6 +123,34 @@
     nextNavGen() {
       this.navGen += 1;
       return this.navGen;
+    }
+
+    markRead(id) {
+      if (!id) return false;
+      const strId = String(id);
+      const had = this.readIds.has(strId);
+      if (had) this.readIds.delete(strId);
+      this.readIds.add(strId);
+      while (this.readIds.size > MAX_READ_IDS) {
+        const oldest = this.readIds.values().next();
+        if (oldest.done) break;
+        this.readIds.delete(oldest.value);
+      }
+      savePersistedReadIds(this.readIds);
+      return !had;
+    }
+
+    markUnread(id) {
+      if (!id) return false;
+      const deleted = this.readIds.delete(String(id));
+      if (deleted) savePersistedReadIds(this.readIds);
+      return deleted;
+    }
+
+    clearUnlockedMedia() {
+      const had = this.unlockedMediaKeys.size > 0;
+      this.unlockedMediaKeys.clear();
+      return had;
     }
 
     toggleSection(sectionId) {
@@ -203,6 +255,11 @@
 
       for (const post of posts || []) {
         if (!post || !post.id) continue;
+        this.knownPostIds.add(post.id);
+        if (this.knownPostIds.size > MAX_KNOWN_POST_IDS) {
+          const oldest = this.knownPostIds.values().next();
+          if (!oldest.done) this.knownPostIds.delete(oldest.value);
+        }
         if (this.knownReplyIds.has(post.id)) continue;
         const prev = this.postsById.get(post.id);
         if (!prev) {

@@ -9,6 +9,22 @@
       this.lightbox = null;
       this.helpOpen = false;
       this.toastTimer = null;
+      this.statusNotice = '';
+      this.statusNoticeTimer = null;
+    }
+
+    notifyStatus(msg, renderFn) {
+      this.statusNotice = String(msg || '');
+      clearTimeout(this.statusNoticeTimer);
+      this.statusNoticeTimer = null;
+      if (typeof renderFn === 'function') renderFn();
+      if (this.statusNotice) {
+        this.statusNoticeTimer = setTimeout(() => {
+          this.statusNoticeTimer = null;
+          this.statusNotice = '';
+          if (typeof renderFn === 'function') renderFn();
+        }, 3500);
+      }
     }
 
     titlebarMarkup() {
@@ -230,14 +246,19 @@
       const itemCount = Number(summary.items || 0);
       const unreadCount = Number(summary.unread || 0);
       const isUpdating = Boolean(summary.updating || store.loadingMore || store.dmBusy);
+      const esc = TCO.escapeHtml;
+      const folderDesc = TCO.Nav.getFolder(store.folder);
+      const folderLabel = TCO.Nav.getFolderLabel(folderDesc, store);
+      const statusMsg = this.statusNotice || (isUpdating ? tr.updating : tr.upToDate);
 
       TCO.Dom.setHtml(bar, `
         <div class="tco-status-group">
+          <span class="tco-status-msg ${this.statusNotice ? 'is-notice' : ''}">${esc(statusMsg)}</span>
           <span>${tr.items(itemCount)}</span>
           <span>${tr.unread(unreadCount)}</span>
         </div>
         <div class="tco-status-group">
-          <span>${isUpdating ? tr.updating : tr.upToDate}</span>
+          ${folderLabel ? `<span>${esc(folderLabel)}</span>` : ''}
           <span>${tr.connected}</span>
           <span class="tco-zoom"><span>-</span><span class="tco-zoom-track"><span class="tco-zoom-thumb"></span></span><span>+</span><span>100%</span></span>
         </div>
@@ -344,8 +365,11 @@
             <div class="tco-dialog">
               <h3>${md.helpTitle}</h3>
               <div class="tco-shortcuts">
-                <div class="tco-shortcut-row"><span>${md.kNav}</span><span class="tco-kbd">↑ / ↓</span></div>
+                <div class="tco-shortcut-row"><span>${md.kNav}</span><span class="tco-kbd">↑ / ↓ / J / K</span></div>
+                <div class="tco-shortcut-row"><span>${md.kReply}</span><span class="tco-kbd">R</span></div>
+                <div class="tco-shortcut-row"><span>${md.kNew}</span><span class="tco-kbd">N</span></div>
                 <div class="tco-shortcut-row"><span>${md.kSpace}</span><span class="tco-kbd">Space</span></div>
+                <div class="tco-shortcut-row"><span>${md.kBoss}</span><span class="tco-kbd">Esc × 2</span></div>
                 <div class="tco-shortcut-row"><span>${md.kLight}</span><span class="tco-kbd">← / →</span></div>
                 <div class="tco-shortcut-row"><span>${md.kToggle}</span><span class="tco-kbd">Alt + Shift + O</span></div>
               </div>
@@ -369,7 +393,10 @@
 
     dispose() {
       clearTimeout(this.toastTimer);
+      clearTimeout(this.statusNoticeTimer);
       this.toastTimer = null;
+      this.statusNoticeTimer = null;
+      this.statusNotice = '';
       this.menu = null;
       this.lightbox = null;
       this.helpOpen = false;

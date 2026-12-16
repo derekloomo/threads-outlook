@@ -17,6 +17,7 @@
 
       this.root = null;
       this._pendingNav = null;
+      this._lastEscAt = 0;
 
       this._onKeydown = this.handleKeydown.bind(this);
       this._onDocClick = this.handleDocClick.bind(this);
@@ -43,6 +44,7 @@
         videoMirror: this.videoMirror,
         listHead: this.root?.querySelector('#tco-list-head') || null,
         toast: (msg) => this.toast(msg),
+        notifyStatus: (msg) => this.notifyStatus(msg),
         openMenu: (anchorEl, items) => this.openMenu(anchorEl, items),
         openLightbox: (images, idx) => this.openLightbox(images, idx),
         render: (parts) => this.render(parts),
@@ -97,6 +99,8 @@
       this.root = el;
 
       this.wireEvents();
+      document.removeEventListener('keydown', this._onKeydown, true);
+      document.removeEventListener('click', this._onDocClick, true);
       document.addEventListener('keydown', this._onKeydown, true);
       document.addEventListener('click', this._onDocClick, true);
       this.renderAll();
@@ -155,6 +159,30 @@
 
       if (e.key === 'Escape') {
         if (document.fullscreenElement) return;
+        const now = Date.now();
+        const isDouble = now - this._lastEscAt <= 450;
+        this._lastEscAt = now;
+
+        if (isDouble) {
+          e.preventDefault();
+          e.stopPropagation();
+          this._lastEscAt = 0;
+          this.chromeView.closeModal(this.store, modalSlot);
+          this.chromeView.closeMenu(menuSlot);
+          this.videoMirror.stop();
+          TCO.FeedView?.cancelReadTimer?.();
+          this.store.readingOverlay = null;
+          this.store.selectedId = null;
+          this.store.hasUserSelectedPost = false;
+          this.store.clearUnlockedMedia?.();
+          this.store.revealedIds.clear();
+          try { document.activeElement?.blur?.(); } catch (_) {}
+          TCO.FeedView?.resetReadingCache?.();
+          this.renderAll();
+          this.notifyStatus(this.store.t().status.bossCleared);
+          return;
+        }
+
         if (this.chromeView.lightbox || this.chromeView.helpOpen) {
           e.preventDefault();
           e.stopPropagation();
@@ -181,14 +209,38 @@
         return;
       }
 
-      const inField = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
-      if (inField) return;
+      const activeEl = document.activeElement;
+      const tag = activeEl?.tagName;
+      const inField =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(activeEl?.isContentEditable || activeEl?.getAttribute?.('contenteditable') === 'true');
+      if (inField || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === 'r' || e.key === 'R') {
+        if (this.store.getSelectedPost()) {
+          e.preventDefault();
+          this.dispatchAction('compose-reply', { dataset: { id: this.store.selectedId || '' } }, e);
+          return;
+        }
+      }
+
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        this.dispatchAction('new-mail', { dataset: {} }, e);
+        return;
+      }
 
       this.activeView()?.onKeydown?.(e, this.buildCtx());
     }
 
     toast(msg) {
       this.chromeView.toast(msg, this.root?.querySelector('#tco-toast'));
+    }
+
+    notifyStatus(msg) {
+      this.chromeView.notifyStatus(msg, () => this.render(['status']));
     }
 
     openMenu(anchor, items) {
@@ -226,6 +278,8 @@
       }
 
       this.leaveActiveView();
+      TCO.FeedView?.cancelReadTimer?.();
+      store.clearUnlockedMedia?.();
       store.rail = 'mail';
       store.folder = desc.id;
       store.readingOverlay = null;
@@ -400,6 +454,7 @@
               return;
             }
             this.leaveActiveView();
+            store.clearUnlockedMedia?.();
             store.rail = 'mail';
             store.readingOverlay = null;
             store.authorScope = '';
@@ -412,6 +467,7 @@
           }
           if (target === 'contacts' || target === 'todo') {
             this.leaveActiveView();
+            store.clearUnlockedMedia?.();
             store.rail = target;
             store.readingOverlay = null;
             this.renderAll();
@@ -541,6 +597,7 @@
           }
           TCO.FeedView?.pullMoreFeed?.(ctx);
           TCO.Runtime?.resync?.();
+          this.notifyStatus(tr.status.updating);
           return;
 
         case 'disable-mode':
@@ -564,7 +621,7 @@
 
         case 'menu-file':
           this.openMenu(el, [
-            { label: tr.menus.syncAll, run: () => { TCO.Runtime?.resync?.(); this.toast(tr.toasts.synced); } },
+            { label: tr.menus.syncAll, run: () => { TCO.Runtime?.resync?.(); this.notifyStatus(tr.toasts.synced); } },
             { label: tr.menus.loadMore, run: () => TCO.FeedView?.pullMoreFeed?.(ctx) },
             { label: tr.menus.switchNative, run: () => TCO.Runtime?.setEnabled?.(false) }
           ]);
@@ -579,6 +636,10 @@
             {
               label: `${store.config.hoverPeek ? '✓ ' : ''}${tr.menus.optPeek}`,
               run: () => TCO.Runtime?.setOption?.('hoverPeek', !store.config.hoverPeek)
+            },
+            {
+              label: `${store.config.blankReadingOnStart !== false ? '✓ ' : ''}${tr.menus.optBlankStart}`,
+              run: () => TCO.Runtime?.setOption?.('blankReadingOnStart', !(store.config.blankReadingOnStart !== false))
             },
             {
               label: `${store.folderCollapsed ? '' : '✓ '}${tr.menus.optFolders}`,

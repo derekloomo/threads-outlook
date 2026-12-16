@@ -901,6 +901,31 @@ html.tco-ready::before {
   flex-shrink: 0;
 }
 
+.tco-row-unread-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 3px;
+  color: var(--tco-ink-muted);
+}
+
+.tco-row:hover .tco-row-unread-btn,
+.tco-row.selected .tco-row-unread-btn {
+  display: inline-flex;
+}
+
+.tco-row-unread-btn:hover {
+  background: var(--tco-selected-soft) !important;
+  color: var(--tco-accent) !important;
+}
+
+.tco-row-unread-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
 .tco-row-subject {
   font-size: 12.5px;
   color: var(--tco-ink-secondary);
@@ -1025,39 +1050,41 @@ html.tco-ready::before {
 }
 
 .tco-reading.empty {
-  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--tco-surface-subtle);
 }
 
-.tco-reading.empty::before {
-  content: 'Select an item to read';
-  position: absolute;
-  top: 44%;
-  left: 0;
-  right: 0;
+.tco-blank-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
   text-align: center;
+  padding: 24px;
+  user-select: none;
+}
+
+.tco-blank-icon {
+  opacity: 0.35;
+  margin-bottom: 4px;
+}
+
+.tco-blank-icon svg {
+  width: 48px;
+  height: 48px;
+}
+
+.tco-blank-title {
   font-size: 15px;
   font-weight: 500;
   color: var(--tco-ink-muted);
 }
 
-.tco-reading.empty::after {
-  content: 'Nothing is selected';
-  position: absolute;
-  top: calc(44% + 26px);
-  left: 0;
-  right: 0;
-  text-align: center;
+.tco-blank-sub {
   font-size: 12.5px;
   color: #8a8886;
-}
-
-html.tco-lang-zh .tco-reading.empty::before {
-  content: '選取要閱讀的項目';
-}
-
-html.tco-lang-zh .tco-reading.empty::after {
-  content: '尚未選取任何項目';
 }
 
 .tco-card {
@@ -1391,6 +1418,23 @@ html.tco-lang-zh .tco-reading.empty::after {
 
 .tco-media-box.blurred.peek:hover .tco-media-mask {
   opacity: 0.22;
+}
+
+.tco-media-reblur-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.72) !important;
+  color: #ffffff !important;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.tco-media-reblur-btn:hover {
+  background: rgba(0, 0, 0, 0.88) !important;
 }
 
 .tco-live-video {
@@ -1876,6 +1920,11 @@ html.tco-lang-zh .tco-reading.empty::after {
   align-items: center;
   gap: 14px;
   white-space: nowrap;
+}
+
+.tco-status-msg.is-notice {
+  color: var(--tco-accent);
+  font-weight: 500;
 }
 
 .tco-zoom {

@@ -6,6 +6,7 @@
     blurMedia: true,
     hoverPeek: true,
     disguiseTab: true,
+    blankReadingOnStart: true,
     accountEmail: 'work@company.com',
     displayName: 'Current User',
     tabTitle: 'Inbox - Outlook',
@@ -28,6 +29,7 @@
       blurMedia: 'Blur images & videos by default',
       hoverPeek: 'Reveal blurred media on hover',
       disguiseTab: 'Disguise browser tab title & icon',
+      blankReadingOnStart: 'Start with blank reading pane',
       identitySection: 'Mailbox Identity',
       accountEmail: 'Account Email',
       displayName: 'Display Name',
@@ -47,6 +49,7 @@
       blurMedia: '預設模糊圖片及影片',
       hoverPeek: '滑鼠懸停時預覽模糊媒體',
       disguiseTab: '偽裝分頁標題及圖示',
+      blankReadingOnStart: '啟動時保持閱讀窗空白',
       identitySection: '信箱身分設定',
       accountEmail: '帳號電郵',
       displayName: '顯示名稱',
@@ -65,6 +68,7 @@
     blur: document.getElementById('opt-blur'),
     peek: document.getElementById('opt-peek'),
     tab: document.getElementById('opt-tab'),
+    blank: document.getElementById('opt-blank'),
     email: document.getElementById('opt-email'),
     name: document.getElementById('opt-name'),
     title: document.getElementById('opt-title'),
@@ -153,6 +157,7 @@
     els.blur.checked = Boolean(state.blurMedia);
     els.peek.checked = Boolean(state.hoverPeek);
     els.tab.checked = Boolean(state.disguiseTab);
+    if (els.blank) els.blank.checked = state.blankReadingOnStart !== false;
     els.email.value = state.accountEmail || '';
     els.name.value = state.displayName || '';
     els.title.value = state.tabTitle || '';
@@ -222,6 +227,9 @@
     );
     els.tab.addEventListener('change', () =>
       broadcastPatch({ disguiseTab: els.tab.checked }).catch((err) => console.warn('[TCO popup]', err))
+    );
+    els.blank?.addEventListener('change', () =>
+      broadcastPatch({ blankReadingOnStart: els.blank.checked }).catch((err) => console.warn('[TCO popup]', err))
     );
 
     els.langBtns.forEach((btn) => {
