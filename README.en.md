@@ -25,44 +25,30 @@
 
 **Threads Classic Outlook** is a clean-room, zero-dependency Manifest V3 browser extension for Google Chrome and Microsoft Edge. It runs on `threads.com` and `threads.net`, projecting Threads feeds, Following, Liked, Saved posts, replies, sidebar panels, and Direct Messages into a faithful **Classic Microsoft 365 Desktop Outlook (Win11 Fluent Light)** three-pane layout strictly within your local browser DOM without proxying or reading account credentials.
 
-### Core Capabilities
+### Stable Core Capabilities
 
-- **Classic Microsoft 365 Desktop Outlook (Win11 Fluent Light Single Theme) & Clean Subjects**:
-  - Title bar with Quick Access Toolbar and search box, collapsible official Outlook Ribbon (`File`, `Home`, `Send / Receive`, `Folder`, `View`, `Help`), Navigation Rail (`Mail`, `Direct Messages`, `Contacts`, `To Do`, `More Apps`), collapsible Folder Pane, Message List grouped strictly by local calendar midnight (`Today`, `Yesterday`, `This Week`, `Older`), Reading Pane, and static Exchange-style Status Bar.
-  - **Safe-Landing Blank Reading Pane**: Keeps the right reading pane blank by default on startup (`blankReadingOnStart`) until you explicitly select an item, preventing accidental media or post exposure.
-  - **Unread Blue Bar & Inline Action Button Feedback**: Newly discovered items appear unread with the classic Outlook left blue bar (plus **Mark as unread** controls); interactive actions (Sync, Send, Copy Link, Mark Read/Unread, Flag, Show/Hide Media) display immediate inline feedback (`Sending…` -> `Sent ✓`, `Syncing…` -> `Synced ✓`) directly on the clicked button via `flashButtonState` alongside floating toast notifications—never buried in the bottom status bar.
-  - Clean Outlook-style email subjects without `[EXT]` prefix clutter.
-- **Real Functional Left Navigation Bar & Threads Route Sync**:
-  - **Favorites (collapsible)** — maps directly to live Threads routes with isolated per-feed buckets and `navGen` race protection so stale DOM snapshots never pull you back to the previous folder:
-    - **For You** → `/` (Focused / Other inbox tabs and unread badge)
-    - **Following** → `/following`
-    - **Liked** → `/liked`
-    - **Saved** → `/saved`
-    - **Direct Messages** → `/messages/`
-  - **Account Mailbox Folders (collapsible, zero duplicate IDs)**: `Attachments`, `Priority`, `Trending`, `Suggested`, `Sent`, `Drafts` (decoupled inline compose/reply overlay supporting new posts and direct replies while preserving active rail highlighting), and `Deleted`.
-- **Bilingual UI (`English` / `繁體中文`)**:
-  - Instant switching between English (`en`) and Traditional Chinese (`zh-Hant`) from the extension popup—covering the Ribbon, folders, timestamps, menus, toasts, and popup controls (verified for 100% key parity by automated checks).
-- **Direct Post Replying & Composing (with Multi-Image Attachments)**:
-  - Press `R` or click **Reply** from the Quick Access Toolbar, Home Ribbon (`Respond` group), post reading card, or reply card to open an Outlook-style reply pane (with `@username` recipient, `Re:` subject, quoted snippet preview, per-target draft preservation, and Send / Discard controls); press `N`, click **New Email**, or open `Drafts` to publish top-level Threads posts.
-  - Attach up to **10 images** per post or reply with an inline thumbnail preview strip and individual remove buttons (including image-only posts); submit via **Send** or `Ctrl+Enter` (`Cmd+Enter` on macOS) with inline `Sending…` -> `Sent ✓` feedback, while failed attempts preserve both typed text and attached images intact.
-- **Relay JSON Interception, Normalized Store & Instant Background Replies**:
-  - **4-Layer Normalized JSON Pipeline**: A passive `MAIN`-world tap (`app/net-tap.js`) intercepts `<script data-sjs>` payloads and same-origin GraphQL (`/api/graphql`, `/graphql/query`) responses into a normalized `TCO.Store` (`entities` / `collections` / `pending` / `ui` + `'feed'` / `'reading'` / `'chrome'` / `'dm'` slice subscriptions), keeping DOM scraping as a fallback.
-  - **Zero-Jump Background Detail Fetch (`fetchPostDetailReplies`)**: Clicking **Load replies** fetches the post permalink's Relay JSON in the background and merges replies directly into `repliesByPostId` in place without navigating the page or jumping scroll (falling back to SPA navigation only when JSON blocks are unavailable); backed by a 4.5-second optimistic like cooldown and `tabular-nums` alignment so reply like counts never flicker or bounce.
-  - **Strict Feed Isolation**: Continuous scroll loading, filtering (`All`, `Unread`, `Has Attachments`), sorting (`By Date`, `By Likes`, `By Replies`), author/topic scoping, and full-text search; strictly rejects `[role="dialog"]` activity/liker modals, profile follower hovercards, and trailing suggested-thread sections from polluting posts or replies.
-  - Integrated Threads sidebar panels (`Trending` and `Suggested` with one-click Follow and topic/author filtering), plus `Contacts` and `To Do (Flagged)` rail views.
+- **Normalized JSON Store & Passive Relay Interception (`app/net-tap.js`)**:
+  - A passive `MAIN`-world network tap (`app/net-tap.js`) intercepts initial `<script data-sjs>` payloads and same-origin GraphQL (`/api/graphql`, `/graphql/query`) responses into a normalized `TCO.Store` (`entities` / `collections` / `pending` / `ui` + `'feed'` / `'reading'` / `'chrome'` / `'dm'` slice subscriptions) covering **For You** (`/`), **Following** (`/following`), **Search**, and **Quoted Posts**, keeping DOM scraping as a fallback.
+- **Zero-Jump Background Detail Fetch & Cursor Reply Pagination**:
+  - Clicking **Load replies** fetches the post permalink's Relay JSON in the background and merges replies directly into `repliesByPostId` in place without navigating the page or jumping scroll—backed by pre-filtered mega-thread JSON parsing, immediate inline button feedback, and Relay `cursor` pagination (**Load more replies**) for long threads.
+- **Optimistic Like Reconciliation, Mutation Rollback & Safe Interactions**:
+  - Likes/unlikes send same-origin GraphQL mutations using the preserved numeric media `pk` (`media_id`), protected by a 4.5s optimistic cooldown and `tabular-nums` alignment so counts never flicker or bounce, with automatic rollback and guest sign-in dialog prevention.
+  - **Background Focus-Trap Protection**: Capture-phase `keydown` & `focusin` guards stop hidden Threads dialogs/portals from stealing keyboard shortcuts.
+- **Classic Microsoft 365 Desktop Outlook UX & Stealth**:
+  - Full Desktop Outlook chrome: Quick Access Toolbar, global Search, collapsible official Ribbon (`File`, `Home`, `Send / Receive`, `Folder`, `View`, `Help`), Navigation Rail (`Mail`, `Direct Messages [BETA]`, `Contacts`, `To Do`, `More Apps`), collapsible Folder Pane, local calendar-midnight grouping (`Today`, `Yesterday`, `This Week`, `Older`), clean subjects without `[EXT]` clutter, and static Exchange status bar.
+  - **Style B Branding & Tab Disguise**: Features the Classic Outlook blue envelope × Threads `@` emblem in the toolbar and titlebar, while `disguiseTab` keeps browser tab title (default `Inbox - <accountEmail> - Outlook`) and SVG favicon pure Outlook alongside a `document_start` anti-flicker cover.
+  - **Safe-Landing Blank Reading Pane (`blankReadingOnStart`)**: Keeps the right reading pane blank on startup until you select a post; includes unread left blue bars, **Mark as unread**, direct inline button feedback (`flashButtonState`), and **`Esc × 2` Boss Key** to clear the reading pane and re-blur unlocked media.
+  - **Privacy Controls, Click-to-Unlock & MSE Video Mirroring**: Blurs images, link thumbnails, and videos by default; hover peeks, clicking any individual blurred media temporarily unlocks it (auto-reblurring on post switch / `Esc`), with lightbox navigation (`←` / `→`) and live MSE `captureStream` video mirroring.
+  - **Bilingual UI (`English` / `繁體中文`)**: Instant switching from the extension popup with 100% automated key-parity verification.
+
+### Beta Features (Opt-In via Settings — `enableBetaFeatures: false` by default)
+
+> Posting and Direct Messages are gated behind **Settings → Enable Beta features (Posting & Direct Messages)** (`BETA` badge) and remain off until opted in:
+
+- **Direct New Post & Reply Composer (with Multi-Image Attachments)**:
+  - Opting into Beta unlocks Ribbon **New Email** / `N`, QAT & reading-card **Reply** / `R`, supporting up to **10 image attachments** with thumbnail previews and `Ctrl+Enter` / `Cmd+Enter` submission while preserving drafts and selected files on failure.
 - **Direct Messages (`/messages` & `/messages/t/<ID>`)**:
-  - Full conversation list and reading pane mapped to the `Direct Messages` folder and rail icon, with accurate outgoing self-sender labels (`displayName` / `You`), shared post cards, and media attachments; leaving DM to any mailbox folder preserves your chosen target folder.
-  - **Virtualized History Merge**: Merges Threads' virtualized `[role="grid"]` DOM slices (~20 mounted rows) into continuous per-thread history so scrolling up to older messages never discards newer messages, while still reflecting incoming messages and deletions.
-  - **Auto-Load Older Messages**: Scroll to the top of the conversation (or click **Load older**) to pull earlier history with scroll-position anchoring.
-  - **Lexical-Safe Quick Reply**: In-place `.tco-dm-view` updates preserve textarea focus and per-thread drafts; supports `Enter` to send / `Shift+Enter` for newline, IME composition guard, async Lexical reconciliation before paste fallback, and single-dispatch submission.
-  - **Two-Step Unsend**: Click **Unsend** → **Confirm Unsend?** (3.5s safety window) to trigger Threads' native Unsend menu and dialog without dispatching synthetic `Escape` keys.
-- **Privacy Controls, Click-to-Unlock Media & MSE Live Video Mirroring**:
-  - **Blur, Hover Peek & Click-to-Unlock**: Blurs images, link thumbnails, and videos by default; hover peeks slightly, clicking any individual blurred media temporarily unlocks just that item (automatically re-blurring when switching posts, pressing `Esc`, or triggering the Boss Key), or press `Space` / click **Download pictures** to toggle the full post or DM thread.
-  - **Lightbox Gallery**: Click any revealed image to browse in a modal lightbox using `←` / `→` and `Esc`.
-  - **MSE Live Video Mirroring**: Dedicated `VideoMirror` module mirrors `blob:` Media Source Extensions videos directly from Threads' live `<video>` nodes via `captureStream()` / `mozCaptureStream()`, with play/pause, seek bar, mute toggle (muted by default), and fullscreen support.
-- **Tab Disguise, Double-Esc Boss Key, Style B Branding & Zero-Flicker Boot**:
-  - Features the Style B extension and titlebar fusion icon (Classic Outlook blue envelope × Threads `@` emblem), while `disguiseTab` keeps the browser tab title (default `Inbox - <accountEmail> - Outlook`) and SVG favicon pure Outlook.
-  - Press **`Esc × 2` (Boss Key)** anytime to instantly clear the reading pane back to the blank landing state and re-blur all temporarily unlocked media; backed by a `document_start` preload cache (`localStorage`) with a 10-second failsafe so native Threads never flashes during page load.
+  - Powered by the normalized `TCO.Store` (`dmThreads` / `dmMessages` / `dmMessageIdsByThreadId` + `'dm'` slice subscription) and `app/net-tap.js` interception of `direct_v2` / GraphQL payloads (with `/messages` DOM scraping as fallback), virtualized history merging, auto-load older messages, Lexical-safe quick reply, and 3.5s two-step Unsend without synthetic `Escape`.
 
 ### Ribbon Tabs & Home Groups
 
@@ -85,12 +71,12 @@
 | `Esc` | Overlay | Close Lightbox, Help dialog, or open dropdown menu |
 | `Esc × 2` | Global (Overlay) | **Boss Key**: clear reading pane to blank state & re-blur unlocked media |
 | `↑` / `↓` or `k` / `j` | List Pane | Select previous / next item (Mail, DM, Contacts, To Do) |
-| `R` | Overlay | Reply to currently selected post |
-| `N` | Overlay | Compose a new top-level Threads post |
+| `R` *(Beta)* | Overlay | Reply to currently selected post (requires Beta opt-in) |
+| `N` *(Beta)* | Overlay | Compose a new top-level Threads post (requires Beta opt-in) |
 | `Space` | Reading Pane | Reveal or hide blurred images & videos in current post or DM |
 | `←` / `→` | Lightbox | Previous / next image |
-| `Enter` / `Shift+Enter` | DM Reply Box | Send DM reply / Insert newline |
-| `Ctrl+Enter` (`Cmd+Enter` on macOS) | Compose / Reply Pane | Publish new post or reply directly to Threads |
+| `Enter` / `Shift+Enter` *(Beta)* | DM Reply Box | Send DM reply / Insert newline (requires Beta opt-in) |
+| `Ctrl+Enter` (`Cmd+Enter` on macOS) *(Beta)* | Compose / Reply Pane | Publish new post or reply directly to Threads (requires Beta opt-in) |
 
 ---
 
@@ -119,8 +105,7 @@
 - **Toolbar Popup & Quick Toggle**: Click the toolbar extension icon (or press `Alt+Shift+O` / `MacCtrl+Shift+O` on macOS) to toggle Outlook mode globally, switch language (`English` / `繁體中文`), and customize Account Email, Display Name, and Custom Tab Title.
 - **Blur Media, Click-to-Unlock & Boss Key**: Images, link thumbnails, and videos are blurred by default; hover slightly peeks, clicking an individual blurred item temporarily reveals it (auto-reblurring on post switch or `Esc × 2` Boss Key), and pressing `Space` or clicking **Download pictures** toggles the full post or DM thread.
 - **Tab Disguise (`disguiseTab`) & Safe-Landing Blank Pane**: Keeps the right reading pane blank by default on startup, disguises browser tab title and SVG favicon as pure Outlook, and uses a `document_start` preload cover so native Threads never flashes during page load.
-- **Direct Post Replying & Composing (with Multi-Image Attachments)**: Press `R` or click **Reply** to reply directly in the Outlook compose pane, or press `N` / click **New Email** to publish a new thread—supporting up to 10 image attachments, `Ctrl+Enter` / `Cmd+Enter` submission, and inline button progress feedback.
-- **Direct Messages & Two-Step Unsend**: Read and reply inside the `Direct Messages` folder; **Unsend** requires a two-step confirmation within a 3.5-second window to prevent accidental deletion.
+- **Posting & Direct Messages (Beta Opt-In, off by default)**: Enable **Beta features** in the popup or in-app Help/Settings dialog to unlock direct posting/replying (up to 10 image attachments, `Ctrl+Enter` / `Cmd+Enter` submission) and the `Direct Messages` inbox/chat with 3.5s two-step Unsend.
 - **Updating & Customizing Shortcuts**: To update, overwrite your permanent unzipped folder with the new release ZIP (or pull latest source), click **Reload** in `chrome://extensions/` or `edge://extensions/`, and refresh open Threads tabs. Customize global shortcuts at `chrome://extensions/shortcuts` or `edge://extensions/shortcuts`.
 
 ### Privacy & Security
@@ -257,7 +242,7 @@ External AI coding agents and contributors **must read [`AGENTS.md`](AGENTS.md) 
     `app/config.js` → `app/schema.js` → `app/core/icons.js` → `app/core/dom.js` → `app/core/store.js` → `app/core/view-registry.js` → `app/extractors/dom-utils.js` → `app/extractors/feed-adapter.js` → `app/extractors/dm-adapter.js` → `app/extractors/index.js` → `app/nav/registry.js` → `app/views/video-mirror.js` → `app/views/chrome-view.js` → `app/views/nav-view.js` → `app/views/feed-view.js` → `app/views/dm-view.js` → `app/views/sidebar-view.js` → `app/views/contacts-view.js` → `app/views/shell.js` → `app/runtime.js`
   - Background MV3 Service Worker: `app/worker.js`
   - Action Popup: `popup/popup.html`, `popup/popup.css`, `popup/popup.js`
-- **Normalized JSON Store & Slice Subscriptions (`TCO.Store`)**: Canonical `entities` (`users`, `posts`), `collections` (`feedIds`, `repliesByPostId`), `pending` (4.5s optimistic like lock `likes`, `replies`), and `ui` state with `'feed'` / `'reading'` / `'chrome'` / `'dm'` slice subscriptions and rAF-coalesced rendering.
+- **Normalized JSON Store & Slice Subscriptions (`TCO.Store`)**: Canonical `entities` (`users`, `posts`, `dmThreads`, `dmMessages`), `collections` (`feedIds`, `repliesByPostId`, `dmThreadIds`, `dmMessageIdsByThreadId`), `pending` (4.5s optimistic like lock `likes`, `replies`), and `ui` state with `'feed'` / `'reading'` / `'chrome'` / `'dm'` slice subscriptions and rAF-coalesced rendering.
 - **Declarative Navigation & Single Source of Truth (`TCO.Nav`)**: Every rail item and folder is declared in `app/nav/registry.js` with zero duplicate IDs; folder badges and message list views both use `TCO.Nav.getVisiblePosts()`.
 - **Message Contract**:
   - `TCO_PATCH_CONFIG`: Broadcasts partial config updates from `worker.js` / `popup.js` to content scripts.

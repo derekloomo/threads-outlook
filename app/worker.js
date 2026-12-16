@@ -4,6 +4,7 @@ const DEFAULT_CONFIG = {
   hoverPeek: true,
   disguiseTab: true,
   blankReadingOnStart: true,
+  enableBetaFeatures: false,
   accountEmail: 'work@company.com',
   displayName: 'Current User',
   tabTitle: 'Inbox - Outlook',

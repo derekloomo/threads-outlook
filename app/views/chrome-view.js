@@ -64,6 +64,11 @@
         prof.textContent = ch.toUpperCase();
         prof.title = `${name || acct}\n${acct}`;
       }
+
+      const betaEnabled = Boolean(store.config.enableBetaFeatures);
+      root.querySelectorAll('.tco-qat-btn[data-act="compose-reply"]').forEach((btn) => {
+        btn.style.display = betaEnabled ? '' : 'none';
+      });
     }
 
     renderRibbon(store, host) {
@@ -73,6 +78,9 @@
       const rb = tr.ribbon;
       const sel = store.getSelectedPost();
       const hasSel = Boolean(sel);
+      const betaEnabled = Boolean(store.config.enableBetaFeatures);
+      const canCompose = betaEnabled;
+      const canReply = betaEnabled && hasSel;
       const flagged = Boolean(sel && store.flaggedIds.has(sel.id));
       const esc = TCO.escapeHtml;
       const activeTab = store.activeRibbonTab || 'home';
@@ -89,11 +97,11 @@
         <div class="tco-ribbon-card ${store.ribbonCollapsed ? 'collapsed' : ''}">
           <div class="tco-group">
             <div class="tco-group-row">
-              <button class="tco-rbtn" data-act="new-mail" title="${rb.newEmail.join(' ')}">
+              <button class="tco-rbtn" data-act="new-mail" ${canCompose ? '' : 'disabled'} title="${esc(canCompose ? rb.newEmail.join(' ') : tr.betaDisabledNotice)}">
                 <span class="tco-rbtn-icon">${I.get('newMail')}</span>
                 <span class="tco-rbtn-label"><span>${rb.newEmail[0]}</span><span>${rb.newEmail[1]}</span></span>
               </button>
-              <button class="tco-rbtn" data-act="new-mail-menu" data-dd="1" title="${rb.newItems.join(' ')}">
+              <button class="tco-rbtn" data-act="new-mail-menu" data-dd="1" ${canCompose ? '' : 'disabled'} title="${esc(canCompose ? rb.newItems.join(' ') : tr.betaDisabledNotice)}">
                 <span class="tco-rbtn-icon">${I.get('newItems')}</span>
                 <span class="tco-rbtn-label"><span>${rb.newItems[0]}</span><span class="tco-inline-caret">${rb.newItems[1]} ${I.get('chevDown')}</span></span>
               </button>
@@ -122,11 +130,11 @@
 
           <div class="tco-group">
             <div class="tco-group-row">
-              <button class="tco-rbtn" data-act="compose-reply" data-id="${esc(sel?.id || '')}" ${hasSel ? '' : 'disabled'} title="${rb.reply}">
+              <button class="tco-rbtn" data-act="compose-reply" data-id="${esc(sel?.id || '')}" ${canReply ? '' : 'disabled'} title="${esc(betaEnabled ? rb.reply : tr.betaDisabledNotice)}">
                 <span class="tco-rbtn-icon">${I.get('replyBig')}</span>
                 <span class="tco-rbtn-label"><span>${rb.reply}</span></span>
               </button>
-              <button class="tco-rbtn" data-act="compose-reply" data-id="${esc(sel?.id || '')}" ${hasSel ? '' : 'disabled'} title="${rb.replyAll.join(' ')}">
+              <button class="tco-rbtn" data-act="compose-reply" data-id="${esc(sel?.id || '')}" ${canReply ? '' : 'disabled'} title="${esc(betaEnabled ? rb.replyAll.join(' ') : tr.betaDisabledNotice)}">
                 <span class="tco-rbtn-icon">${I.get('replyAllBig')}</span>
                 <span class="tco-rbtn-label"><span>${rb.replyAll[0]}</span><span>${rb.replyAll[1]}</span></span>
               </button>
@@ -344,6 +352,7 @@
       }
 
       if (this.helpOpen) {
+        const tr = store.t();
         slot.innerHTML = `
           <div class="tco-backdrop" data-act="close-modal">
             <div class="tco-dialog">
@@ -357,6 +366,11 @@
                 <div class="tco-shortcut-row"><span>${md.kLight}</span><span class="tco-kbd">← / →</span></div>
                 <div class="tco-shortcut-row"><span>${md.kToggle}</span><span class="tco-kbd">Alt + Shift + O</span></div>
               </div>
+              <label class="tco-beta-setting">
+                <input type="checkbox" data-act="toggle-beta" ${store.config.enableBetaFeatures ? 'checked' : ''} />
+                <span>${esc(tr.enableBetaFeatures)}</span>
+                <span class="tco-beta-badge">${esc(tr.betaBadge)}</span>
+              </label>
               <div style="text-align:right"><button class="tco-btn" data-act="close-modal">${md.gotIt}</button></div>
             </div>
           </div>

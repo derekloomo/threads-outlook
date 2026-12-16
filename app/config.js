@@ -11,6 +11,7 @@
     hoverPeek: true,
     disguiseTab: true,
     blankReadingOnStart: true,
+    enableBetaFeatures: false,
     accountEmail: 'work@company.com',
     displayName: 'Current User',
     tabTitle: 'Inbox - Outlook',
@@ -154,6 +155,10 @@
 
   TCO.I18N = {
     en: {
+      enableBetaFeatures: 'Enable Beta features (Posting & Direct Messages)',
+      betaBadge: 'BETA',
+      betaDisabledNotice: 'Posting and Direct Messages are currently in Beta. Enable Beta features in Settings to use them.',
+      betaEnableBtn: 'Enable Beta Features',
       searchPlaceholder: 'Search',
       clearSearch: 'Clear search',
       tabs: { file: 'File', home: 'Home', sendReceive: 'Send / Receive', folder: 'Folder', view: 'View', help: 'Help' },
@@ -270,6 +275,7 @@
         noReplies: 'No replies available to display.',
         loadingRepliesCard: 'Retrieving conversation replies…',
         loadMoreReplies: 'Load more replies',
+        loadingMoreReplies: 'Loading more…',
         replyTo: 'Reply to',
         authorBadge: 'Author',
         showSubReplies: 'Show replies',
@@ -339,6 +345,7 @@
         optBlur: 'Blur Images & Videos by Default',
         optPeek: 'Hover to Peek Blurred Media',
         optBlankStart: 'Start with Blank Reading Pane',
+        optBeta: 'Enable Beta Features (Posting & DM)',
         optFolders: 'Show Folder Pane',
         newDraft: 'New E-mail Message (Draft)',
         nativeCompose: 'Switch to Original Threads Composer',
@@ -378,6 +385,7 @@
         unflagged: 'Flag cleared',
         liked: 'Like synced to Threads',
         likeFail: 'Sign in to Threads to interact',
+        sessionExpired: 'Threads session expired — refresh tab (F5)',
         reposted: 'Repost triggered on Threads',
         repostFail: 'Open original post or sign in to Threads',
         copied: 'Post link copied',
@@ -413,10 +421,15 @@
         flagged: 'Flagged ✓',
         unflagged: 'Unflagged ✓',
         reblurred: 'Hidden ✓',
-        revealed: 'Shown ✓'
+        revealed: 'Shown ✓',
+        loadingReplies: 'Loading replies…'
       }
     },
     'zh-Hant': {
+      enableBetaFeatures: '啟用 Beta 實驗功能（發文／回覆與 DM 私訊）',
+      betaBadge: 'BETA',
+      betaDisabledNotice: '發文／回覆與 DM 私訊目前為 Beta 實驗功能，請先於「設定」開啟 Beta 功能後使用。',
+      betaEnableBtn: '啟用 Beta 功能',
       searchPlaceholder: '搜尋',
       clearSearch: '清除搜尋',
       tabs: { file: '檔案', home: '常用', sendReceive: '傳送/接收', folder: '資料夾', view: '檢視', help: '說明' },
@@ -533,6 +546,7 @@
         noReplies: '目前尚無可顯示的回覆內容。',
         loadingRepliesCard: '正在擷取郵件回覆串…',
         loadMoreReplies: '載入更多回覆',
+        loadingMoreReplies: '載入中…',
         replyTo: '回覆',
         authorBadge: '作者',
         showSubReplies: '顯示回覆',
@@ -602,6 +616,7 @@
         optBlur: '預設模糊圖片與影片',
         optPeek: '滑鼠懸停微預覽圖片',
         optBlankStart: '啟動時保持閱讀窗空白',
+        optBeta: '啟用 Beta 實驗功能（發文與私訊）',
         optFolders: '顯示左側資料夾窗格',
         newDraft: '開啟偽裝撰寫草稿（工作筆記）',
         nativeCompose: '切換至原版 Threads 發文',
@@ -641,6 +656,7 @@
         unflagged: '已取消旗標',
         liked: '已同步讚狀態至 Threads',
         likeFail: '請確認已在 Threads 登入後再互動',
+        sessionExpired: 'Threads 登入狀態已過期，請按 F5 重新整理分頁',
         reposted: '已觸發 Threads 轉發',
         repostFail: '請先開啟原始貼文或登入 Threads',
         copied: '已複製貼文連結',
@@ -676,7 +692,8 @@
         flagged: '已加上旗標 ✓',
         unflagged: '已取消旗標 ✓',
         reblurred: '已隱藏 ✓',
-        revealed: '已顯示 ✓'
+        revealed: '已顯示 ✓',
+        loadingReplies: '載入回覆中…'
       }
     }
   };

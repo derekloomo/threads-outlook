@@ -7,6 +7,7 @@
     hoverPeek: true,
     disguiseTab: true,
     blankReadingOnStart: true,
+    enableBetaFeatures: false,
     accountEmail: 'work@company.com',
     displayName: 'Current User',
     tabTitle: 'Inbox - Outlook',
@@ -30,6 +31,7 @@
       hoverPeek: 'Reveal blurred media on hover',
       disguiseTab: 'Disguise browser tab title & icon',
       blankReadingOnStart: 'Start with blank reading pane',
+      enableBetaFeatures: 'Enable Beta features (Posting & Direct Messages)',
       identitySection: 'Mailbox Identity',
       accountEmail: 'Account Email',
       displayName: 'Display Name',
@@ -50,6 +52,7 @@
       hoverPeek: '滑鼠懸停時預覽模糊媒體',
       disguiseTab: '偽裝分頁標題及圖示',
       blankReadingOnStart: '啟動時保持閱讀窗空白',
+      enableBetaFeatures: '啟用 Beta 實驗功能（發文／回覆與 DM 私訊）',
       identitySection: '信箱身分設定',
       accountEmail: '帳號電郵',
       displayName: '顯示名稱',
@@ -69,6 +72,7 @@
     peek: document.getElementById('opt-peek'),
     tab: document.getElementById('opt-tab'),
     blank: document.getElementById('opt-blank'),
+    beta: document.getElementById('opt-beta'),
     email: document.getElementById('opt-email'),
     name: document.getElementById('opt-name'),
     title: document.getElementById('opt-title'),
@@ -158,6 +162,7 @@
     els.peek.checked = Boolean(state.hoverPeek);
     els.tab.checked = Boolean(state.disguiseTab);
     if (els.blank) els.blank.checked = state.blankReadingOnStart !== false;
+    if (els.beta) els.beta.checked = Boolean(state.enableBetaFeatures);
     els.email.value = state.accountEmail || '';
     els.name.value = state.displayName || '';
     els.title.value = state.tabTitle || '';
@@ -230,6 +235,9 @@
     );
     els.blank?.addEventListener('change', () =>
       broadcastPatch({ blankReadingOnStart: els.blank.checked }).catch((err) => console.warn('[TCO popup]', err))
+    );
+    els.beta?.addEventListener('change', () =>
+      broadcastPatch({ enableBetaFeatures: els.beta.checked }).catch((err) => console.warn('[TCO popup]', err))
     );
 
     els.langBtns.forEach((btn) => {

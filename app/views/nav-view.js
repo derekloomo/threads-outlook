@@ -11,10 +11,12 @@
     renderRail(el, store = this.store) {
       if (!el || !store) return;
       const esc = TCO.escapeHtml;
-      const railDict = store.t().rail || {};
+      const tr = store.t();
+      const railDict = tr.rail || {};
       const buttons = (TCO.Nav.RAIL_ITEMS || []).map((item) => {
         const active = typeof item.isActive === 'function' ? Boolean(item.isActive(store)) : false;
-        const label = railDict[item.labelKey] || item.id;
+        const baseLabel = railDict[item.labelKey] || item.id;
+        const label = item.id === 'dm' ? `${baseLabel} (${tr.betaBadge})` : baseLabel;
         return `
           <button type="button" class="tco-rail-btn ${active ? 'active' : ''}" data-act="rail" data-rail="${esc(item.id)}" title="${esc(label)}">
             ${TCO.Icons.get(item.icon)}
@@ -36,7 +38,9 @@
       pane.classList.toggle('collapsed', Boolean(store.folderCollapsed));
 
       const esc = TCO.escapeHtml;
-      const f = store.t().folders || {};
+      const tr = store.t();
+      const f = tr.folders || {};
+      const betaEnabled = Boolean(store.config.enableBetaFeatures);
       const sections = TCO.Nav.FOLDER_SECTIONS || [];
 
       const sectionsHtml = sections.map((sec, idx) => {
@@ -50,10 +54,13 @@
           ? ''
           : (sec.items || []).map((item) => {
               const isCompose = item.isOverlay === 'compose';
+              const isBetaItem = item.id === 'dm' || isCompose;
               const active = item.isOverlay
                 ? store.readingOverlay === item.isOverlay
                 : (!store.readingOverlay && store.rail === 'mail' && store.folder === item.id);
-              const rawBadge = typeof item.getBadge === 'function' ? item.getBadge(store) : '';
+              const rawBadge = (item.id === 'dm' && !betaEnabled)
+                ? ''
+                : (typeof item.getBadge === 'function' ? item.getBadge(store) : '');
               const badge = rawBadge === 0 || rawBadge === null || rawBadge === undefined ? '' : String(rawBadge);
               const itemLabel = TCO.Nav.getFolderLabel(item, store);
               const act = isCompose ? 'new-mail' : 'folder';
@@ -62,6 +69,7 @@
                 <button type="button" class="tco-folder-btn ${active ? 'active' : ''}" data-act="${act}" data-folder="${esc(item.id)}">
                   ${TCO.Icons.get(item.icon)}
                   <span class="tco-folder-name">${esc(itemLabel)}</span>
+                  ${isBetaItem ? `<span class="tco-beta-badge">${esc(tr.betaBadge)}</span>` : ''}
                   <span class="tco-folder-badge ${item.mutedBadge ? 'muted' : ''}">${esc(badge)}</span>
                 </button>
               `;

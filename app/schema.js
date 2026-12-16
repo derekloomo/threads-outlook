@@ -82,6 +82,7 @@
       depth < 1 && rawQuoted && typeof rawQuoted === 'object'
         ? createPostRecord({ ...rawQuoted, quotedPost: null }, depth + 1)
         : null;
+    const quotedPostId = asStr(src.quotedPostId ?? contentSrc?.quotedPostId ?? quotedPost?.id ?? '');
 
     const likesLabel = asStr(src.likesLabel ?? metricsSrc?.likesLabel);
     const repliesLabel = asStr(src.repliesLabel ?? metricsSrc?.repliesLabel);
@@ -97,9 +98,12 @@
       }
     );
 
+    const pk = asStr(src.pk).split('_')[0];
+
     return {
       schemaVersion: SCHEMA_VERSION,
       id: String(src.id ?? ''),
+      pk,
       url: asStr(src.url),
       postHref: asStr(src.postHref),
       timestamp: Math.max(0, asFiniteNum(src.timestamp, 0)),
@@ -117,8 +121,10 @@
         firstThread: String(src.firstThread ?? contentSrc?.firstThread ?? ''),
         media,
         linkCards,
+        quotedPostId,
         quotedPost
       },
+      quotedPostId,
       metrics: {
         likesLabel,
         repliesLabel,
@@ -178,8 +184,10 @@
     return {
       id,
       name,
+      partnerUsername: asStr(src.partnerUsername),
       preview: asStr(src.preview),
       timeLabel: asStr(src.timeLabel),
+      lastActivityAt: Math.max(0, asFiniteNum(src.lastActivityAt, 0)),
       unread: Boolean(src.unread),
       isActive: Boolean(src.isActive),
       avatarUrl: asStr(src.avatarUrl),
@@ -209,6 +217,7 @@
       kind: src.kind === 'divider' ? 'divider' : 'message',
       isSelf: Boolean(src.isSelf ?? src.isMine),
       text: asStr(src.text),
+      timestamp: Math.max(0, asFiniteNum(src.timestamp, 0)),
       media,
       sharedPosts,
       hasMedia: media.length > 0 || Boolean(src.hasMedia)

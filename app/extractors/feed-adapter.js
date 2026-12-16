@@ -42,7 +42,83 @@
   const parsedPostCache = new WeakMap();
   const apiPostCache = new Map();
   const apiDetailRepliesCache = new Map();
+  const apiMediaPkByCode = new Map();
+  const apiCodeByMediaPk = new Map();
   const apiFetchInFlight = new Map();
+  const relaySessionCache = {
+    lsd: null,
+    fbDtsg: null,
+    replyPageQuery: null,
+    likeQuery: null,
+    unlikeQuery: null,
+    viewerUsername: null
+  };
+
+  function getBaseOrigin() {
+    if (typeof window !== 'undefined' && window.location && /^https?:$/i.test(window.location.protocol)) {
+      return window.location.origin;
+    }
+    if (typeof location !== 'undefined' && location && /^https?:$/i.test(location.protocol)) {
+      return location.origin;
+    }
+    return 'https://www.threads.com';
+  }
+
+  function findCursorKey(vars) {
+    if (!vars || typeof vars !== 'object') return '';
+    for (const k of ['after', 'cursor', 'end_cursor', 'paging_cursor']) {
+      if (Object.prototype.hasOwnProperty.call(vars, k)) return k;
+    }
+    return '';
+  }
+
+  function findLikeIdKey(vars) {
+    if (!vars || typeof vars !== 'object') return 'mediaID';
+    for (const k of ['mediaID', 'mediaId', 'media_id', 'post_id', 'postId']) {
+      if (Object.prototype.hasOwnProperty.call(vars, k)) return k;
+    }
+    return 'mediaID';
+  }
+
+  function updateRelaySessionCache(meta) {
+    if (!meta || typeof meta !== 'object') return;
+    if (meta.lsd) relaySessionCache.lsd = String(meta.lsd);
+    if (meta.fbDtsg) relaySessionCache.fbDtsg = String(meta.fbDtsg);
+    if (
+      meta.friendlyName &&
+      /PostPage.*Refetchable|Replies|Thread/i.test(meta.friendlyName) &&
+      meta.docId &&
+      meta.variables &&
+      typeof meta.variables === 'object'
+    ) {
+      const cursorKey = findCursorKey(meta.variables);
+      if (cursorKey) {
+        relaySessionCache.replyPageQuery = {
+          friendlyName: String(meta.friendlyName),
+          docId: String(meta.docId),
+          variables: meta.variables,
+          cursorKey
+        };
+      }
+    }
+    if (meta.ok !== false && meta.friendlyName && meta.docId) {
+      if (/UnlikeMutation/i.test(meta.friendlyName)) {
+        relaySessionCache.unlikeQuery = {
+          friendlyName: String(meta.friendlyName),
+          docId: String(meta.docId),
+          variables: meta.variables && typeof meta.variables === 'object' ? meta.variables : {},
+          idKey: findLikeIdKey(meta.variables)
+        };
+      } else if (/LikeMutation/i.test(meta.friendlyName)) {
+        relaySessionCache.likeQuery = {
+          friendlyName: String(meta.friendlyName),
+          docId: String(meta.docId),
+          variables: meta.variables && typeof meta.variables === 'object' ? meta.variables : {},
+          idKey: findLikeIdKey(meta.variables)
+        };
+      }
+    }
+  }
   let lastDetailId = '';
   let lastDetailLeftAt = 0;
   const seenDetailReplyIds = new Set();
@@ -1270,15 +1346,21 @@
     const username = typeof rawPost.user?.username === 'string' ? rawPost.user.username.trim() : '';
     if (!username) return null;
 
-    const origin = /^https?:$/i.test(location.protocol) ? location.origin : 'https://www.threads.com';
+    const origin = getBaseOrigin();
     const postHref = `/@${username}/post/${code}`;
     const url = `${origin}${postHref}`;
+    const rawPk = String(rawPost.pk || rawPost.id || '').split('_')[0];
+    if (rawPk && /^\d+$/.test(rawPk)) {
+      setBoundedMap(apiMediaPkByCode, code, rawPk, MAX_API_POST_CACHE);
+      setBoundedMap(apiCodeByMediaPk, rawPk, code, MAX_API_POST_CACHE);
+    }
     const appInfo = rawPost.text_post_app_info || {};
     const quotedRaw = depth < 1 ? (appInfo.share_info?.quoted_post || rawPost.quoted_post) : null;
     const quotedPost = quotedRaw ? relayPostToRecord(quotedRaw, depth + 1) : null;
 
     return TCO.Schema.createPostRecord({
       id: code,
+      pk: rawPk,
       username,
       avatarUrl: rawPost.user?.profile_pic_url || '',
       topicTag: appInfo.related_tags?.tag_name || '',
@@ -1289,6 +1371,7 @@
       text: extractTextFromRelayPost(rawPost),
       media: extractMediaFromRelayPost(rawPost),
       linkCards: extractLinkCardsFromRelayPost(rawPost),
+      quotedPostId: quotedPost?.id || '',
       quotedPost,
       likesLabel: formatApiCount(rawPost.like_count),
       repliesLabel: formatApiCount(appInfo.direct_reply_count),
@@ -1303,6 +1386,7 @@
       posts: Object.create(null),
       feedIds: [],
       repliesByPostId: Object.create(null),
+      replyPageInfoByPostId: Object.create(null),
       mainPost: null,
       replies: [],
       count: 0
@@ -1313,7 +1397,10 @@
     const visited = new WeakSet();
     const chains = [];
     const replyChains = [];
+    const orderedFeedIds = [];
+    const quotedIds = new Set();
     let containingChain = null;
+    let replyPageInfo = null;
     let totalCached = 0;
     let steps = 0;
     const MAX_NODES = 40000;
@@ -1337,8 +1424,13 @@
       const rec = relayPostToRecord(rawPost);
       if (!rec) return null;
       addUser(rawPost?.user);
-      if (rawPost?.text_post_app_info?.share_info?.quoted_post?.user) {
-        addUser(rawPost.text_post_app_info.share_info.quoted_post.user);
+      const qRec = rec.content?.quotedPost;
+      if (qRec && qRec.id && qRec.id !== rec.id) {
+        const quotedRawUser = rawPost?.text_post_app_info?.share_info?.quoted_post?.user || rawPost?.quoted_post?.user;
+        addUser(quotedRawUser);
+        setBoundedMap(apiPostCache, qRec.id, qRec, MAX_API_POST_CACHE);
+        empty.posts[qRec.id] = qRec;
+        quotedIds.add(qRec.id);
       }
       setBoundedMap(apiPostCache, rec.id, rec, MAX_API_POST_CACHE);
       empty.posts[rec.id] = rec;
@@ -1355,6 +1447,26 @@
       return recs;
     };
 
+    const extractListContainer = (arr, isEdgeList = false) => {
+      for (const entry of arr) {
+        const item = isEdgeList ? (entry?.node || entry) : entry;
+        if (!item || typeof item !== 'object') continue;
+        if (Array.isArray(item.thread_items) && item.thread_items.length) {
+          const recs = parseThreadItems(item.thread_items);
+          if (recs.length) {
+            chains.push(recs);
+            if (recs[0]?.id) orderedFeedIds.push(recs[0].id);
+          }
+        } else if (item.post && typeof item.post === 'object') {
+          const rec = recordPost(item.post);
+          if (rec?.id) orderedFeedIds.push(rec.id);
+        } else if (typeof item.code === 'string' && typeof item.taken_at === 'number' && item.user) {
+          const rec = recordPost(item);
+          if (rec?.id) orderedFeedIds.push(rec.id);
+        }
+      }
+    };
+
     while (stack.length && steps < MAX_NODES) {
       steps++;
       const cur = stack.pop();
@@ -1368,9 +1480,22 @@
         continue;
       }
 
+      if (Array.isArray(cur.edges) && cur.edges.length) {
+        extractListContainer(cur.edges, true);
+      }
+      if (Array.isArray(cur.items) && cur.items.length) {
+        extractListContainer(cur.items, false);
+      }
+      if (Array.isArray(cur.results) && cur.results.length) {
+        extractListContainer(cur.results, false);
+      }
+
       if (Array.isArray(cur.thread_items) && cur.thread_items.length) {
         const recs = parseThreadItems(cur.thread_items);
-        if (recs.length) chains.push(recs);
+        if (recs.length) {
+          chains.push(recs);
+          if (recs[0]?.id) orderedFeedIds.push(recs[0].id);
+        }
       }
 
       if (cur.containing_thread && Array.isArray(cur.containing_thread.thread_items)) {
@@ -1379,6 +1504,9 @@
       }
 
       if (Array.isArray(cur.reply_threads) && cur.reply_threads.length) {
+        if (cur.page_info && typeof cur.page_info.has_next_page === 'boolean') {
+          replyPageInfo = cur.page_info;
+        }
         for (const rt of cur.reply_threads) {
           if (Array.isArray(rt?.thread_items) && rt.thread_items.length) {
             const recs = parseThreadItems(rt.thread_items);
@@ -1387,13 +1515,27 @@
         }
       }
 
+      if (cur.reply_threads_connection?.page_info && typeof cur.reply_threads_connection.page_info.has_next_page === 'boolean') {
+        replyPageInfo = cur.reply_threads_connection.page_info;
+      } else if (
+        !replyPageInfo &&
+        cur.page_info &&
+        typeof cur.page_info.has_next_page === 'boolean' &&
+        (Array.isArray(cur.edges) || Array.isArray(cur.reply_threads)) &&
+        (focalPostId || containingChain || replyChains.length > 0)
+      ) {
+        replyPageInfo = cur.page_info;
+      }
+
       if (cur.post && typeof cur.post === 'object') {
         recordPost(cur.post);
       } else if (typeof cur.code === 'string' && typeof cur.taken_at === 'number' && cur.user) {
         recordPost(cur);
       }
 
-      for (const val of Object.values(cur)) {
+      const vals = Object.values(cur);
+      for (let i = vals.length - 1; i >= 0; i--) {
+        const val = vals[i];
         if (val && typeof val === 'object' && !visited.has(val)) {
           stack.push(val);
         }
@@ -1412,11 +1554,35 @@
         : (focalPostId ? chains.filter((ch) => ch[0]?.id !== detailId && !ch.some((r) => r.id === detailId)) : []);
 
       const seenIds = new Set([detailId]);
-      if (containingChain) {
-        for (const c of containingChain) seenIds.add(c.id);
+      const focalChain = containingChain || (focalPostId ? chains.find((ch) => ch.some((r) => r.id === detailId)) : null);
+      const focalIdx = focalChain ? focalChain.findIndex((c) => c?.id === detailId) : -1;
+      if (focalChain && focalIdx >= 0) {
+        for (let i = 0; i <= focalIdx; i++) {
+          if (focalChain[i]?.id) seenIds.add(focalChain[i].id);
+        }
+      } else if (containingChain) {
+        for (const c of containingChain) {
+          if (c?.id) seenIds.add(c.id);
+        }
       }
 
       const replies = [];
+      if (focalChain && focalIdx >= 0 && focalIdx + 1 < focalChain.length) {
+        for (let i = focalIdx + 1; i < focalChain.length; i++) {
+          const item = focalChain[i];
+          if (!item?.id || seenIds.has(item.id)) continue;
+          seenIds.add(item.id);
+          const isOp = Boolean(opAuthor && item.author?.username === opAuthor);
+          const replyRec = TCO.Schema.withThreadMeta(item, {
+            isOp,
+            depth: 0,
+            parentAuthor: ''
+          });
+          empty.posts[replyRec.id] = replyRec;
+          replies.push(replyRec);
+        }
+      }
+
       for (const chain of targetChains) {
         const rootAuthor = chain[0]?.author?.username || '';
         for (let i = 0; i < chain.length; i++) {
@@ -1437,6 +1603,15 @@
       empty.mainPost = mainPost;
       empty.replies = replies;
       empty.repliesByPostId[detailId] = replies.map((r) => r.id);
+      const normalizedPageInfo = replyPageInfo
+        ? {
+          endCursor: replyPageInfo.end_cursor ? String(replyPageInfo.end_cursor) : '',
+          hasNextPage: Boolean(replyPageInfo.has_next_page && replyPageInfo.end_cursor)
+        }
+        : null;
+      if (normalizedPageInfo) {
+        empty.replyPageInfoByPostId[detailId] = normalizedPageInfo;
+      }
 
       if (mainPost || replies.length > 0) {
         const prev = apiDetailRepliesCache.get(detailId);
@@ -1444,15 +1619,22 @@
           setBoundedMap(apiDetailRepliesCache, detailId, {
             mainPost,
             replies,
+            pageInfo: normalizedPageInfo || prev?.pageInfo || null,
             fetchedAt: Date.now()
           }, MAX_API_DETAIL_CACHE);
         }
       }
-    } else if (!detailId && !focalPostId && chains.length > 0) {
+    } else if (!detailId && !focalPostId && (orderedFeedIds.length > 0 || chains.length > 0)) {
       const seenFeed = new Set();
+      for (const id of orderedFeedIds) {
+        if (id && !seenFeed.has(id) && !quotedIds.has(id)) {
+          seenFeed.add(id);
+          empty.feedIds.push(id);
+        }
+      }
       for (const chain of chains) {
         const root = chain[0];
-        if (root?.id && !seenFeed.has(root.id)) {
+        if (root?.id && !seenFeed.has(root.id) && !quotedIds.has(root.id)) {
           seenFeed.add(root.id);
           empty.feedIds.push(root.id);
         }
@@ -1468,11 +1650,16 @@
     TCO.Store.upsertEntities?.({ users: norm.users, posts: norm.posts });
     for (const [parentId, replyIds] of Object.entries(norm.repliesByPostId || {})) {
       if (parentId && Array.isArray(replyIds)) {
-        TCO.Store.commitReplies?.(parentId, replyIds, { merge: true });
+        const pageInfo = norm.replyPageInfoByPostId?.[parentId] || null;
+        TCO.Store.commitReplies?.(parentId, replyIds, { merge: true, pageInfo });
       }
     }
-    if (commitFeed && Array.isArray(norm.feedIds) && norm.feedIds.length && isOnHomeFeed()) {
-      TCO.Store.commitFeed?.(norm.feedIds, { append: true, feedKind: getPageFeedKind() });
+    const isSearchPage = /^\/search(\/|$)/i.test(location.pathname);
+    if (commitFeed && Array.isArray(norm.feedIds) && norm.feedIds.length && (isOnHomeFeed() || isSearchPage)) {
+      TCO.Store.commitFeed?.(norm.feedIds, {
+        append: true,
+        feedKind: isOnHomeFeed() ? getPageFeedKind() : null
+      });
     }
   }
 
@@ -1520,20 +1707,13 @@
   function extractSjsScriptsFromHtml(html) {
     const texts = [];
     if (!html || typeof html !== 'string') return texts;
-    if (typeof DOMParser === 'function') {
-      try {
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        const scripts = doc.querySelectorAll('script[type="application/json"][data-sjs]');
-        for (const s of scripts) {
-          if (s.textContent) texts.push(s.textContent);
-        }
-        if (texts.length) return texts;
-      } catch (_) {}
-    }
-    const re = /<script\b[^>]*type=["']application\/json["'][^>]*data-sjs[^>]*>([\s\S]*?)<\/script>/gi;
+    const re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
     let m;
     while ((m = re.exec(html)) !== null) {
-      if (m[1]) texts.push(m[1]);
+      const attrs = m[1] || '';
+      if (!/data-sjs\b/i.test(attrs)) continue;
+      if (!/type\s*=\s*["']application\/json["']/i.test(attrs)) continue;
+      if (m[2]) texts.push(m[2]);
     }
     return texts;
   }
@@ -1554,6 +1734,7 @@
         posts: cachedPosts,
         feedIds: [],
         repliesByPostId: { [id]: cached.replies.map((r) => r.id) },
+        replyPageInfoByPostId: cached.pageInfo ? { [id]: cached.pageInfo } : {},
         count: Object.keys(cachedPosts).length
       }, { commitFeed: false });
       return Promise.resolve({ ok: true, mainPost: cached.mainPost, replies: cached.replies, fromCache: true });
@@ -1575,7 +1756,7 @@
           const blocks = extractSjsScriptsFromHtml(html);
           let parsedCount = 0;
           for (const raw of blocks) {
-            if (!raw || (!raw.includes('"thread_items"') && !raw.includes('"taken_at"'))) continue;
+            if (!raw || (!raw.includes('thread_items') && !raw.includes(id))) continue;
             try {
               const json = JSON.parse(raw);
               const norm = normalizeRelayPayload(json, id);
@@ -1604,17 +1785,248 @@
     return task;
   }
 
+  function fetchMorePostReplies(postId) {
+    if (!postId) return Promise.resolve({ ok: false, reason: 'missing-id' });
+    const pageInfo = TCO.Store?.getReplyPageInfo?.(postId);
+    if (!pageInfo?.hasNextPage || !pageInfo?.endCursor) {
+      return Promise.resolve({ ok: false, reason: 'no_more' });
+    }
+
+    TCO.Store?.setReplyPageLoading?.(postId, true);
+    const q = relaySessionCache.replyPageQuery;
+    if (q && relaySessionCache.lsd && typeof fetch === 'function' && typeof URLSearchParams === 'function') {
+      try {
+        const nextVars = JSON.parse(JSON.stringify(q.variables || {}));
+        nextVars[q.cursorKey] = pageInfo.endCursor;
+        const body = new URLSearchParams();
+        body.set('lsd', relaySessionCache.lsd);
+        if (relaySessionCache.fbDtsg) body.set('fb_dtsg', relaySessionCache.fbDtsg);
+        body.set('doc_id', q.docId);
+        body.set('fb_api_req_friendly_name', q.friendlyName);
+        body.set('variables', JSON.stringify(nextVars));
+
+        return fetch(`${getBaseOrigin()}/api/graphql`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body.toString()
+        })
+          .then((resp) => {
+            if (!resp || !resp.ok) throw new Error(`HTTP ${resp?.status || 0}`);
+            return resp.text();
+          })
+          .then((raw) => {
+            const cleaned = String(raw || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
+            const json = JSON.parse(cleaned);
+            const norm = normalizeRelayPayload(json, postId);
+            if (!norm.count) throw new Error('empty-page');
+            commitNormalizedToStore(norm, { commitFeed: false });
+            return { ok: true };
+          })
+          .catch(() => {
+            if (getPostDetailId() === postId) {
+              loadMoreReplies();
+              return { ok: true, fallback: true };
+            }
+            return { ok: false, reason: 'fetch-failed' };
+          })
+          .finally(() => {
+            TCO.Store?.setReplyPageLoading?.(postId, false);
+          });
+      } catch (_) {}
+    }
+
+    if (getPostDetailId() === postId) {
+      loadMoreReplies();
+      setTimeout(() => TCO.Store?.setReplyPageLoading?.(postId, false), 900);
+      return Promise.resolve({ ok: true, fallback: true });
+    }
+    TCO.Store?.setReplyPageLoading?.(postId, false);
+    return Promise.resolve({ ok: false, reason: 'unavailable' });
+  }
+
+  function handleRelayTapMessage(data) {
+    const payload = data?.payload;
+    const meta = data?.meta || null;
+    if (meta) updateRelaySessionCache(meta);
+
+    const hasErrors = Boolean(Array.isArray(payload?.errors) && payload.errors.length > 0);
+    const ok = meta ? (Boolean(meta.ok) && !hasErrors) : !hasErrors;
+    const fname = String(meta?.friendlyName || '');
+
+    if (/LikeMutation|UnlikeMutation/i.test(fname)) {
+      const vars = meta?.variables || {};
+      let targetId = String(vars.mediaID || vars.mediaId || vars.media_id || vars.postId || vars.post_id || vars.code || '');
+      if (targetId && apiCodeByMediaPk.has(targetId)) {
+        targetId = apiCodeByMediaPk.get(targetId);
+      } else if (targetId) {
+        const postsMap = TCO.Store?.getActive?.()?.entities?.posts;
+        if (postsMap) {
+          for (const rec of Object.values(postsMap)) {
+            if (rec && rec.pk === targetId && rec.id) {
+              targetId = rec.id;
+              break;
+            }
+          }
+        }
+      }
+      if (targetId && !/^[A-Za-z0-9_-]+$/.test(targetId)) targetId = '';
+      if (!targetId) {
+        const activeLikes = TCO.Store?.getActive?.()?.pending?.likes;
+        const keys = activeLikes ? Object.keys(activeLikes) : [];
+        if (keys.length === 1) targetId = keys[0];
+      }
+      if (targetId) {
+        const recRes = TCO.Store?.reconcileLikeMutation?.(targetId, { ok });
+        if (recRes?.rolledBack) {
+          const view = TCO.Runtime?.getView?.();
+          view?.toast?.(view.store?.t?.()?.toasts?.likeFail || 'Like failed');
+        }
+      }
+    }
+
+    const createdRaw =
+      payload?.data?.xdt_create_reply?.post ||
+      payload?.data?.xdt_create_reply?.reply ||
+      payload?.data?.xdt_create_reply ||
+      null;
+    if (/CreateReplyMutation|ReplyMutation/i.test(fname) || createdRaw) {
+      const vars = meta?.variables || {};
+      const createdPost = createdRaw && typeof createdRaw === 'object' ? relayPostToRecord(createdRaw) : null;
+      const parentId = String(
+        vars.reply_to_post_id ||
+        vars.parent_post_id ||
+        vars.postId ||
+        vars.code ||
+        TCO.Store?.getActive?.()?.selectedId ||
+        ''
+      );
+      if ((!ok || createdPost) && parentId) {
+        const recRes = TCO.Store?.reconcileReplyMutation?.(parentId, createdPost, { ok });
+        if (recRes?.rolledBack) {
+          const view = TCO.Runtime?.getView?.();
+          view?.toast?.(view.store?.t?.()?.toasts?.replyFail || 'Reply failed');
+        }
+      }
+    }
+
+    if (payload && typeof payload === 'object') {
+      const detailId = getPostDetailId() || '';
+      const norm = normalizeRelayPayload(payload, detailId);
+      if (norm.count) commitNormalizedToStore(norm);
+    }
+  }
+
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('message', (event) => {
       if (event.source !== window || event.data?.source !== 'tco-net-tap') return;
       if (event.data.payload) {
         try {
-          const norm = normalizeRelayPayload(event.data.payload);
-          if (norm.count) commitNormalizedToStore(norm);
+          handleRelayTapMessage(event.data);
         } catch (err) {
           console.warn('[TCO] normalizeRelayPayload error:', err);
         }
       }
+    });
+  }
+
+  function dismissGuestSignInDialog() {
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'))
+      .filter((d) => !isForeign(d) && !d.closest('[hidden]'));
+    for (const dlg of dialogs) {
+      const txt = dlg.textContent || '';
+      if (!/(sign in|log in|登入)/i.test(txt)) continue;
+      const closeBtn = dlg.querySelector(
+        'button[aria-label*="Close" i], button[aria-label*="關閉"], [role="button"][aria-label*="Close" i], [role="button"][aria-label*="關閉"]'
+      );
+      if (closeBtn) {
+        try { closeBtn.click(); } catch (_) {}
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function toggleLike(postId, shouldLike) {
+    if (!postId) return Promise.resolve({ ok: false, reason: 'missing_id' });
+    const q = shouldLike ? relaySessionCache.likeQuery : relaySessionCache.unlikeQuery;
+    const token = relaySessionCache.lsd || relaySessionCache.fbDtsg;
+    if (
+      q &&
+      q.docId &&
+      token &&
+      typeof fetch === 'function' &&
+      typeof URLSearchParams === 'function'
+    ) {
+      try {
+        const nextVars = JSON.parse(JSON.stringify(q.variables || {}));
+        const targetMediaId = TCO.Store?.getPost?.(postId)?.pk || apiMediaPkByCode.get(postId) || postId;
+        nextVars[q.idKey || 'mediaID'] = targetMediaId;
+        for (const k of ['media_id', 'post_id', 'mediaID', 'mediaId']) {
+          if (Object.prototype.hasOwnProperty.call(nextVars, k)) {
+            nextVars[k] = targetMediaId;
+          }
+        }
+
+        const body = new URLSearchParams();
+        if (relaySessionCache.lsd) body.set('lsd', relaySessionCache.lsd);
+        if (relaySessionCache.fbDtsg) body.set('fb_dtsg', relaySessionCache.fbDtsg);
+        body.set('doc_id', q.docId);
+        body.set('fb_api_req_friendly_name', q.friendlyName);
+        body.set('variables', JSON.stringify(nextVars));
+
+        return fetch(`${getBaseOrigin()}/api/graphql`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body.toString()
+        })
+          .then((resp) => {
+            if (!resp || !resp.ok) throw new Error(`HTTP ${resp?.status || 0}`);
+            return resp.text();
+          })
+          .then((raw) => {
+            const cleaned = String(raw || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
+            const json = cleaned ? JSON.parse(cleaned) : {};
+            const ok = !Array.isArray(json?.errors) || json.errors.length === 0;
+            TCO.Store?.reconcileLikeMutation?.(postId, { ok });
+            return ok ? { ok: true, via: 'graphql' } : { ok: false, reason: 'graphql_error' };
+          })
+          .catch(() => {
+            TCO.Store?.reconcileLikeMutation?.(postId, { ok: false });
+            return { ok: false, reason: 'graphql_failed' };
+          });
+      } catch (_) {}
+    }
+
+    const node = postNodeIndex.get(postId);
+    if (!node || !document.body || !document.body.contains(node)) {
+      return Promise.resolve({ ok: false, reason: 'missing_node' });
+    }
+    const acts = readActions(node);
+    const btn = acts.likeBtn;
+    if (
+      !btn ||
+      !ownedBy(btn, node) ||
+      btn.tagName === 'A' ||
+      btn.closest('a[href*="login"]') ||
+      (btn.getAttribute('href') || '').includes('login')
+    ) {
+      return Promise.resolve({ ok: false, reason: 'missing_btn' });
+    }
+    clickWithoutWindowScroll(btn);
+
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        if (dismissGuestSignInDialog()) {
+          TCO.Store?.reconcileLikeMutation?.(postId, { ok: false });
+          const view = TCO.Runtime?.getView?.();
+          view?.toast?.(view.store?.t?.()?.toasts?.sessionExpired || 'Session expired');
+          resolve({ ok: false, reason: 'session_expired' });
+          return;
+        }
+        resolve({ ok: true, via: 'dom' });
+      }, 250);
     });
   }
 
@@ -1637,7 +2049,7 @@
   }
 
   function buildCleanPostUrl(rawUrl, fallbackAuthor, postId) {
-    const origin = /^https?:$/i.test(location.protocol) ? location.origin : 'https://www.threads.com';
+    const origin = getBaseOrigin();
     const m = String(rawUrl || '').match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
     const author = m?.[1] || fallbackAuthor || '';
     const id = m?.[2] || postId || '';
@@ -2223,8 +2635,10 @@
     topLevelPostNodes,
     readFeedOrDetailSnapshot,
     triggerPostAction,
+    toggleLike,
     normalizeRelayPayload,
     fetchPostDetailReplies,
+    fetchMorePostReplies,
     openPostDetail,
     navigateFeed,
     navigateHome,

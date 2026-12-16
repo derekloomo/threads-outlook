@@ -2110,6 +2110,49 @@ html.tco-ready::before {
   transform: translateY(0);
 }
 
+.tco-beta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  margin-left: 5px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  line-height: 1.3;
+  background: #fff4ce;
+  color: #8a5600;
+  border: 1px solid #f0d38c;
+  flex-shrink: 0;
+}
+
+.tco-beta-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  margin-bottom: 10px;
+  border-top: 1px solid var(--tco-border-subtle);
+  font-size: 13px;
+  color: var(--tco-ink);
+  cursor: pointer;
+  user-select: none;
+}
+
+.tco-beta-setting input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--tco-accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tco-beta-placeholder {
+  max-width: 380px;
+  gap: 10px;
+}
+
 @media (max-width: 980px) {
   .tco-folder-pane {
     width: 175px;
