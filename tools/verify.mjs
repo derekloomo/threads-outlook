@@ -1360,6 +1360,92 @@ function runOfflineFixtureTests(tco, errors) {
   assert(ndFeedEvents - prevFeedNotif === 4, `expected 4 feed notifications for 4 switches, got ${ndFeedEvents - prevFeedNotif}`);
   assert(ndReadingEvents - prevReadNotif === 4, `expected 4 reading notifications for 4 switches, got ${ndReadingEvents - prevReadNotif}`);
 
+  // 14. Collapsed-sidebar 0x0 drawer anchor navigation (LikedLiked / SavedSaved)
+  casesRun++;
+  let likedDrawerClicked = false;
+  let savedDrawerClicked = false;
+  const zeroRect = { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  const makeDrawerAnchor = (href, text, onClick) => ({
+    tagName: 'A',
+    innerText: text,
+    textContent: text,
+    getAttribute(k) { return k === 'href' ? href : null; },
+    closest() { return null; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    getBoundingClientRect() { return zeroRect; },
+    click: onClick
+  });
+  const likedDrawerEl = makeDrawerAnchor('/liked/', 'LikedLiked', () => { likedDrawerClicked = true; });
+  const savedDrawerEl = makeDrawerAnchor('/saved/', 'SavedSaved', () => { savedDrawerClicked = true; });
+  const drawerSandbox = {
+    console,
+    URL,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    RegExp,
+    JSON,
+    Promise,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Error,
+    TypeError,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-verify' },
+    scrollX: 0,
+    scrollY: 0,
+    scrollTo() {},
+    setTimeout: (fn) => { try { fn?.(); } catch (_) {} return 0; },
+    clearTimeout() {},
+    requestAnimationFrame() { return 0; },
+    document: {
+      activeElement: null,
+      body: { tagName: 'BODY', closest() { return null; } },
+      documentElement: { tagName: 'HTML', closest() { return null; } },
+      contains() { return true; },
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        if (sel.includes('a[href]')) return [likedDrawerEl, savedDrawerEl];
+        return [];
+      }
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {}
+  };
+  drawerSandbox.window = drawerSandbox;
+  drawerSandbox.self = drawerSandbox;
+  drawerSandbox.globalThis = drawerSandbox;
+  const drawerCtx = vm.createContext(drawerSandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/feed-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, drawerCtx, { filename: rel });
+  }
+  const drawerTco = drawerCtx.window.TCO;
+  const drawerStore = new drawerTco.Store(drawerTco.DEFAULT_CONFIG);
+  drawerTco.FeedAdapter.navigateFeed('liked');
+  assert(likedDrawerClicked === true, 'expected navigateFeed("liked") to click 0x0 LikedLiked drawer anchor');
+  assert(drawerStore.getActiveFeedKey() === 'liked', `expected activeFeedKey=liked, got ${drawerStore.getActiveFeedKey()}`);
+  drawerTco.FeedAdapter.navigateFeed('saved');
+  assert(savedDrawerClicked === true, 'expected navigateFeed("saved") to click 0x0 SavedSaved drawer anchor');
+  assert(drawerStore.getActiveFeedKey() === 'saved', `expected activeFeedKey=saved, got ${drawerStore.getActiveFeedKey()}`);
+
   return casesRun;
 }
 

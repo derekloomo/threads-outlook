@@ -181,22 +181,22 @@
     for_you: {
       path: '/',
       pathPat: /^\/(for_you\/?)?$/i,
-      labelPat: /^(Home|For you|首頁|為你推薦)$/i
+      labelPat: /^(Home|For you|首頁|為你推薦)/i
     },
     following: {
       path: '/following',
       pathPat: /^\/following\/?$/i,
-      labelPat: /^(Following|追蹤中)$/i
+      labelPat: /^(Following|追蹤中)/i
     },
     liked: {
       path: '/liked',
       pathPat: /^\/liked\/?$/i,
-      labelPat: /^(Liked|已讚好|說讚的內容|已按讚)$/i
+      labelPat: /^(Liked|已讚好|說讚的內容|已按讚)/i
     },
     saved: {
       path: '/saved',
       pathPat: /^\/saved\/?$/i,
-      labelPat: /^(Saved|已儲存)$/i
+      labelPat: /^(Saved|已儲存)/i
     }
   };
 
@@ -1163,25 +1163,40 @@
       }
     };
 
-    const visibleAnchors = Array.from(document.querySelectorAll('a[href]')).filter((a) => {
-      if (!isVisibleControl(a)) return false;
-      if (a.closest('[data-pressable-container="true"], [role="dialog"], [aria-hidden="true"]')) return false;
+    const allAnchors = Array.from(document.querySelectorAll('a[href]')).filter((a) => {
+      if (isForeign(a)) return false;
+      if (a.closest('[data-pressable-container="true"]')) return false;
       const p = extractAnchorPath(a);
       return Boolean(p) && route.pathPat.test(p);
     });
 
+    const visibleAnchors = allAnchors.filter((a) => (
+      isVisibleControl(a) && !a.closest('[role="dialog"], [aria-hidden="true"]')
+    ));
+    const drawerAnchors = allAnchors.filter((a) => !visibleAnchors.includes(a));
     const inNav = (a) => Boolean(a.closest('nav, [role="navigation"], [role="tablist"], header'));
+    const inStrictNav = (a) => Boolean(a.closest('nav, [role="navigation"], [role="tablist"]'));
+    const isColTitle = (a) => /^column title$/i.test((a.getAttribute?.('aria-label') || '').trim());
+
     const bestAnchor =
-      visibleAnchors.find((a) => inNav(a) && matchesLabel(a, route.labelPat)) ||
+      visibleAnchors.find((a) => inNav(a) && !isColTitle(a) && matchesLabel(a, route.labelPat)) ||
+      visibleAnchors.find((a) => !isColTitle(a) && matchesLabel(a, route.labelPat)) ||
       visibleAnchors.find((a) => matchesLabel(a, route.labelPat)) ||
-      visibleAnchors.find(inNav) ||
+      visibleAnchors.find((a) => inStrictNav(a) && !isColTitle(a)) ||
+      visibleAnchors.find(inStrictNav) ||
+      visibleAnchors.find((a) => !isColTitle(a)) ||
       visibleAnchors[0] ||
+      drawerAnchors.find((a) => !isColTitle(a) && matchesLabel(a, route.labelPat)) ||
+      drawerAnchors.find((a) => matchesLabel(a, route.labelPat)) ||
+      drawerAnchors.find((a) => !isColTitle(a)) ||
+      drawerAnchors[0] ||
       null;
 
     if (bestAnchor) {
+      const via = isVisibleControl(bestAnchor) ? 'direct' : 'drawer-anchor';
       clickWithoutWindowScroll(bestAnchor);
       restoreQuietFocus();
-      return { ok: true, via: 'direct' };
+      return { ok: true, via };
     }
 
     const tabPick = Array.from(document.querySelectorAll('[role="tab"], [role="link"], [role="menuitem"], [role="menuitemradio"]'))
