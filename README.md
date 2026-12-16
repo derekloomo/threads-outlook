@@ -3,7 +3,7 @@
 **繁體中文** | [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0f6cbd.svg)](LICENSE)
-[![Manifest V3](https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-107c10.svg)](extension/manifest.json)
+[![Manifest V3](https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-107c10.svg)](manifest.json)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D%2022.2-339933.svg)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-424242.svg)](package.json)
 
@@ -14,7 +14,7 @@
 ## 目錄
 
 1. [專案簡介與核心功能](#1-專案簡介與核心功能)
-2. [一般使用者安裝與部署](#2-一般使用者安裝與部署)
+2. [一般使用者安裝、上手教學與私隱說明](#2-一般使用者安裝上手教學與私隱說明)
 3. [開發者建置與發佈流程](#3-開發者建置與發佈流程)
 4. [AI 代理協作指南與架構契約](#4-ai-代理協作指南與架構契約)
 5. [授權條款與靈感來源](#5-授權條款與靈感來源)
@@ -87,26 +87,45 @@
 
 ---
 
-## 2. 一般使用者安裝與部署
+## 2. 一般使用者安裝、上手教學與私隱說明
 
-### 從發佈壓縮檔或原始碼載入未封裝項目（Chrome / Edge）
+### 安裝教學
 
-1. 從 **GitHub Releases** 下載最新版的 `threads-outlook-vX.Y.Z.zip`（或 `threads-outlook.zip`）並解壓縮，**或**複製本儲存庫以取得內含 `manifest.json` 的 `extension/` 資料夾。
-2. 開啟瀏覽器擴充功能管理頁面：
-   - **Google Chrome**：前往 `chrome://extensions/`
-   - **Microsoft Edge**：前往 `edge://extensions/`
-3. 開啟「**開發人員模式**」（Chrome 位於右上角；Edge 位於左側欄）。
-4. 點擊「**載入未封裝項目**」，並選擇解壓縮後的資料夾（或原始碼中的 **`extension/`** 資料夾，即包含 `manifest.json` 的目錄，**而非**儲存庫根目錄）。
-5. 將 **Threads Classic Outlook** 釘選至瀏覽器工具列，接著開啟 `https://www.threads.com/` 即可自動套用。
-6. 點擊工具列上的擴充功能圖示，即可即時設定：
-   - **顯示語言**：`English` 或 `繁體中文`
-   - **私隱與顯示**：預設模糊圖片及影片、滑鼠懸停預覽、主旨外部郵件前綴、偽裝分頁標題及圖示
-   - **信箱身分設定**：帳號電郵、顯示名稱、自訂分頁標題
+- **從 GitHub Releases 側載安裝（Google Chrome / Microsoft Edge）**：
+  1. 前往本儲存庫的 **GitHub Releases** 下載最新版 `threads-outlook-vX.Y.Z.zip`（或 `threads-outlook.zip`）。
+  2. 將壓縮檔解壓縮至一個**不會刪除或移動的固定資料夾**（例如 `C:\Extensions\threads-outlook`；若日後刪除或移動該資料夾，瀏覽器重啟後將無法載入擴充功能）。*若直接複製／下載本儲存庫原始碼，可直接選取包含 `manifest.json` 的儲存庫根目錄（無需再進入子資料夾）。*
+  3. 開啟瀏覽器擴充功能管理頁面：
+     - **Google Chrome**：前往 `chrome://extensions/`
+     - **Microsoft Edge**：前往 `edge://extensions/`
+  4. 開啟「**開發人員模式**」（Chrome 位於右上角；Edge 位於左側欄）。
+  5. 點擊「**載入未封裝項目**」，並直接選取剛才解壓縮的固定資料夾（或包含 `manifest.json` 的儲存庫根目錄）。
+- **Chrome 線上應用程式商店（預留）**：日後如上架 Chrome Web Store，直接點擊「加到 Chrome」即可完成安裝，無需上述手動側載步驟。
 
-### 更新與自訂快速鍵
+### 首次使用
 
-- **更新擴充功能**：拉取最新程式碼（或以新版 Release 壓縮檔覆蓋原解壓縮目錄），回到 `chrome://extensions/` 或 `edge://extensions/` 點擊 **Threads Classic Outlook** 的「**重新載入**」按鈕，再重新整理已開啟的 Threads 分頁即可。
-- **自訂快速鍵**：前往 `chrome://extensions/shortcuts`（Chrome）或 `edge://extensions/shortcuts`（Edge），找到 **Threads Classic Outlook** 的開關項目，即可依需要調整 `Alt+Shift+O`（macOS 為 `MacCtrl+Shift+O`）。
+1. 直接在瀏覽器如常登入 `https://www.threads.com/`（**無需**在擴充功能內另外輸入帳號或密碼）。
+2. 若安裝擴充功能前已開啟 Threads 分頁，請按 `F5` 重新整理分頁，傳統版 Outlook 介面便會即時啟用。
+3. 建議將 **Threads Classic Outlook** 釘選至瀏覽器工具列，方便隨時開關與調整設定。
+
+### 功能與保命設定速覽
+
+- **工具列開關與即時設定**：點擊工具列擴充功能圖示（或按全域快速鍵 `Alt+Shift+O`／macOS `MacCtrl+Shift+O`）即可一鍵開關 Outlook 介面、即時切換語言（`English` / `繁體中文`），以及自訂信箱電郵、顯示名稱與分頁標題。
+- **媒體模糊與懸停預覽**：圖片、連結縮圖及影片預設套用模糊遮罩；滑鼠懸停可微預覽，按 `Space` 或點擊「**顯示內容**」即可逐篇顯示或重新隱藏。
+- **分頁偽裝（`disguiseTab`）**：自動將分頁標題與圖示偽裝為純 Outlook 樣式，配合啟動前預載遮罩，避免打開分頁瞬間露出 Threads 原生畫面。
+- **直接回覆與發佈貼文**：於快速存取工具列、常用功能區、貼文閱讀卡或回覆卡點擊「**回覆**」，即可在 Outlook 撰寫窗格直接回覆（支援 `Ctrl+Enter`／`Cmd+Enter` 送出）；透過「**新增電子郵件**」亦可直接發佈新串文。
+- **私訊（DM）與兩段式收回**：於「私訊」資料夾直接閱讀與回覆對話；點擊「**收回**」後設有 3.5 秒兩段式確認防止誤觸。
+- **更新與自訂快速鍵**：更新時以新版 Release 壓縮檔覆蓋原固定資料夾（或拉取最新原始碼），回到 `chrome://extensions/` 或 `edge://extensions/` 點擊「**重新載入**」，再重新整理已開啟的 Threads 分頁即可；如需修改快速鍵，請前往 `chrome://extensions/shortcuts` 或 `edge://extensions/shortcuts`。
+
+### 私隱與安全
+
+- **100% 瀏覽器本機執行**：所有介面渲染與 DOM 映射完全在你的瀏覽器本機執行，不經過任何第三方中繼伺服器。
+- **零資料收集**：不存取、記錄、儲存或上傳任何帳號密碼、Cookie、登入憑證、貼文或私訊內容，亦不含任何遙測（Telemetry）或追蹤分析腳本。
+- **僅本機偏好儲存**：僅透過瀏覽器原生的 `chrome.storage.sync` 及 `localStorage` 儲存外觀、語言與分頁偽裝設定。
+
+### 已知限制與免責聲明
+
+- **網頁 DOM 結構依賴**：本擴充功能透過解析 Threads 網頁版前端 DOM 運作；若 Meta 更新 Threads 網頁結構，個別功能（例如回覆、按讚或私訊擷取）可能暫時受影響。如遇異常，可隨時按 `Alt+Shift+O` 切換回原版 Threads 繼續操作，並歡迎透過 **GitHub Issues** 回報。
+- **非官方聲明**：本專案為獨立開源社群作品，與 **Meta Platforms, Inc.（Threads）** 及 **Microsoft Corporation（Outlook / Microsoft 365）** 並無任何隸屬、合作或官方授權關係。
 
 ---
 
@@ -132,50 +151,48 @@ threads-outlook/
 ├── .gitignore
 ├── tools/
 │   ├── verify.mjs                    # manifest、版本、語法、孤兒 JS、設定／i18n 一致性與 vm 冒煙驗證器
-│   ├── pack.mjs                      # 純 JS CRC32 + node:zlib ZIP 封裝工具
-│   └── sync-version.mjs              # 同步 package.json 版本至 extension/manifest.json
+│   ├── pack.mjs                      # 純 JS CRC32 + node:zlib ZIP 封裝工具（僅打包擴充執行檔案）
+│   └── sync-version.mjs              # 同步 package.json 版本至 manifest.json
 ├── dist/                             # 產生的發佈壓縮檔（git 忽略）
 │   ├── threads-outlook-v<ver>.zip
 │   └── threads-outlook.zip
-└── extension/                        # Chrome / Edge 載入未封裝目標目錄（MV3）
-    ├── README.md                     # 快速安裝說明
-    ├── manifest.json                 # MV3 清單（嚴格 20 檔 DAG 載入順序）
-    ├── assets/                       # Style B 擴充功能圖示（Outlook 藍信封 × Threads @）
-    │   ├── icon-16.png
-    │   ├── icon-48.png
-    │   └── icon-128.png
-    ├── app/
-    │   ├── styles.css                # 單一 Win11 Fluent 淺色傳統版 Outlook 樣式表
-    │   ├── preload.js                # document_start 防閃爍遮罩與標題鎖定
-    │   ├── config.js                 # DEFAULT_CONFIG、純工具函式、TCO.I18N（含 register）
-    │   ├── schema.js                 # 貼文／側邊欄／私訊資料標準化、海報保留與 DM 歷史合併
-    │   ├── core/
-    │   │   ├── icons.js              # TCO.Icons SVG 圖示庫（含 Style B 標題列與 Threads 操作圖示）
-    │   │   ├── dom.js                # TCO.Dom（setHtml、patchKeyedChildren、preserveScroll）
-    │   │   ├── store.js              # TCO.Store 集中狀態（分路由快取桶、navGen、回覆隔離、草稿）
-    │   │   └── view-registry.js      # TCO.ViewRegistry 檢視模組註冊與動作分派
-    │   ├── extractors/
-    │   │   ├── dom-utils.js          # TCO.ExtractUtils DOM 輔助、安全 URL 解析與快取清理
-    │   │   ├── feed-adapter.js       # TCO.FeedAdapter 動態牆／詳情／側邊欄、增量解析與發文／回覆驅動
-    │   │   ├── dm-adapter.js         # TCO.DmAdapter 私訊擷取、Lexical 回覆與兩段式收回
-    │   │   └── index.js              # TCO.Extractor 統一門面（snapshotPage 與全部操作 API）
-    │   ├── nav/
-    │   │   └── registry.js           # TCO.Nav 宣告式導覽軌／資料夾註冊表與單一篩選來源
-    │   ├── views/
-    │   │   ├── video-mirror.js       # TCO.VideoMirror MSE 串流影片鏡像狀態機
-    │   │   ├── chrome-view.js        # TCO.ChromeView 標題列、功能區、狀態列、燈箱、選單與提示
-    │   │   ├── nav-view.js           # TCO.NavView 導覽軌與可摺疊資料夾樹渲染
-    │   │   ├── feed-view.js          # 'feed' 檢視模組（動態牆、鍵值增量回覆與撰寫／回覆疊層）
-    │   │   ├── dm-view.js            # 'dm' 檢視模組（對話清單、原地更新、捲動錨點、收回）
-    │   │   ├── sidebar-view.js       # 'sidebar' 檢視模組（熱門趨勢與推薦追蹤）
-    │   │   ├── contacts-view.js      # 'contacts' 與 'todo' 檢視模組（連絡人與待辦事項）
-    │   │   └── shell.js              # TCO.MailboxView 精簡協調層與路由分派
-    │   ├── runtime.js                # TCO.Runtime 啟動生命週期、分頁偽裝、SPA 監聽與訊息
-    │   └── worker.js                 # MV3 背景 Service Worker 與全域快速鍵
-    └── popup/
-        ├── popup.html                # 彈出設定視窗結構
-        ├── popup.css                 # 彈出視窗 Fluent 淺色樣式
-        └── popup.js                  # 彈出視窗狀態同步與分頁通訊
+├── manifest.json                     # MV3 清單（直接置於根目錄；嚴格 20 檔 DAG 載入順序）
+├── assets/                           # Style B 擴充功能圖示（Outlook 藍信封 × Threads @）
+│   ├── icon-16.png
+│   ├── icon-48.png
+│   └── icon-128.png
+├── app/
+│   ├── styles.css                    # 單一 Win11 Fluent 淺色傳統版 Outlook 樣式表
+│   ├── preload.js                    # document_start 防閃爍遮罩與標題鎖定
+│   ├── config.js                     # DEFAULT_CONFIG、純工具函式、TCO.I18N（含 register）
+│   ├── schema.js                     # 貼文／側邊欄／私訊資料標準化、海報保留與 DM 歷史合併
+│   ├── core/
+│   │   ├── icons.js                  # TCO.Icons SVG 圖示庫（含 Style B 標題列與 Threads 操作圖示）
+│   │   ├── dom.js                    # TCO.Dom（setHtml、patchKeyedChildren、preserveScroll）
+│   │   ├── store.js                  # TCO.Store 集中狀態（分路由快取桶、navGen、回覆隔離、草稿）
+│   │   └── view-registry.js          # TCO.ViewRegistry 檢視模組註冊與動作分派
+│   ├── extractors/
+│   │   ├── dom-utils.js              # TCO.ExtractUtils DOM 輔助、安全 URL 解析與快取清理
+│   │   ├── feed-adapter.js           # TCO.FeedAdapter 動態牆／詳情／側邊欄、增量解析與發文／回覆驅動
+│   │   ├── dm-adapter.js             # TCO.DmAdapter 私訊擷取、Lexical 回覆與兩段式收回
+│   │   └── index.js                  # TCO.Extractor 統一門面（snapshotPage 與全部操作 API）
+│   ├── nav/
+│   │   └── registry.js               # TCO.Nav 宣告式導覽軌／資料夾註冊表與單一篩選來源
+│   ├── views/
+│   │   ├── video-mirror.js           # TCO.VideoMirror MSE 串流影片鏡像狀態機
+│   │   ├── chrome-view.js            # TCO.ChromeView 標題列、功能區、狀態列、燈箱、選單與提示
+│   │   ├── nav-view.js               # TCO.NavView 導覽軌與可摺疊資料夾樹渲染
+│   │   ├── feed-view.js              # 'feed' 檢視模組（動態牆、鍵值增量回覆與撰寫／回覆疊層）
+│   │   ├── dm-view.js                # 'dm' 檢視模組（對話清單、原地更新、捲動錨點、收回）
+│   │   ├── sidebar-view.js           # 'sidebar' 檢視模組（熱門趨勢與推薦追蹤）
+│   │   ├── contacts-view.js          # 'contacts' 與 'todo' 檢視模組（連絡人與待辦事項）
+│   │   └── shell.js                  # TCO.MailboxView 精簡協調層與路由分派
+│   ├── runtime.js                    # TCO.Runtime 啟動生命週期、分頁偽裝、SPA 監聽與訊息
+│   └── worker.js                     # MV3 背景 Service Worker 與全域快速鍵
+└── popup/
+    ├── popup.html                    # 彈出設定視窗結構
+    ├── popup.css                     # 彈出視窗 Fluent 淺色樣式
+    └── popup.js                      # 彈出視窗狀態同步與分頁通訊
 ```
 
 ### 驗證與打包指令
@@ -183,26 +200,26 @@ threads-outlook/
 ```bash
 # 1. 執行 tools/verify.mjs 完整自動化驗證：
 #    - manifest.json 與 package.json 版本一致性、所有引用檔案存在性與 `node --check` 語法檢查
-#    - 檢查 extension/app/ 下無未引用孤兒 .js 檔案
+#    - 檢查 app/ 下無未引用孤兒 .js 檔案
 #    - 檢查 worker.js / config.js / popup.js 的 DEFAULT_CONFIG 與 THREADS_PATTERNS 完全一致
 #    - 於 Node vm 沙盒依 manifest 順序執行全部 20 個 content scripts 冒煙測試
 #    - 檢查 TCO.I18N 的 en 與 zh-Hant 全部雙語鍵值 100% 一致
 npm run check
 
 # 2. 自動先執行驗證，再以純 JS CRC32 + node:zlib 打包至 dist/
-#    產出檔案：dist/threads-outlook-v<ver>.zip 與 dist/threads-outlook.zip
+#    僅封裝 manifest.json、app/、assets/、popup/ 執行期檔案，排除開發與文件檔案
 npm run build
 ```
 
 ### 版本升級與 GitHub Actions 自動發佈流程
 
-1. 升級並同步 `package.json` 與 `extension/manifest.json` 的版本號：
+1. 升級並同步 `package.json` 與 `manifest.json` 的版本號：
    ```bash
    npm run bump:patch   # 或 bump:minor / bump:major
    # 若手動修改 package.json 後，可執行：
    npm run sync-version
    ```
-2. 於 Chrome / Edge 完成手動瀏覽器 QA 驗收清單（詳見 [`AGENTS.md`](AGENTS.md)），提交版本異動後建立並推送對應版本號的標籤 `vX.Y.Z`（例如 `v1.1.0`）：
+2. 於 Chrome / Edge 完成手動瀏覽器 QA 驗收清單（詳見 [`AGENTS.md`](AGENTS.md)），提交版本異動後建立並推送對應版本號的標籤 `vX.Y.Z`（例如 `v1.2.0`）：
    ```bash
    git tag vX.Y.Z
    git push origin main --follow-tags
@@ -210,7 +227,7 @@ npm run build
 3. **GitHub Actions 自動發佈工作流程（`.github/workflows/release.yml`）**：
    - 推送任何 `v*` 標籤時自動觸發（亦支援手動 `workflow_dispatch` 觸發建置與下載構建產物）。
    - 於 `ubuntu-latest` 搭配 Node.js `22` 執行（`permissions: contents: write`）。
-   - 自動檢查標籤 `vX.Y.Z` 是否與 `package.json` 版本一致（`npm run check` 同時驗證 `extension/manifest.json` 與 `package.json` 版本一致）。
+   - 自動檢查標籤 `vX.Y.Z` 是否與 `package.json` 版本一致（`npm run check` 同時驗證 `manifest.json` 與 `package.json` 版本一致）。
    - 自動執行 `npm run check` 與 `npm run build` 產生兩個發佈壓縮檔（自動排除 `*.old`、`*.md`、隱藏檔及 `Thumbs.db`）：
      - `dist/threads-outlook-vX.Y.Z.zip`（含版本號發佈封裝）
      - `dist/threads-outlook.zip`（最新版固定檔名封裝）

@@ -1809,6 +1809,53 @@ html.tco-lang-zh .tco-reading.empty::after {
   font-weight: 600;
 }
 
+.tco-compose-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--tco-border-subtle);
+}
+
+.tco-compose-thumb {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--tco-border);
+  background: var(--tco-surface-subtle);
+  flex-shrink: 0;
+}
+
+.tco-compose-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tco-compose-thumb-rm {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.72) !important;
+  color: #ffffff !important;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+.tco-compose-thumb-rm:hover {
+  background: var(--tco-danger) !important;
+}
+
 /* ---------- Status Bar ---------- */
 .tco-statusbar {
   height: 24px;

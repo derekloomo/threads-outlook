@@ -5,8 +5,9 @@ import { deflateRawSync } from 'node:zlib';
 import { verify } from './verify.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const EXTENSION_DIR = path.join(ROOT_DIR, 'extension');
+const EXTENSION_DIR = ROOT_DIR;
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
+const RUNTIME_DIRS = ['app', 'assets', 'popup'];
 
 const ZIP_LOCAL_HEADER_SIG = 0x04034b50;
 const ZIP_CENTRAL_HEADER_SIG = 0x02014b50;
@@ -67,7 +68,27 @@ function shouldSkipEntry(name) {
   return false;
 }
 
-function collectExtensionFiles(dir, baseDir = dir, out = []) {
+function collectExtensionFiles(dir = EXTENSION_DIR, baseDir = EXTENSION_DIR, out = []) {
+  if (dir === baseDir) {
+    const manifestPath = path.join(baseDir, 'manifest.json');
+    if (fs.existsSync(manifestPath) && fs.statSync(manifestPath).isFile()) {
+      const stat = fs.statSync(manifestPath);
+      out.push({
+        zipPath: 'manifest.json',
+        data: fs.readFileSync(manifestPath),
+        mtime: stat.mtime,
+      });
+    }
+    for (const sub of RUNTIME_DIRS) {
+      const subDir = path.join(baseDir, sub);
+      if (fs.existsSync(subDir) && fs.statSync(subDir).isDirectory()) {
+        collectExtensionFiles(subDir, baseDir, out);
+      }
+    }
+    out.sort((a, b) => (a.zipPath < b.zipPath ? -1 : a.zipPath > b.zipPath ? 1 : 0));
+    return out;
+  }
+
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 

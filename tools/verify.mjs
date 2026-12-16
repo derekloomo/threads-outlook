@@ -6,8 +6,10 @@ import vm from 'node:vm';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PACKAGE_JSON_PATH = path.join(ROOT_DIR, 'package.json');
-const EXTENSION_DIR = path.join(ROOT_DIR, 'extension');
+const EXTENSION_DIR = ROOT_DIR;
 const MANIFEST_JSON_PATH = path.join(EXTENSION_DIR, 'manifest.json');
+const RUNTIME_JS_DIRS = ['app', 'popup'];
+const NON_EXTENSION_PREFIXES = ['tools/', 'dist/', 'build/', '.git/', '.github/', 'node_modules/'];
 const EXTENSION_VERSION_RE = /^\d+(\.\d+){0,3}$/;
 const EXTERNAL_URL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 const HTML_ASSET_ATTR_RE = /<(?:link|script|img)\b[^>]*?\b(?:href|src)\s*=\s*["']([^"']+)["']/gi;
@@ -45,8 +47,9 @@ function readJsonFile(filePath, label, errors) {
 }
 
 function isInsideExtension(absPath) {
-  const rel = path.relative(EXTENSION_DIR, absPath);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  const rel = normalizePosix(path.relative(EXTENSION_DIR, absPath));
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  return !NON_EXTENSION_PREFIXES.some((prefix) => rel === prefix.slice(0, -1) || rel.startsWith(prefix));
 }
 
 function normalizePosix(relPath) {
@@ -62,7 +65,7 @@ function checkReferencedFile(relPath, sourceLabel, baseDir, checkedFiles, errors
   const cleanRel = relPath.trim();
   const absPath = path.resolve(baseDir, cleanRel);
   if (!isInsideExtension(absPath)) {
-    errors.push(`Path escapes extension/ in ${sourceLabel}: ${cleanRel}`);
+    errors.push(`Path escapes extension root in ${sourceLabel}: ${cleanRel}`);
     return null;
   }
 
@@ -285,7 +288,7 @@ function checkOrphanAppJs(manifest, errors) {
   for (const absPath of appJsFiles) {
     const extRel = normalizePosix(path.relative(EXTENSION_DIR, absPath));
     if (!referenced.has(extRel)) {
-      errors.push(`Orphan JS file under extension/app/ not referenced in manifest.json: ${extRel}`);
+      errors.push(`Orphan JS file under app/ not referenced in manifest.json: ${extRel}`);
     }
   }
 }
@@ -300,9 +303,9 @@ function checkConfigAndPatternsParity(manifest, errors) {
   const popupPath = path.join(EXTENSION_DIR, 'popup', 'popup.js');
 
   const configs = [
-    { label: 'extension/app/worker.js', val: extractAssignedLiteral(workerPath, /\bconst\s+DEFAULT_CONFIG\s*=/, '{', '}', 'DEFAULT_CONFIG', errors) },
-    { label: 'extension/app/config.js', val: extractAssignedLiteral(configPath, /\bTCO\.DEFAULT_CONFIG\s*=/, '{', '}', 'TCO.DEFAULT_CONFIG', errors) },
-    { label: 'extension/popup/popup.js', val: extractAssignedLiteral(popupPath, /\bconst\s+DEFAULT_CONFIG\s*=/, '{', '}', 'DEFAULT_CONFIG', errors) }
+    { label: 'app/worker.js', val: extractAssignedLiteral(workerPath, /\bconst\s+DEFAULT_CONFIG\s*=/, '{', '}', 'DEFAULT_CONFIG', errors) },
+    { label: 'app/config.js', val: extractAssignedLiteral(configPath, /\bTCO\.DEFAULT_CONFIG\s*=/, '{', '}', 'TCO.DEFAULT_CONFIG', errors) },
+    { label: 'popup/popup.js', val: extractAssignedLiteral(popupPath, /\bconst\s+DEFAULT_CONFIG\s*=/, '{', '}', 'DEFAULT_CONFIG', errors) }
   ];
 
   const validConfigs = configs.filter((c) => c.val && typeof c.val === 'object' && !Array.isArray(c.val));
@@ -331,14 +334,14 @@ function checkConfigAndPatternsParity(manifest, errors) {
   }
 
   const patternSources = [
-    { label: 'extension/app/worker.js THREADS_PATTERNS', val: extractAssignedLiteral(workerPath, /\bconst\s+THREADS_PATTERNS\s*=/, '[', ']', 'THREADS_PATTERNS', errors) },
-    { label: 'extension/popup/popup.js THREADS_PATTERNS', val: extractAssignedLiteral(popupPath, /\bconst\s+THREADS_PATTERNS\s*=/, '[', ']', 'THREADS_PATTERNS', errors) }
+    { label: 'app/worker.js THREADS_PATTERNS', val: extractAssignedLiteral(workerPath, /\bconst\s+THREADS_PATTERNS\s*=/, '[', ']', 'THREADS_PATTERNS', errors) },
+    { label: 'popup/popup.js THREADS_PATTERNS', val: extractAssignedLiteral(popupPath, /\bconst\s+THREADS_PATTERNS\s*=/, '[', ']', 'THREADS_PATTERNS', errors) }
   ];
 
   if (Array.isArray(manifest?.host_permissions)) {
     patternSources.push({ label: 'manifest.host_permissions', val: manifest.host_permissions });
   } else {
-    errors.push('extension/manifest.json must define "host_permissions" array');
+    errors.push('manifest.json must define "host_permissions" array');
   }
 
   if (Array.isArray(manifest?.content_scripts)) {
@@ -591,7 +594,7 @@ export function verify({ throwOnError = true } = {}) {
   const checkedFiles = new Set();
 
   const pkg = readJsonFile(PACKAGE_JSON_PATH, 'package.json', errors);
-  const manifest = readJsonFile(MANIFEST_JSON_PATH, 'extension/manifest.json', errors);
+  const manifest = readJsonFile(MANIFEST_JSON_PATH, 'manifest.json', errors);
 
   if (pkg) {
     if (typeof pkg.version !== 'string' || pkg.version.trim() === '') {
@@ -602,28 +605,28 @@ export function verify({ throwOnError = true } = {}) {
   if (manifest) {
     if (manifest.manifest_version !== 3) {
       errors.push(
-        `extension/manifest.json must set manifest_version to 3 (found ${JSON.stringify(manifest.manifest_version)})`
+        `manifest.json must set manifest_version to 3 (found ${JSON.stringify(manifest.manifest_version)})`
       );
     }
 
     if (typeof manifest.name !== 'string' || manifest.name.trim() === '') {
-      errors.push('extension/manifest.json must define a non-empty string "name"');
+      errors.push('manifest.json must define a non-empty string "name"');
     }
 
     if (typeof manifest.version !== 'string' || !EXTENSION_VERSION_RE.test(manifest.version)) {
       errors.push(
-        `extension/manifest.json has invalid version ${JSON.stringify(manifest.version)} (expected 1 to 4 dot-separated integers)`
+        `manifest.json has invalid version ${JSON.stringify(manifest.version)} (expected 1 to 4 dot-separated integers)`
       );
     } else if (pkg && typeof pkg.version === 'string' && manifest.version !== pkg.version) {
       errors.push(
-        `Version mismatch: extension/manifest.json is "${manifest.version}" but package.json is "${pkg.version}"`
+        `Version mismatch: manifest.json is "${manifest.version}" but package.json is "${pkg.version}"`
       );
     }
 
     if (manifest.icons !== undefined) {
       validateIconMap(manifest.icons, 'manifest.icons', checkedFiles, errors);
     } else {
-      errors.push('extension/manifest.json must define "icons"');
+      errors.push('manifest.json must define "icons"');
     }
 
     if (manifest.action && typeof manifest.action === 'object') {
@@ -642,10 +645,10 @@ export function verify({ throwOnError = true } = {}) {
           validatePopupHtml(popupAbsPath, checkedFiles, errors);
         }
       } else {
-        errors.push('extension/manifest.json must define "action.default_popup"');
+        errors.push('manifest.json must define "action.default_popup"');
       }
     } else {
-      errors.push('extension/manifest.json must define "action"');
+      errors.push('manifest.json must define "action"');
     }
 
     if (manifest.background && typeof manifest.background === 'object') {
@@ -658,10 +661,10 @@ export function verify({ throwOnError = true } = {}) {
           errors
         );
       } else {
-        errors.push('extension/manifest.json must define "background.service_worker"');
+        errors.push('manifest.json must define "background.service_worker"');
       }
     } else {
-      errors.push('extension/manifest.json must define "background"');
+      errors.push('manifest.json must define "background"');
     }
 
     if (Array.isArray(manifest.content_scripts) && manifest.content_scripts.length > 0) {
@@ -702,31 +705,34 @@ export function verify({ throwOnError = true } = {}) {
         }
       });
     } else {
-      errors.push('extension/manifest.json must define a non-empty "content_scripts" array');
+      errors.push('manifest.json must define a non-empty "content_scripts" array');
     }
   }
 
-  let jsFiles = [];
-  if (fs.existsSync(EXTENSION_DIR) && fs.statSync(EXTENSION_DIR).isDirectory()) {
-    jsFiles = collectJsFiles(EXTENSION_DIR);
-    if (jsFiles.length === 0) {
-      errors.push('No .js files found under extension/');
+  const jsFiles = [];
+  for (const dirName of RUNTIME_JS_DIRS) {
+    const dirPath = path.join(EXTENSION_DIR, dirName);
+    if (fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory()) {
+      jsFiles.push(...collectJsFiles(dirPath));
+    } else {
+      errors.push(`Missing ${dirName}/ directory`);
     }
+  }
+  if (jsFiles.length === 0) {
+    errors.push('No .js files found under app/ or popup/');
+  }
 
-    for (const jsFile of jsFiles) {
-      const relPath = normalizePosix(path.relative(ROOT_DIR, jsFile));
-      const check = spawnSync(process.execPath, ['--check', jsFile], {
-        encoding: 'utf8',
-      });
-      if (check.error) {
-        errors.push(`Failed to run node --check on ${relPath}: ${check.error.message}`);
-      } else if (check.status !== 0) {
-        const detail = (check.stderr || check.stdout || `exit code ${check.status}`).trim();
-        errors.push(`Syntax error in ${relPath}:\n${detail}`);
-      }
+  for (const jsFile of jsFiles) {
+    const relPath = normalizePosix(path.relative(ROOT_DIR, jsFile));
+    const check = spawnSync(process.execPath, ['--check', jsFile], {
+      encoding: 'utf8',
+    });
+    if (check.error) {
+      errors.push(`Failed to run node --check on ${relPath}: ${check.error.message}`);
+    } else if (check.status !== 0) {
+      const detail = (check.stderr || check.stdout || `exit code ${check.status}`).trim();
+      errors.push(`Syntax error in ${relPath}:\n${detail}`);
     }
-  } else {
-    errors.push('Missing extension/ directory');
   }
 
   let smokeLoadedCount = 0;
