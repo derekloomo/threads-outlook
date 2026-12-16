@@ -995,6 +995,14 @@
       let readingDirty = false;
 
       if (snap.pageType === 'detail' && snap.mainPost) {
+        const urlDetailId = TCO.Extractor?.getPostDetailId?.() || '';
+        const mainId = snap.mainPost.id;
+        if (!mainId || !urlDetailId || mainId !== urlDetailId) {
+          return { listDirty, readingDirty };
+        }
+        if (store.loadingReplyId && store.loadingReplyId !== mainId) {
+          return { listDirty, readingDirty };
+        }
         if (store.registerReplyIds?.((snap.replies || []).map((r) => r.id))) {
           listDirty = true;
         }
@@ -1454,6 +1462,8 @@
           if (!hasReplies) scheduleReplyRetries();
           return;
         }
+        store.repliesById.delete(id);
+        clearDetailCache(true);
         store.loadingReplyId = id;
         store.loadingReplyStartedAt = Date.now();
         store.openedDetailFromFeed = true;

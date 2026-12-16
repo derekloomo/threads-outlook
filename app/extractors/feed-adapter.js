@@ -533,6 +533,39 @@
     return 0;
   }
 
+  function getExplicitPostId(container) {
+    if (!container) return '';
+    const links = Array.from(container.querySelectorAll('a[href]')).filter((a) => ownedBy(a, container));
+    const timeAnchor = links.find((a) => {
+      const t = a.querySelector('time');
+      return t && ownedBy(t, container);
+    });
+    const timeHref = timeAnchor?.getAttribute('href') || '';
+    const postLinkAnchor = /\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(timeHref)
+      ? timeAnchor
+      : links.find((a) => /^\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(a.getAttribute('href') || '')) || timeAnchor;
+    const postHref = postLinkAnchor?.getAttribute('href') || '';
+    const m = postHref.match(/\/@[^/]+\/post\/([A-Za-z0-9_-]+)/);
+    return m?.[1] || '';
+  }
+
+  const TRAILING_SECTION_RE = /^(More from|Related threads|Suggested for you|More threads|更多串文|相關串文|為你推薦)/i;
+
+  function findTrailingSectionCutoff(mainEl) {
+    if (!mainEl) return null;
+    const els = document.querySelectorAll('h1, h2, h3, h4, [role="heading"], span, div');
+    for (const el of els) {
+      if (isForeign(el) || el.closest('[hidden]') || el.closest('[data-pressable-container="true"]')) continue;
+      if (el.childElementCount > 1 || mainEl.contains(el)) continue;
+      if ((mainEl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) === 0) continue;
+      const raw = el.textContent || '';
+      if (raw.length > 80) continue;
+      const txt = raw.trim();
+      if (txt && TRAILING_SECTION_RE.test(txt)) return el;
+    }
+    return null;
+  }
+
   function parsePostNode(container, nested = false, detailHint = null) {
     if (!container) return null;
     const detailKey = !nested && detailHint?.detailId
@@ -573,11 +606,10 @@
     if (!username && !postMatch) return null;
 
     let id = postMatch?.[2] || '';
-    if (!id && !nested && detailHint?.detailId && detailHint.allowFallbackId) {
-      const sameAuthor = Boolean(
-        username && detailHint.detailAuthor && username.toLowerCase() === detailHint.detailAuthor.toLowerCase()
-      );
-      if (detailHint.isFocal || sameAuthor) {
+    if (!id && !nested && detailHint?.detailId && detailHint.allowFallbackId && detailHint.isFocal) {
+      const sameAuthor = !username || !detailHint.detailAuthor ||
+        username.toLowerCase() === detailHint.detailAuthor.toLowerCase();
+      if (sameAuthor) {
         id = detailHint.detailId;
         if (!postHref) postHref = location.pathname;
       }
@@ -948,6 +980,24 @@
     const seen = new Set();
     const detailInfo = getPostDetailInfo();
     const detailId = detailInfo?.detailId || null;
+    const prevDetailId = lastDetailId;
+    const exactDetailIdx = detailId ? nodes.findIndex((n) => getExplicitPostId(n) === detailId) : -1;
+    const firstExplicitId = detailId && nodes[0] ? getExplicitPostId(nodes[0]) : '';
+    const hasPrevDetailDom = Boolean(
+      detailId && prevDetailId && prevDetailId !== detailId &&
+      nodes.some((n) => getExplicitPostId(n) === prevDetailId)
+    );
+    if (detailId && exactDetailIdx === -1 && ((firstExplicitId && firstExplicitId !== detailId) || hasPrevDetailDom)) {
+      return {
+        schemaVersion: TCO.Schema.SCHEMA_VERSION,
+        pageType: 'detail-loading',
+        feedKind,
+        detailId,
+        mainPost: null,
+        replies: [],
+        sidebar: sidebar.data
+      };
+    }
 
     for (let idx = 0; idx < nodes.length; idx++) {
       const c = nodes[idx];
@@ -956,7 +1006,7 @@
           detailId,
           detailAuthor: detailInfo.detailAuthor,
           isFocal: idx === 0,
-          allowFallbackId: !seen.has(detailId)
+          allowFallbackId: exactDetailIdx === -1 && idx === 0 && !firstExplicitId && !hasPrevDetailDom && !seen.has(detailId)
         }
         : null;
       const post = parsePostNode(c, false, detailHint);
@@ -967,24 +1017,12 @@
     }
 
     if (detailId) {
-      lastDetailId = detailId;
-      lastDetailLeftAt = 0;
-      let mainEntry = entries.find((e) => e.post.id === detailId) || null;
-      if (!mainEntry && detailInfo.detailAuthor) {
-        const targetAuthor = detailInfo.detailAuthor.toLowerCase();
-        const fallback = entries.find((e) => (e.post.author?.username || '').toLowerCase() === targetAuthor);
-        if (fallback) {
-          mainEntry = {
-            node: fallback.node,
-            post: {
-              ...fallback.post,
-              id: detailId,
-              postHref: fallback.post.postHref || location.pathname
-            }
-          };
-          postNodeIndex.set(detailId, mainEntry.node);
-        }
-      }
+      const mainEntry =
+        entries.find((e) => getExplicitPostId(e.node) === detailId) ||
+        (exactDetailIdx === -1 && !firstExplicitId && !hasPrevDetailDom
+          ? entries.find((e) => e.post.id === detailId)
+          : null) ||
+        null;
       if (!mainEntry) {
         return {
           schemaVersion: TCO.Schema.SCHEMA_VERSION,
@@ -997,16 +1035,35 @@
         };
       }
 
+      lastDetailId = detailId;
+      lastDetailLeftAt = 0;
+
       const mainPost = mainEntry.post;
       const mainEl = mainEntry.node;
+      const cutoffEl = findTrailingSectionCutoff(mainEl);
       const replyEntries = entries.filter((e) => {
         if (e.node === mainEl || e.post.id === mainPost.id) return false;
-        if (e.node.contains(mainEl)) return false;
-        if (Boolean(e.node.closest('[role="link"]')) && mainEl.contains(e.node)) return false;
-        return (mainEl.compareDocumentPosition(e.node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+        if (e.node.contains(mainEl) || mainEl.contains(e.node)) return false;
+        if ((mainEl.compareDocumentPosition(e.node) & Node.DOCUMENT_POSITION_FOLLOWING) === 0) return false;
+        if (
+          cutoffEl &&
+          (e.node === cutoffEl || cutoffEl.contains(e.node) || (cutoffEl.compareDocumentPosition(e.node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
+        ) {
+          return false;
+        }
+        return true;
       });
+      for (const e of replyEntries) {
+        rememberDetailReplyId(e.post.id);
+      }
       for (const e of entries) {
-        if (e.node !== mainEntry.node && e.post.id !== mainPost.id) {
+        if (
+          e.node !== mainEl &&
+          e.post.id !== mainPost.id &&
+          !mainEl.contains(e.node) &&
+          !e.node.contains(mainEl) &&
+          (e.node.compareDocumentPosition(mainEl) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+        ) {
           rememberDetailReplyId(e.post.id);
         }
       }
