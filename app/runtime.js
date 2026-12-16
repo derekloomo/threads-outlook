@@ -13,6 +13,7 @@
   let headObs = null;
   let pollTimer = null;
   let hrefTimer = null;
+  let visibilityBound = false;
   let sliceUnsubs = [];
   let sliceFlushTimer = null;
   const dirtySlices = new Set();
@@ -149,6 +150,7 @@
       if (!config.enabled || !view || !TCO.Extractor) return;
       try {
         view.ingestSnapshot(TCO.Extractor.snapshotPage());
+        TCO.VideoMirror?.pauseBackgroundVideos?.(view?.videoMirror?.session?.orig || null);
       } catch (err) {
         console.warn('[TCO] runtime error:', err);
       }
@@ -283,6 +285,11 @@
     pollTimer = null;
   }
 
+  function onVisibilityChange() {
+    if (!config.enabled || !document.hidden) return;
+    TCO.VideoMirror?.pauseBackgroundVideos?.(null);
+  }
+
   function enable() {
     applyRootClasses(true);
     if (!view) {
@@ -295,6 +302,10 @@
     syncTabIdentity(true);
     startBodyWatch();
     startHrefWatch();
+    if (!visibilityBound && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      visibilityBound = true;
+    }
     if (typeof window.postMessage === 'function') {
       try {
         window.postMessage({ source: 'tco-net-tap-ready' }, '*');
@@ -305,6 +316,10 @@
 
   function disable() {
     document.documentElement.classList.remove('tco-ready', 'tco-boot', 'tco-lang-zh');
+    if (visibilityBound && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      visibilityBound = false;
+    }
     stopSliceSubscriptions();
     stopBodyWatch();
     stopHrefWatch();

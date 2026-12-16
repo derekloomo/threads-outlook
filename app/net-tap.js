@@ -75,17 +75,17 @@
     );
   }
 
-  function emitPayload(payload, meta = null) {
-    if (!payload || typeof payload !== 'object') return;
+  function emitRaw(rawText, meta = null) {
+    if (typeof rawText !== 'string' || !rawText) return;
     if (!bridgeReady) {
-      ringBuffer.push({ payload, meta });
+      ringBuffer.push({ rawText, meta });
       if (ringBuffer.length > MAX_BUFFER_SIZE) {
         ringBuffer.shift();
       }
       return;
     }
     try {
-      window.postMessage({ source: SOURCE_TAG, payload, meta }, '*');
+      window.postMessage({ source: SOURCE_TAG, rawText, meta }, '*');
     } catch (_) {}
   }
 
@@ -95,9 +95,9 @@
       bridgeReady = true;
       while (ringBuffer.length) {
         const item = ringBuffer.shift();
-        if (!item) continue;
+        if (!item || typeof item.rawText !== 'string') continue;
         try {
-          window.postMessage({ source: SOURCE_TAG, payload: item.payload, meta: item.meta }, '*');
+          window.postMessage({ source: SOURCE_TAG, rawText: item.rawText, meta: item.meta }, '*');
         } catch (_) {}
       }
     });
@@ -137,53 +137,28 @@
     }
   }
 
-  function tryParseAndEmit(rawText, meta = null) {
+  function tryFilterAndEmit(rawText, meta = null) {
     if (!rawText || typeof rawText !== 'string') {
       if (meta && !meta.ok) {
-        emitPayload({ errors: [{ message: `HTTP ${meta.status || 0}` }] }, meta);
+        emitRaw(JSON.stringify({ errors: [{ message: `HTTP ${meta.status || 0}` }] }), meta);
       }
       return;
     }
     if (!meta && !hasInterestingToken(rawText)) return;
     if (meta && meta.ok !== false && !isRelevantTapPayload(null, meta, rawText)) return;
-    const cleaned = rawText.replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
-    if (!cleaned) {
+    if (!rawText.trim()) {
       if (meta && !meta.ok) {
-        emitPayload({ errors: [{ message: `HTTP ${meta.status || 0}` }] }, meta);
+        emitRaw(JSON.stringify({ errors: [{ message: `HTTP ${meta.status || 0}` }] }), meta);
       }
       return;
     }
-    try {
-      const parsed = JSON.parse(cleaned);
-      if (isRelevantTapPayload(parsed, meta, cleaned)) {
-        emitPayload(parsed, meta);
-      }
-      return;
-    } catch (_) {}
-
-    let emitted = false;
-    const lines = cleaned.split(/\r?\n/);
-    for (const line of lines) {
-      const part = line.trim();
-      if (!part) continue;
-      if (!meta && !hasInterestingToken(part)) continue;
-      try {
-        const parsedLine = JSON.parse(part);
-        if (isRelevantTapPayload(parsedLine, meta, part)) {
-          emitPayload(parsedLine, meta);
-          emitted = true;
-        }
-      } catch (_) {}
-    }
-    if (!emitted && meta && !meta.ok) {
-      emitPayload({ errors: [{ message: `HTTP ${meta.status || 0}` }] }, meta);
-    }
+    emitRaw(rawText, meta);
   }
 
   function scanScriptNode(el) {
     if (!el || seenScripts.has(el)) return;
     seenScripts.add(el);
-    tryParseAndEmit(el.textContent || '', null);
+    tryFilterAndEmit(el.textContent || '', null);
   }
 
   function scanSjsScripts(root) {
@@ -225,14 +200,14 @@
             status: Number(resp?.status || 0)
           };
           if (!resp || typeof resp.clone !== 'function') {
-            if (!meta.ok) emitPayload({ errors: [{ message: `HTTP ${meta.status}` }] }, meta);
+            if (!meta.ok) emitRaw(JSON.stringify({ errors: [{ message: `HTTP ${meta.status}` }] }), meta);
             return;
           }
-          resp.clone().text().then((txt) => tryParseAndEmit(txt, meta)).catch(() => {
-            if (!meta.ok) emitPayload({ errors: [{ message: `HTTP ${meta.status}` }] }, meta);
+          resp.clone().text().then((txt) => tryFilterAndEmit(txt, meta)).catch(() => {
+            if (!meta.ok) emitRaw(JSON.stringify({ errors: [{ message: `HTTP ${meta.status}` }] }), meta);
           });
         }).catch(() => {
-          emitPayload({ errors: [{ message: 'Network error' }] }, { ...reqMeta, ok: false, status: 0 });
+          emitRaw(JSON.stringify({ errors: [{ message: 'Network error' }] }), { ...reqMeta, ok: false, status: 0 });
         });
       }
       return promise;
@@ -265,16 +240,16 @@
                   status
                 };
                 if (!this.responseType || this.responseType === 'text') {
-                  tryParseAndEmit(this.responseText, meta);
+                  tryFilterAndEmit(this.responseText, meta);
                 } else if (!meta.ok) {
-                  emitPayload({ errors: [{ message: `HTTP ${status}` }] }, meta);
+                  emitRaw(JSON.stringify({ errors: [{ message: `HTTP ${status}` }] }), meta);
                 }
               } catch (_) {}
             });
             const onFail = () => {
               try {
-                emitPayload(
-                  { errors: [{ message: 'XHR error' }] },
+                emitRaw(
+                  JSON.stringify({ errors: [{ message: 'XHR error' }] }),
                   { ...(this.__tcoMeta || {}), ok: false, status: Number(this.status || 0) }
                 );
               } catch (_) {}
@@ -318,6 +293,24 @@
         }
       });
       obs.observe(obsTarget, { childList: true, subtree: true });
+      let disconnectScheduled = false;
+      const scheduleDisconnect = () => {
+        if (disconnectScheduled || typeof setTimeout !== 'function') return;
+        disconnectScheduled = true;
+        setTimeout(() => {
+          try { obs.disconnect(); } catch (_) {}
+        }, 8000);
+      };
+      if (document.readyState === 'complete') {
+        scheduleDisconnect();
+      } else {
+        if (typeof window.addEventListener === 'function') {
+          window.addEventListener('load', scheduleDisconnect, { once: true });
+        }
+        if (document.readyState === 'loading' && typeof document.addEventListener === 'function') {
+          document.addEventListener('DOMContentLoaded', scheduleDisconnect, { once: true });
+        }
+      }
     } catch (_) {}
   }
 })();

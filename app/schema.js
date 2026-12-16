@@ -18,9 +18,12 @@
 
   function normalizeMediaItem(item) {
     if (!item || typeof item !== 'object') return null;
+    const url = asStr(item.url);
+    const thumbUrl = asStr(item.thumbUrl || url);
     return {
       type: asStr(item.type) || 'image',
-      url: asStr(item.url),
+      url,
+      thumbUrl,
       poster: asStr(item.poster),
       liveKey: asStr(item.liveKey),
       isLiveStream: Boolean(item.isLiveStream),

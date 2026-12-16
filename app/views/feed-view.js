@@ -19,6 +19,41 @@
     readDelayTimer = null;
   }
 
+  function patchRowInPlace(ctx, postId) {
+    if (!ctx?.root || !postId) return false;
+    const store = ctx.store;
+    const scroll = ctx.root.querySelector('#tco-list-scroll');
+    if (!scroll) return false;
+    const desc = TCO.Nav?.getFolder?.(store.folder);
+    if (store.unreadOnly || store.filterMode === 'unread' || (desc?.showInboxTabs && store.inboxTab === 'other')) {
+      return false;
+    }
+    const sid = String(postId);
+    const row = Array.from(scroll.querySelectorAll('.tco-row[data-post-id]'))
+      .find((el) => el.dataset.postId === sid);
+    if (!row) return false;
+    const p = store.getPost(sid);
+    if (!p) return false;
+
+    const esc = TCO.escapeHtml;
+    const unread = !store.readIds.has(p.id);
+    const flagged = store.flaggedIds.has(p.id);
+    row.classList.toggle('unread', unread);
+    row.classList.toggle('selected', p.id === store.selectedId);
+
+    const badgesEl = row.querySelector('.tco-row-badges');
+    if (badgesEl) {
+      badgesEl.innerHTML =
+        `${unread ? '' : `<button type="button" class="tco-row-unread-btn" data-act="toggle-unread-row" data-id="${esc(p.id)}" title="${esc(store.t().reading.markUnread)}">${TCO.Icons.get('railMail')}</button>`}` +
+        `${p.hasMedia ? TCO.Icons.get('clip') : ''}${flagged ? TCO.Icons.get('flagOn') : ''}`;
+    }
+    const prevEl = row.querySelector('.tco-row-preview');
+    if (prevEl) {
+      prevEl.textContent = TCO.derivePreview(p, store.lang());
+    }
+    return true;
+  }
+
   function clearDetailCache(keepRenderedId = false) {
     lastReadingFp = '';
     lastMainFp = '';
@@ -190,7 +225,8 @@
         readDelayTimer = null;
         if (store.selectedId === id && store.hasUserSelectedPost) {
           store.markRead?.(id);
-          renderParts(ctx, ['folders', 'list', 'status']);
+          const patched = patchRowInPlace(ctx, id);
+          renderParts(ctx, patched ? ['folders', 'status'] : ['folders', 'list', 'status']);
         }
       }, 900);
     }
@@ -226,9 +262,12 @@
 
       if (m.type === 'image') {
         const i = imgIdx++;
+        const fullSrc = String(m.url || '');
+        const thumbSrc = String(m.thumbUrl || m.url || '');
+        const activeSrc = itemRevealed ? fullSrc : thumbSrc;
         return `
           <div class="tco-media-box ${blurCls}" data-act="${itemRevealed ? 'lightbox' : 'unlock-media'}" data-id="${esc(itemId)}" data-key="${esc(revealKey)}" data-mkey="${esc(mKey)}" data-idx="${i}">
-            <img src="${esc(m.url)}" alt="${esc(m.alt || '')}" loading="lazy" />
+            <img src="${esc(activeSrc)}" data-full-src="${esc(fullSrc)}" data-thumb-src="${esc(thumbSrc)}" alt="${esc(m.alt || '')}" loading="lazy" decoding="async" />
             ${itemRevealed ? reblurBtn : `<div class="tco-media-mask"><span>${esc(rd.clickToViewImg)}</span></div>`}
           </div>
         `;
@@ -284,7 +323,7 @@
     const blurCls = revealed ? '' : `blurred ${store.config.hoverPeek ? 'peek' : ''}`;
     return cards.map((c) => `
       <a class="tco-link-card" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">
-        ${c.thumb ? `<div class="tco-link-thumb ${blurCls}"><img src="${esc(c.thumb)}" alt="" loading="lazy" /></div>` : ''}
+        ${c.thumb ? `<div class="tco-link-thumb ${blurCls}"><img src="${esc(c.thumb)}" alt="" loading="lazy" decoding="async" /></div>` : ''}
         <div class="tco-link-info">
           <div class="tco-link-domain">${esc(c.domain)}</div>
           <div class="tco-link-title">${esc(c.title)}</div>
@@ -380,7 +419,7 @@
     thumbs.style.display = 'flex';
     thumbs.innerHTML = composeFiles.map((item) => `
       <div class="tco-compose-thumb">
-        <img src="${esc(item.url)}" alt="" />
+        <img src="${esc(item.url)}" alt="" loading="lazy" decoding="async" />
         <button type="button" class="tco-compose-thumb-rm" data-act="remove-compose-img" data-img-id="${esc(String(item.id))}" title="${esc(rd.removeImage)}">×</button>
       </div>
     `).join('');
@@ -708,7 +747,7 @@
         blocks.push({
           key: `p:${p.id}`,
           html: `
-            <div class="tco-row ${unread ? 'unread' : ''} ${p.id === selId ? 'selected' : ''}" data-act="select-mail" data-id="${esc(p.id)}">
+            <div class="tco-row ${unread ? 'unread' : ''} ${p.id === selId ? 'selected' : ''}" data-act="select-mail" data-id="${esc(p.id)}" data-post-id="${esc(p.id)}">
               <div class="tco-row-chev">${TCO.Icons.get('chevRight')}</div>
               <div class="tco-row-main">
                 <div class="tco-row-top">
@@ -1372,13 +1411,15 @@
             fbLabel = tr.feedback.markedRead;
             ctx.toast?.(tr.toasts.markedRead);
           }
+          const patched = patchRowInPlace(ctx, sel.id);
+          renderParts(ctx, patched ? ['folders', 'status'] : ['folders', 'list', 'status']);
         } else {
           const targetId = store.rail === 'todo' ? 'todo' : store.folder;
           TCO.Nav.getVisiblePosts(store, targetId).forEach((p) => store.markRead?.(p.id));
           fbLabel = tr.feedback.markedRead;
           ctx.toast?.(tr.toasts.allRead);
+          renderParts(ctx, ['folders', 'list', 'status']);
         }
-        renderParts(ctx, ['folders', 'list', 'status']);
         if (el?.isConnected && fbLabel) {
           TCO.Dom?.flashButtonState?.(el, fbLabel, { variant: 'success' });
         }
@@ -1392,7 +1433,8 @@
         if (!id) return;
         cancelReadTimer();
         store.markUnread?.(id);
-        renderParts(ctx, ['folders', 'list', 'reading', 'status']);
+        const patched = patchRowInPlace(ctx, id);
+        renderParts(ctx, patched ? ['folders', 'reading', 'status'] : ['folders', 'list', 'reading', 'status']);
         const btn = el?.isConnected ? el : ctx.root?.querySelector('[data-act="mark-unread"]');
         TCO.Dom?.flashButtonState?.(btn, tr.feedback.markedUnread, { variant: 'success' });
         ctx.toast?.(tr.toasts.markedUnread);
@@ -1406,7 +1448,8 @@
         if (!id) return;
         cancelReadTimer();
         store.markUnread?.(id);
-        renderParts(ctx, ['folders', 'list', 'status']);
+        const patched = patchRowInPlace(ctx, id);
+        renderParts(ctx, patched ? ['folders', 'status'] : ['folders', 'list', 'status']);
         const btn = el?.isConnected
           ? el
           : Array.from(ctx.root?.querySelectorAll('[data-act="toggle-unread-row"]') || [])
@@ -1427,6 +1470,13 @@
           store.unlockedMediaKeys.add(mkey);
           unlocked = true;
         }
+        const box = el.closest?.('.tco-media-box') || el;
+        box.querySelectorAll?.('img[data-full-src]')?.forEach((img) => {
+          const nextSrc = unlocked ? img.dataset.fullSrc : (img.dataset.thumbSrc || img.dataset.fullSrc);
+          if (nextSrc && img.getAttribute('src') !== nextSrc) {
+            img.setAttribute('src', nextSrc);
+          }
+        });
         renderParts(ctx, ['reading']);
         ctx.toast?.(unlocked ? store.t().status.mediaUnlocked : store.t().status.mediaReblurred);
       },
@@ -1540,6 +1590,7 @@
         const nextLiked = !Boolean(target?.viewerState?.isLiked);
         const opt = computeOptimisticLikes(target, nextLiked);
         store.applyOptimisticLike(id, opt.liked, opt.likes, 4500, opt.likesLabel);
+        patchRowInPlace(ctx, id);
         preserveReadingScroll(ctx, store.selectedId, () => {
           renderParts(ctx, ['reading']);
         });
@@ -1555,6 +1606,7 @@
               setTimeout(() => TCO.Runtime?.resync?.(), 500);
             } else {
               store.reconcileLikeMutation?.(id, { ok: false });
+              patchRowInPlace(ctx, id);
               preserveReadingScroll(ctx, store.selectedId, () => {
                 renderParts(ctx, ['reading']);
               });
@@ -1563,6 +1615,7 @@
           })
           .catch(() => {
             store.reconcileLikeMutation?.(id, { ok: false });
+            patchRowInPlace(ctx, id);
             preserveReadingScroll(ctx, store.selectedId, () => {
               renderParts(ctx, ['reading']);
             });

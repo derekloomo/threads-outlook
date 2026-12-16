@@ -27,6 +27,14 @@
     return normalizeFeedKey(key);
   }
 
+  function canUseRaf() {
+    return (
+      typeof requestAnimationFrame === 'function' &&
+      typeof cancelAnimationFrame === 'function' &&
+      !/node-verify/i.test(String(typeof navigator !== 'undefined' ? navigator.userAgent : ''))
+    );
+  }
+
   let activeStore = null;
   const earlyRelayOps = [];
 
@@ -158,6 +166,8 @@
       };
       this._listenerLastRev = new WeakMap();
       this._listeners = new Set();
+      this._pendingSlices = new Set();
+      this._rafFlushId = null;
 
       this.rail = 'mail';
       this.composeMode = 'new';
@@ -300,10 +310,11 @@
       return this._sliceRevs[slice] || 0;
     }
 
-    notifySlices(slices) {
-      const list = Array.isArray(slices) ? slices : [slices];
-      const unique = Array.from(new Set(list)).filter((s) => SLICE_NAMES.includes(s));
-      if (!unique.length) return;
+    flushPendingSlices() {
+      this._rafFlushId = null;
+      if (!this._pendingSlices.size) return;
+      const unique = Array.from(this._pendingSlices);
+      this._pendingSlices.clear();
       for (const s of unique) {
         this._sliceRevs[s] = (this._sliceRevs[s] || 0) + 1;
       }
@@ -319,6 +330,25 @@
           } catch (_) {}
         }
       }
+    }
+
+    notifySlices(slices) {
+      const list = Array.isArray(slices) ? slices : [slices];
+      let added = false;
+      for (const s of list) {
+        if (SLICE_NAMES.includes(s)) {
+          this._pendingSlices.add(s);
+          added = true;
+        }
+      }
+      if (!added) return;
+      if (canUseRaf()) {
+        if (this._rafFlushId === null) {
+          this._rafFlushId = requestAnimationFrame(() => this.flushPendingSlices());
+        }
+        return;
+      }
+      this.flushPendingSlices();
     }
 
     applyPendingLikeToPost(post) {

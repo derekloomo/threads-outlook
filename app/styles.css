@@ -848,6 +848,8 @@ html.tco-ready::before {
   border-left: 3px solid transparent;
   background: var(--tco-surface);
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }
 
 .tco-row:hover {

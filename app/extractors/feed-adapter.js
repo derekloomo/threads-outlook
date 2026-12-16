@@ -927,9 +927,12 @@
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('message', (event) => {
       if (event.source !== window || event.data?.source !== 'tco-net-tap') return;
-      if (event.data.payload) {
+      const payloads = TCO.RelayParser?.parseTapMessagePayloads
+        ? TCO.RelayParser.parseTapMessagePayloads(event.data)
+        : (event.data.payload ? [event.data.payload] : []);
+      for (const payload of payloads) {
         try {
-          handleRelayTapMessage(event.data);
+          handleRelayTapMessage({ payload, meta: event.data.meta || null });
         } catch (err) {
           console.warn('[TCO] normalizeRelayPayload error:', err);
         }

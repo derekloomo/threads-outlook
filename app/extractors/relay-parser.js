@@ -51,6 +51,18 @@
     return 'for_you';
   }
 
+  function pickImageUrls(candidates) {
+    if (!Array.isArray(candidates) || !candidates.length) {
+      return { url: '', thumbUrl: '' };
+    }
+    const url = String(candidates[0]?.url || '').trim();
+    const sized = candidates
+      .filter((c) => c && c.url && Number.isFinite(Number(c.width)) && Number(c.width) >= 320)
+      .sort((a, b) => Number(a.width) - Number(b.width));
+    const thumbUrl = String(sized[0]?.url || url).trim();
+    return { url, thumbUrl };
+  }
+
   function extractMediaFromRelayPost(rawPost) {
     const items = Array.isArray(rawPost?.carousel_media) && rawPost.carousel_media.length
       ? rawPost.carousel_media
@@ -79,12 +91,13 @@
       }
       const candidates = item.image_versions2?.candidates;
       if (Array.isArray(candidates) && candidates.length) {
-        const imgUrl = candidates[0]?.url || '';
+        const { url: imgUrl, thumbUrl } = pickImageUrls(candidates);
         if (imgUrl && !seen.has(imgUrl)) {
           seen.add(imgUrl);
           media.push({
             type: 'image',
             url: imgUrl,
+            thumbUrl,
             alt: item.accessibility_caption || rawPost.accessibility_caption || ''
           });
         }
@@ -1133,9 +1146,48 @@
     return batch;
   }
 
+  const tapPayloadCache = new WeakMap();
+
+  function parseTapMessagePayloads(data) {
+    if (!data || typeof data !== 'object') return [];
+    if (tapPayloadCache.has(data)) return tapPayloadCache.get(data);
+    const out = [];
+    if (data.payload && typeof data.payload === 'object') {
+      out.push(data.payload);
+    } else if (typeof data.rawText === 'string' && data.rawText) {
+      const cleaned = data.rawText.replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
+      if (cleaned) {
+        let parsedWhole = false;
+        try {
+          const parsed = JSON.parse(cleaned);
+          if (parsed && typeof parsed === 'object') {
+            out.push(parsed);
+            parsedWhole = true;
+          }
+        } catch (_) {}
+        if (!parsedWhole) {
+          const lines = cleaned.split(/\r?\n/);
+          for (const line of lines) {
+            const part = line.trim();
+            if (!part) continue;
+            try {
+              const parsedLine = JSON.parse(part);
+              if (parsedLine && typeof parsedLine === 'object') {
+                out.push(parsedLine);
+              }
+            } catch (_) {}
+          }
+        }
+      }
+    }
+    tapPayloadCache.set(data, out);
+    return out;
+  }
+
   TCO.RelayParser = {
     inferFeedKey,
     formatApiCount,
+    parseTapMessagePayloads,
     relayPostToRecord,
     normalizeRelayPayload,
     normalizeDmPayload
