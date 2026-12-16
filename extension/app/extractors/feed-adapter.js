@@ -1224,20 +1224,87 @@
     return null;
   }
 
-  async function waitForSubmitButton(box, primaryPat, fallbackPat, timeoutMs = 560) {
+  async function waitForSubmitButton(box, primaryPat, fallbackPat, timeoutMs = 560, intervalMs = 80) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() <= deadline) {
       const btn = findComposerSubmitButton(box, primaryPat)
         || (fallbackPat ? findComposerSubmitButton(box, fallbackPat) : null);
       if (btn) return btn;
-      await waitMs(80);
+      await waitMs(intervalMs);
     }
     return null;
   }
 
-  async function replyToPost(postId, text) {
+  function resolveComposerRoot(box) {
+    if (!box) return document.body;
+    const dialog = box.closest('[role="dialog"]');
+    if (dialog) return dialog;
+    let cur = box.parentElement;
+    for (let i = 0; i < 6 && cur && cur !== document.body; i++, cur = cur.parentElement) {
+      if (cur.querySelector('input[type="file"]') || findComposerSubmitButton(box, /^(Post|Reply|發佈|發布|回覆)$/i)) {
+        return cur;
+      }
+    }
+    return box.parentElement || document.body;
+  }
+
+  async function attachImagesToComposer(composerRoot, textbox, files) {
+    const valid = Array.isArray(files) ? files.filter((f) => f && typeof f === 'object') : [];
+    if (!valid.length) return true;
+
+    const root = composerRoot || document.body;
+    const dt = new DataTransfer();
+    for (const f of valid) dt.items.add(f);
+
+    const findFileInput = () => {
+      const inputs = Array.from(root.querySelectorAll('input[type="file"]'))
+        .filter((el) => !isForeign(el));
+      return inputs.find((el) => /image/i.test(el.getAttribute('accept') || '')) || inputs[0] || null;
+    };
+
+    let fileInput = findFileInput();
+    if (!fileInput) {
+      const attachPat = /^(Attach media|Add photos|Media|附加媒體|新增相片|相片)/i;
+      const mediaBtn = Array.from(root.querySelectorAll('button, [role="button"]')).find((b) => {
+        if (isForeign(b) || b.closest('[hidden]') || !isVisibleControl(b)) return false;
+        const svgLbl = (b.querySelector('svg[aria-label]')?.getAttribute('aria-label') || '').trim();
+        return attachPat.test(controlLabel(b)) || attachPat.test(svgLbl) || attachPat.test(plainTextNoSvg(b));
+      });
+      if (mediaBtn) {
+        clickWithoutWindowScroll(mediaBtn);
+        await waitMs(140);
+        fileInput = findFileInput();
+      }
+    }
+
+    if (fileInput) {
+      try {
+        fileInput.files = dt.files;
+        fileInput.dispatchEvent(new Event('input', { bubbles: true }));
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      } catch (_) {}
+    }
+
+    if (textbox && document.contains(textbox) && typeof ClipboardEvent === 'function') {
+      try {
+        textbox.focus();
+        textbox.dispatchEvent(new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt
+        }));
+        return true;
+      } catch (_) {}
+    }
+
+    return false;
+  }
+
+  async function replyToPost(postId, text, files = []) {
     const clean = String(text || '').trim();
-    if (!clean) return { ok: false, reason: 'empty' };
+    const imgFiles = Array.isArray(files) ? files.filter(Boolean) : [];
+    if (!clean && !imgFiles.length) return { ok: false, reason: 'empty' };
     if (replyLocked) return { ok: false, reason: 'busy' };
 
     replyLocked = true;
@@ -1279,10 +1346,22 @@
       const box = await waitForComposerTextbox(true, 1500);
       if (!box) return { ok: false, reason: 'no-composer' };
 
-      const inserted = await injectLexicalText(box, clean);
-      if (!inserted) return { ok: false, reason: 'insert-failed' };
+      if (clean) {
+        const inserted = await injectLexicalText(box, clean);
+        if (!inserted) return { ok: false, reason: 'insert-failed' };
+      }
 
-      const submitBtn = await waitForSubmitButton(box, /^(Post|發佈|發布)$/i, /^(Reply|回覆)$/i, 560);
+      if (imgFiles.length) {
+        await attachImagesToComposer(resolveComposerRoot(box), box, imgFiles);
+      }
+
+      const submitBtn = await waitForSubmitButton(
+        box,
+        /^(Post|發佈|發布)$/i,
+        /^(Reply|回覆)$/i,
+        imgFiles.length ? 2500 : 560,
+        imgFiles.length ? 150 : 80
+      );
       if (!submitBtn) return { ok: false, reason: 'no-submit-button' };
 
       clickWithoutWindowScroll(submitBtn);
@@ -1296,9 +1375,10 @@
     }
   }
 
-  async function createNewPost(text) {
+  async function createNewPost(text, files = []) {
     const clean = String(text || '').trim();
-    if (!clean) return { ok: false, reason: 'empty' };
+    const imgFiles = Array.isArray(files) ? files.filter(Boolean) : [];
+    if (!clean && !imgFiles.length) return { ok: false, reason: 'empty' };
     if (replyLocked) return { ok: false, reason: 'busy' };
 
     replyLocked = true;
@@ -1320,10 +1400,22 @@
       }
       if (!box) return { ok: false, reason: 'no-composer' };
 
-      const inserted = await injectLexicalText(box, clean);
-      if (!inserted) return { ok: false, reason: 'insert-failed' };
+      if (clean) {
+        const inserted = await injectLexicalText(box, clean);
+        if (!inserted) return { ok: false, reason: 'insert-failed' };
+      }
 
-      const submitBtn = await waitForSubmitButton(box, /^(Post|發佈|發布)$/i, null, 560);
+      if (imgFiles.length) {
+        await attachImagesToComposer(resolveComposerRoot(box), box, imgFiles);
+      }
+
+      const submitBtn = await waitForSubmitButton(
+        box,
+        /^(Post|發佈|發布)$/i,
+        null,
+        imgFiles.length ? 2500 : 560,
+        imgFiles.length ? 150 : 80
+      );
       if (!submitBtn) return { ok: false, reason: 'no-submit-button' };
 
       clickWithoutWindowScroll(submitBtn);

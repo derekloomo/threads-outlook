@@ -467,6 +467,7 @@
           return;
 
         case 'discard-compose': {
+          TCO.FeedView?.clearComposeFiles?.();
           const draftKey = store.composeMode === 'reply' && store.composeTargetId
             ? `reply:${store.composeTargetId}`
             : 'new';
@@ -488,6 +489,14 @@
 
         case 'send-compose':
           TCO.FeedView?.submitCompose?.(ctx);
+          return;
+
+        case 'attach-compose-img':
+          this.root?.querySelector('#tco-compose-file-input')?.click();
+          return;
+
+        case 'remove-compose-img':
+          TCO.FeedView?.removeComposeFile?.(el.dataset.imgId, ctx);
           return;
 
         case 'new-mail-menu':

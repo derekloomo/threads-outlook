@@ -270,6 +270,79 @@
     `;
   }
 
+  const MAX_COMPOSE_IMAGES = 10;
+  let composeFiles = [];
+  let composeFilesKey = '';
+  let composeFileSeq = 0;
+
+  function clearComposeFiles() {
+    for (const item of composeFiles) {
+      if (item?.url) {
+        try { URL.revokeObjectURL(item.url); } catch (_) {}
+      }
+    }
+    composeFiles = [];
+    composeFilesKey = '';
+  }
+
+  function syncComposeAttachments(container, store) {
+    const scope = container || document;
+    const rd = store.t().reading;
+    const esc = TCO.escapeHtml;
+    const attachBtn = scope.querySelector('#tco-compose-attach');
+    if (attachBtn) {
+      const count = composeFiles.length;
+      const lbl = count > 0 ? `${rd.attachImages} (${count}/${MAX_COMPOSE_IMAGES})` : rd.attachImages;
+      attachBtn.disabled = Boolean(store.composeSending) || count >= MAX_COMPOSE_IMAGES;
+      const span = attachBtn.querySelector('span');
+      if (span && span.textContent !== lbl) span.textContent = lbl;
+    }
+
+    const thumbs = scope.querySelector('#tco-compose-thumbs');
+    if (!thumbs) return;
+    if (!composeFiles.length) {
+      thumbs.style.display = 'none';
+      thumbs.innerHTML = '';
+      return;
+    }
+    thumbs.style.display = 'flex';
+    thumbs.innerHTML = composeFiles.map((item) => `
+      <div class="tco-compose-thumb">
+        <img src="${esc(item.url)}" alt="" />
+        <button type="button" class="tco-compose-thumb-rm" data-act="remove-compose-img" data-img-id="${esc(String(item.id))}" title="${esc(rd.removeImage)}">×</button>
+      </div>
+    `).join('');
+  }
+
+  function addComposeFiles(fileList, ctx) {
+    const store = ctx.store;
+    const tr = store.t();
+    const incoming = Array.from(fileList || []).filter((f) => f && (!f.type || f.type.startsWith('image/')));
+    if (!incoming.length) return;
+    const room = Math.max(0, MAX_COMPOSE_IMAGES - composeFiles.length);
+    if (incoming.length > room) {
+      ctx.toast?.(tr.toasts.maxImages);
+    }
+    for (const f of incoming.slice(0, room)) {
+      composeFiles.push({
+        id: ++composeFileSeq,
+        file: f,
+        url: URL.createObjectURL(f)
+      });
+    }
+    syncComposeAttachments(ctx.root, store);
+  }
+
+  function removeComposeFile(imgId, ctx) {
+    const idx = composeFiles.findIndex((item) => String(item.id) === String(imgId));
+    if (idx === -1) return;
+    const [removed] = composeFiles.splice(idx, 1);
+    if (removed?.url) {
+      try { URL.revokeObjectURL(removed.url); } catch (_) {}
+    }
+    syncComposeAttachments(ctx.root, ctx.store);
+  }
+
   function submitCompose(ctx) {
     const store = ctx.store;
     if (!store || store.composeSending) return;
@@ -282,7 +355,8 @@
     const inputEl = ctx.root?.querySelector('#tco-compose-input');
     const raw = inputEl ? inputEl.value : (store.composeDraftByKey?.get(draftKey) || '');
     const clean = String(raw || '').trim();
-    if (!clean) {
+    const files = composeFiles.map((item) => item.file);
+    if (!clean && !files.length) {
       ctx.toast?.(tr.toasts.composeEmpty);
       return;
     }
@@ -296,16 +370,21 @@
         btn.disabled = sending;
         btn.textContent = sending ? rd.sending : rd.send;
       }
+      const attachBtn = ctx.root?.querySelector('#tco-compose-attach');
+      if (attachBtn) {
+        attachBtn.disabled = sending || composeFiles.length >= MAX_COMPOSE_IMAGES;
+      }
     };
     syncSendBtn(true);
 
     Promise.resolve()
       .then(() => (isReply
-        ? TCO.Extractor?.replyToPost?.(targetId, clean)
-        : TCO.Extractor?.createNewPost?.(clean)))
+        ? TCO.Extractor?.replyToPost?.(targetId, clean, files)
+        : TCO.Extractor?.createNewPost?.(clean, files)))
       .then((res) => {
         store.composeSending = false;
         if (res && res.ok) {
+          clearComposeFiles();
           store.composeDraftByKey?.delete(draftKey);
           store.composeMode = 'new';
           store.composeTargetId = null;
@@ -340,12 +419,18 @@
     const draftKey = activeReply ? `reply:${target.id}` : 'new';
     const fp = `compose:${lang}:${draftKey}`;
 
+    if (composeFilesKey && composeFilesKey !== draftKey) {
+      clearComposeFiles();
+    }
+    composeFilesKey = draftKey;
+
     if (lastReadingFp === fp && pane.querySelector('.tco-compose-wrap')) {
       const sendBtn = pane.querySelector('#tco-compose-send');
       if (sendBtn) {
         sendBtn.disabled = Boolean(store.composeSending);
         sendBtn.textContent = store.composeSending ? rd.sending : rd.send;
       }
+      syncComposeAttachments(pane, store);
       return;
     }
 
@@ -370,8 +455,9 @@
       <div class="tco-card">
         <div class="tco-subject-bar" style="display:flex;justify-content:space-between;align-items:center">
           <div class="tco-subject-text">${esc(title)}</div>
-          <div style="display:flex;gap:8px">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" class="tco-btn tco-btn-primary" id="tco-compose-send" data-act="send-compose" ${store.composeSending ? 'disabled' : ''}>${store.composeSending ? rd.sending : rd.send}</button>
+            <button type="button" class="tco-btn" id="tco-compose-attach" data-act="attach-compose-img" ${store.composeSending || composeFiles.length >= MAX_COMPOSE_IMAGES ? 'disabled' : ''}>${TCO.Icons.get('clip')}<span>${esc(rd.attachImages)}</span></button>
             <button type="button" class="tco-btn" data-act="save-draft" ${store.composeSending ? 'disabled' : ''}>${rd.saveDraft}</button>
             <button type="button" class="tco-btn" data-act="discard-compose" ${store.composeSending ? 'disabled' : ''}>${rd.discard}</button>
             <button type="button" class="tco-btn" data-act="close-compose">${rd.close}</button>
@@ -384,9 +470,21 @@
             : `<div class="tco-compose-row"><label>${rd.subjField}</label><input type="text" placeholder="${rd.subjPh}" /></div>`}
           ${activeReply ? `<div class="tco-compose-quote"><strong>@${esc(target.author.username)}</strong><span>${esc(snippet)}</span></div>` : ''}
           <textarea class="tco-compose-area" id="tco-compose-input" placeholder="${activeReply ? rd.composeReplyPh : rd.composeNewPh}">${esc(draftVal)}</textarea>
+          <input type="file" id="tco-compose-file-input" accept="image/*" multiple hidden />
+          <div class="tco-compose-thumbs" id="tco-compose-thumbs" style="display:none"></div>
         </div>
       </div>
     `;
+
+    syncComposeAttachments(pane, store);
+
+    const fileInp = pane.querySelector('#tco-compose-file-input');
+    if (fileInp) {
+      fileInp.addEventListener('change', () => {
+        if (fileInp.files?.length) addComposeFiles(fileInp.files, ctx);
+        fileInp.value = '';
+      });
+    }
 
     const ta = pane.querySelector('#tco-compose-input');
     if (ta) {
@@ -1287,8 +1385,17 @@
         submitCompose(ctx);
       },
 
+      'attach-compose-img'(ctx) {
+        ctx.root?.querySelector('#tco-compose-file-input')?.click();
+      },
+
+      'remove-compose-img'(ctx, el) {
+        removeComposeFile(el.dataset.imgId, ctx);
+      },
+
       'discard-compose'(ctx) {
         const store = ctx.store;
+        clearComposeFiles();
         const draftKey = store.composeMode === 'reply' && store.composeTargetId
           ? `reply:${store.composeTargetId}`
           : 'new';
@@ -1347,6 +1454,8 @@
     renderRepliesHtml,
     renderCompose,
     submitCompose,
+    clearComposeFiles,
+    removeComposeFile,
     renderListHeader,
     renderPostList,
     renderPostReading,
