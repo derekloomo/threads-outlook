@@ -107,6 +107,7 @@
       this.activeView()?.onLeave?.(ctx);
       this.videoMirror.stop();
       this.chromeView.dispose();
+      TCO.FeedView?.clearComposeFiles?.();
       document.removeEventListener('keydown', this._onKeydown, true);
       document.removeEventListener('click', this._onDocClick, true);
       if (this.root) {

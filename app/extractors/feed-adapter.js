@@ -909,8 +909,10 @@
         }
         return true;
       });
-      for (const e of replyEntries) {
-        rememberDetailReplyId(e.post.id);
+      for (const e of entries) {
+        if (e.node !== mainEntry.node && e.post.id !== mainPost.id) {
+          rememberDetailReplyId(e.post.id);
+        }
       }
 
       const roots = new Map();
@@ -1418,7 +1420,7 @@
         box,
         /^(Post|發佈|發布)$/i,
         /^(Reply|回覆)$/i,
-        imgFiles.length ? 2500 : 560,
+        imgFiles.length ? 4500 : 560,
         imgFiles.length ? 150 : 80
       );
       if (!submitBtn) return { ok: false, reason: 'no-submit-button' };
@@ -1472,7 +1474,7 @@
         box,
         /^(Post|發佈|發布)$/i,
         null,
-        imgFiles.length ? 2500 : 560,
+        imgFiles.length ? 4500 : 560,
         imgFiles.length ? 150 : 80
       );
       if (!submitBtn) return { ok: false, reason: 'no-submit-button' };
