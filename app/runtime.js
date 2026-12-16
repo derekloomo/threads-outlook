@@ -5,7 +5,7 @@
 
   const FAVICON_URI =
     "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='9' y='5' width='20' height='22' rx='2' fill='%2328a8ea'/%3E%3Cpath d='M9 11l10 7 10-7v14a2 2 0 0 1-2 2H11a2 2 0 0 1-2-2V11z' fill='%231490df'/%3E%3Crect x='2' y='7' width='18' height='18' rx='2.5' fill='%230f6cbd'/%3E%3Ccircle cx='11' cy='16' r='4.8' fill='none' stroke='%23ffffff' stroke-width='2.6'/%3E%3C/svg%3E";
-  const STOCK_TITLES = new Set(['Inbox - Outlook', '收件匣 - Outlook', '郵件 - Outlook']);
+  const STOCK_TITLES = new Set(['Inbox - Mail', '收件匣 - 郵件', '郵件 - 收件匣']);
 
   let config = { ...TCO.DEFAULT_CONFIG };
   let view = null;
@@ -51,7 +51,7 @@
     const raw = config.tabTitle || TCO.DEFAULT_CONFIG.tabTitle;
     if (STOCK_TITLES.has(raw)) {
       const acct = config.accountEmail || TCO.DEFAULT_CONFIG.accountEmail;
-      return config.uiLang === 'zh-Hant' ? `收件匣 - ${acct} - Outlook` : `Inbox - ${acct} - Outlook`;
+      return config.uiLang === 'zh-Hant' ? `收件匣 - ${acct} - 郵件` : `Inbox - ${acct} - Mail`;
     }
     return raw;
   }

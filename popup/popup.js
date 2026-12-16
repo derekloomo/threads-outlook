@@ -10,7 +10,7 @@
     enableBetaFeatures: false,
     accountEmail: 'work@company.com',
     displayName: 'Current User',
-    tabTitle: 'Inbox - Outlook',
+    tabTitle: 'Inbox - Mail',
     uiLang: 'en'
   };
 
@@ -23,8 +23,8 @@
 
   const STRINGS = {
     en: {
-      appTitle: 'Threads Classic Outlook',
-      appSubtitle: 'Microsoft 365 Desktop · Win11 Fluent',
+      appTitle: 'Working with Threads',
+      appSubtitle: 'Classic Mail Workspace · Desktop Light',
       langSection: 'Display Language',
       privacySection: 'Privacy & Display',
       blurMedia: 'Blur images & videos by default',
@@ -37,15 +37,15 @@
       displayName: 'Display Name',
       tabTitle: 'Custom Tab Title',
       shortcutHint: 'Shortcut: Alt+Shift+O',
-      statusActive: 'Classic Outlook active on Threads',
+      statusActive: 'Classic Mail active on Threads',
       statusPaused: 'Overlay paused on Threads',
       statusNoTab: 'Open threads.com to use mailbox view',
       statusNeedRefresh: 'Refresh the Threads tab (F5) to apply',
       badgeCount: (n) => `${n} items`
     },
     'zh-Hant': {
-      appTitle: 'Threads 傳統版 Outlook',
-      appSubtitle: 'Microsoft 365 桌面版 · Win11 Fluent',
+      appTitle: 'Working with Threads',
+      appSubtitle: '經典郵件介面 · 桌面淺色模式',
       langSection: '顯示語言',
       privacySection: '私隱與顯示',
       blurMedia: '預設模糊圖片及影片',
@@ -58,7 +58,7 @@
       displayName: '顯示名稱',
       tabTitle: '自訂分頁標題',
       shortcutHint: '快速鍵：Alt+Shift+O',
-      statusActive: '傳統版 Outlook 已於 Threads 啟用',
+      statusActive: '經典郵件介面已於 Threads 啟用',
       statusPaused: '已暫停套用信箱介面',
       statusNoTab: '請開啟 threads.com 以使用信箱介面',
       statusNeedRefresh: '請重新整理 Threads 分頁（F5）以套用',

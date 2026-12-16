@@ -7,7 +7,7 @@
   let cached = {
     enabled: true,
     disguiseTab: true,
-    tabTitle: 'Inbox - Outlook',
+    tabTitle: 'Inbox - Mail',
     uiLang: 'en'
   };
 
@@ -22,7 +22,7 @@
   if (cached.uiLang === 'zh-Hant') html.classList.add('tco-lang-zh');
 
   if (cached.disguiseTab) {
-    const target = cached.tabTitle || (cached.uiLang === 'zh-Hant' ? '收件匣 - Outlook' : 'Inbox - Outlook');
+    const target = cached.tabTitle || (cached.uiLang === 'zh-Hant' ? '收件匣 - 郵件' : 'Inbox - Mail');
     const keepTitle = () => {
       if (document.title !== target) document.title = target;
     };
