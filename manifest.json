@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Threads Classic Outlook",
-  "short_name": "Threads Outlook",
+  "name": "Working with Threads",
+  "short_name": "work threads",
   "version": "1.5.0",
-  "description": "Transforms Threads into a Classic Microsoft 365 Desktop Outlook (Win11 Fluent Light) workspace with Direct Messages and bilingual UI.",
+  "description": "Transforms Threads into a classic desktop mail reading workspace with media blur privacy, keyboard navigation, and bilingual UI.",
   "icons": {
     "16": "assets/icon-16.png",
     "48": "assets/icon-48.png",
@@ -11,7 +11,7 @@
   },
   "action": {
     "default_popup": "popup/popup.html",
-    "default_title": "Threads Classic Outlook",
+    "default_title": "Working with Threads",
     "default_icon": {
       "16": "assets/icon-16.png",
       "48": "assets/icon-48.png",
@@ -19,8 +19,7 @@
     }
   },
   "permissions": [
-    "storage",
-    "tabs"
+    "storage"
   ],
   "host_permissions": [
     "https://www.threads.com/*",
@@ -99,7 +98,7 @@
         "default": "Alt+Shift+O",
         "mac": "MacCtrl+Shift+O"
       },
-      "description": "Toggle Classic Outlook mailbox overlay on Threads tabs"
+      "description": "Toggle Classic Mail workspace overlay on Threads tabs"
     }
   }
 }
