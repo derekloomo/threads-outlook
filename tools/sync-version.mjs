@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PACKAGE_JSON_PATH = path.join(ROOT_DIR, 'package.json');
-const MANIFEST_JSON_PATH = path.join(ROOT_DIR, 'extension', 'manifest.json');
+const MANIFEST_JSON_PATH = path.join(ROOT_DIR, 'manifest.json');
 const EXTENSION_VERSION_RE = /^\d+(\.\d+){0,3}$/;
 
 function isDirectRun(metaUrl) {
@@ -44,10 +44,10 @@ if (isDirectRun(import.meta.url)) {
     const result = syncVersion();
     if (result.changed) {
       console.log(
-        `[sync-version] Updated extension/manifest.json version: ${result.previousVersion} -> ${result.version}`
+        `[sync-version] Updated manifest.json version: ${result.previousVersion} -> ${result.version}`
       );
     } else {
-      console.log(`[sync-version] extension/manifest.json is already at v${result.version}`);
+      console.log(`[sync-version] manifest.json is already at v${result.version}`);
     }
   } catch (err) {
     console.error(`[sync-version] FAILED: ${err?.message || String(err)}`);

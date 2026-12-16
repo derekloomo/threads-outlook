@@ -3,7 +3,7 @@
 [繁體中文](README.md) | **English**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0f6cbd.svg)](LICENSE)
-[![Manifest V3](https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-107c10.svg)](extension/manifest.json)
+[![Manifest V3](https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-107c10.svg)](manifest.json)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D%2022.2-339933.svg)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-424242.svg)](package.json)
 
@@ -93,12 +93,12 @@
 
 - **Sideload from GitHub Releases (Google Chrome / Microsoft Edge)**:
   1. Download the latest `threads-outlook-vX.Y.Z.zip` (or `threads-outlook.zip`) from **GitHub Releases**.
-  2. Unzip it into a **permanent folder that you will not delete or move** (for example, `C:\Extensions\threads-outlook` — deleting or moving that folder prevents the browser from loading the extension after restart). *If installing from source, select the **`extension/`** folder inside the repository (the directory containing `manifest.json`, **not** the repository root).*
+  2. Unzip it into a **permanent folder that you will not delete or move** (for example, `C:\Extensions\threads-outlook` — deleting or moving that folder prevents the browser from loading the extension after restart). *If installing directly from cloned source, select the repository root folder containing `manifest.json` directly.*
   3. Open your browser's Extensions page:
      - **Google Chrome**: navigate to `chrome://extensions/`
      - **Microsoft Edge**: navigate to `edge://extensions/`
   4. Enable **Developer mode** (top-right toggle in Chrome; left sidebar toggle in Edge).
-  5. Click **Load unpacked** and select the unzipped permanent folder (or `extension/` from source).
+  5. Click **Load unpacked** and select the unzipped permanent folder (or the repository root folder containing `manifest.json`).
 - **Chrome Web Store (Placeholder)**: Once published on the Chrome Web Store, you will be able to install directly via **Add to Chrome** without manual sideloading.
 
 ### First-Time Setup
@@ -151,50 +151,48 @@ threads-outlook/
 ├── .gitignore
 ├── tools/
 │   ├── verify.mjs                    # Manifest, parity, syntax, orphan JS, i18n & vm smoke validator
-│   ├── pack.mjs                      # Pure-JS CRC32 + node:zlib ZIP packager
-│   └── sync-version.mjs              # Syncs package.json version into extension/manifest.json
+│   ├── pack.mjs                      # Pure-JS CRC32 + node:zlib ZIP packager (runtime files only)
+│   └── sync-version.mjs              # Syncs package.json version into manifest.json
 ├── dist/                             # Generated release archives (git-ignored)
 │   ├── threads-outlook-v<ver>.zip
 │   └── threads-outlook.zip
-└── extension/                        # Load-unpacked target directory (MV3)
-    ├── README.md                     # Quick-start unpacked guide
-    ├── manifest.json                 # MV3 manifest (strict 20-file DAG load order)
-    ├── assets/                       # Style B icons (Outlook blue envelope × Threads @ emblem)
-    │   ├── icon-16.png
-    │   ├── icon-48.png
-    │   └── icon-128.png
-    ├── app/
-    │   ├── styles.css                # Single Win11 Fluent Light Classic Outlook stylesheet
-    │   ├── preload.js                # document_start anti-flicker cover & title guard
-    │   ├── config.js                 # DEFAULT_CONFIG, pure helpers, TCO.I18N (+ register)
-    │   ├── schema.js                 # Post/sidebar/DM normalizers, poster preservation & DM merge
-    │   ├── core/
-    │   │   ├── icons.js              # TCO.Icons SVG library (Style B titlebar + Threads actions)
-    │   │   ├── dom.js                # TCO.Dom (setHtml, patchKeyedChildren, preserveScroll)
-    │   │   ├── store.js              # TCO.Store state (per-feed buckets, reply isolation, drafts)
-    │   │   └── view-registry.js      # TCO.ViewRegistry view modules & action dispatch
-    │   ├── extractors/
-    │   │   ├── dom-utils.js          # TCO.ExtractUtils DOM helpers, safeParseUrl & cache pruning
-    │   │   ├── feed-adapter.js       # TCO.FeedAdapter incremental parsing, routes & post/reply drivers
-    │   │   ├── dm-adapter.js         # TCO.DmAdapter DM reader, Lexical reply & Unsend
-    │   │   └── index.js              # TCO.Extractor facade (snapshotPage + all action APIs)
-    │   ├── nav/
-    │   │   └── registry.js           # TCO.Nav declarative rail/folder registry & filtering
-    │   ├── views/
-    │   │   ├── video-mirror.js       # TCO.VideoMirror MSE live video state machine
-    │   │   ├── chrome-view.js        # TCO.ChromeView titlebar, ribbon, status, modal, toast
-    │   │   ├── nav-view.js           # TCO.NavView rail & collapsible folder tree
-    │   │   ├── feed-view.js          # 'feed' view module (feeds, keyed replies, compose/reply)
-    │   │   ├── dm-view.js            # 'dm' view module (threads, in-place chat, unsend)
-    │   │   ├── sidebar-view.js       # 'sidebar' view module (Trending & Suggested)
-    │   │   ├── contacts-view.js      # 'contacts' & 'todo' view modules
-    │   │   └── shell.js              # TCO.MailboxView thin orchestrator & route guard
-    │   ├── runtime.js                # TCO.Runtime storage, tab disguise, SPA observers
-    │   └── worker.js                 # MV3 background service worker & global shortcut
-    └── popup/
-        ├── popup.html                # Extension popup markup
-        ├── popup.css                 # Popup Fluent Light styles
-        └── popup.js                  # Popup state sync & tab messaging
+├── manifest.json                     # MV3 manifest at repo root (strict 20-file DAG load order)
+├── assets/                           # Style B icons (Outlook blue envelope × Threads @ emblem)
+│   ├── icon-16.png
+│   ├── icon-48.png
+│   └── icon-128.png
+├── app/
+│   ├── styles.css                    # Single Win11 Fluent Light Classic Outlook stylesheet
+│   ├── preload.js                    # document_start anti-flicker cover & title guard
+│   ├── config.js                     # DEFAULT_CONFIG, pure helpers, TCO.I18N (+ register)
+│   ├── schema.js                     # Post/sidebar/DM normalizers, poster preservation & DM merge
+│   ├── core/
+│   │   ├── icons.js                  # TCO.Icons SVG library (Style B titlebar + Threads actions)
+│   │   ├── dom.js                    # TCO.Dom (setHtml, patchKeyedChildren, preserveScroll)
+│   │   ├── store.js                  # TCO.Store state (per-feed buckets, reply isolation, drafts)
+│   │   └── view-registry.js          # TCO.ViewRegistry view modules & action dispatch
+│   ├── extractors/
+│   │   ├── dom-utils.js              # TCO.ExtractUtils DOM helpers, safeParseUrl & cache pruning
+│   │   ├── feed-adapter.js           # TCO.FeedAdapter incremental parsing, routes & post/reply drivers
+│   │   ├── dm-adapter.js             # TCO.DmAdapter DM reader, Lexical reply & Unsend
+│   │   └── index.js                  # TCO.Extractor facade (snapshotPage + all action APIs)
+│   ├── nav/
+│   │   └── registry.js               # TCO.Nav declarative rail/folder registry & filtering
+│   ├── views/
+│   │   ├── video-mirror.js           # TCO.VideoMirror MSE live video state machine
+│   │   ├── chrome-view.js            # TCO.ChromeView titlebar, ribbon, status, modal, toast
+│   │   ├── nav-view.js               # TCO.NavView rail & collapsible folder tree
+│   │   ├── feed-view.js              # 'feed' view module (feeds, keyed replies, compose/reply)
+│   │   ├── dm-view.js                # 'dm' view module (threads, in-place chat, unsend)
+│   │   ├── sidebar-view.js           # 'sidebar' view module (Trending & Suggested)
+│   │   ├── contacts-view.js          # 'contacts' & 'todo' view modules
+│   │   └── shell.js                  # TCO.MailboxView thin orchestrator & route guard
+│   ├── runtime.js                    # TCO.Runtime storage, tab disguise, SPA observers
+│   └── worker.js                     # MV3 background service worker & global shortcut
+└── popup/
+    ├── popup.html                    # Extension popup markup
+    ├── popup.css                     # Popup Fluent Light styles
+    └── popup.js                      # Popup state sync & tab messaging
 ```
 
 ### Verification & Build Commands
@@ -202,26 +200,26 @@ threads-outlook/
 ```bash
 # 1. Run full automated verification via tools/verify.mjs:
 #    - manifest.json & package.json version parity, asset existence, and `node --check` JS syntax
-#    - Orphan `.js` check under extension/app/
+#    - Orphan `.js` check under app/
 #    - DEFAULT_CONFIG & THREADS_PATTERNS parity across worker.js, config.js, popup.js, manifest.json
 #    - Node `vm` 20-script DAG load-order smoke test
 #    - 100% `en` vs `zh-Hant` key parity check on TCO.I18N
 npm run check
 
-# 2. Run verification and build pure-JS release ZIPs into dist/
+# 2. Run verification and package runtime files (manifest.json, app/, assets/, popup/) into dist/
 #    Outputs: dist/threads-outlook-v<ver>.zip and dist/threads-outlook.zip
 npm run build
 ```
 
 ### Version Bump & Automated GitHub Actions Release
 
-1. Bump and synchronize the version across `package.json` and `extension/manifest.json`:
+1. Bump and synchronize the version across `package.json` and `manifest.json`:
    ```bash
    npm run bump:patch   # or bump:minor / bump:major
    # Or after editing package.json manually:
    npm run sync-version
    ```
-2. Perform the Manual Browser QA checklist (see [`AGENTS.md`](AGENTS.md)) on Chrome/Edge, then commit the release changes and push a matching semver tag `vX.Y.Z` (e.g., `v1.1.0`):
+2. Perform the Manual Browser QA checklist (see [`AGENTS.md`](AGENTS.md)) on Chrome/Edge, then commit the release changes and push a matching semver tag `vX.Y.Z` (e.g., `v1.2.0`):
    ```bash
    git tag vX.Y.Z
    git push origin main --follow-tags
@@ -229,7 +227,7 @@ npm run build
 3. **Automated GitHub Actions Release (`.github/workflows/release.yml`)**:
    - Triggered automatically when pushing any `v*` tag (and also supports manual `workflow_dispatch` runs for build artifact testing).
    - Runs on `ubuntu-latest` with Node.js `22` (`permissions: contents: write`).
-   - Verifies that the pushed tag `vX.Y.Z` matches `package.json` (while `npm run check` verifies `extension/manifest.json` matches `package.json`).
+   - Verifies that the pushed tag `vX.Y.Z` matches `package.json` (while `npm run check` verifies `manifest.json` matches `package.json`).
    - Executes `npm run check` and `npm run build` to produce:
      - `dist/threads-outlook-vX.Y.Z.zip` (versioned release archive)
      - `dist/threads-outlook.zip` (latest unversioned archive)
