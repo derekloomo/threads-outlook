@@ -1438,10 +1438,23 @@ export function verify({ throwOnError = true } = {}) {
       errors.push(
         `manifest.json has invalid version ${JSON.stringify(manifest.version)} (expected 1 to 4 dot-separated integers)`
       );
-    } else if (pkg && typeof pkg.version === 'string' && manifest.version !== pkg.version) {
-      errors.push(
-        `Version mismatch: manifest.json is "${manifest.version}" but package.json is "${pkg.version}"`
-      );
+    } else if (pkg && typeof pkg.version === 'string') {
+      const base = pkg.version.trim();
+      const escapedBase = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const isExact = manifest.version === base;
+      const isDevStamp = new RegExp(`^${escapedBase}\\.[1-9]\\d*$`).test(manifest.version);
+      if (!isExact && !isDevStamp) {
+        errors.push(
+          `Version mismatch: manifest.json is "${manifest.version}" but package.json is "${base}"`
+        );
+      } else if (
+        isDevStamp &&
+        (typeof manifest.version_name !== 'string' || !manifest.version_name.startsWith(`${base}-dev.`))
+      ) {
+        errors.push(
+          `Dev build version "${manifest.version}" requires manifest.version_name starting with "${base}-dev."`
+        );
+      }
     }
 
     if (manifest.icons !== undefined) {
@@ -1572,6 +1585,7 @@ export function verify({ throwOnError = true } = {}) {
   const result = {
     ok: errors.length === 0,
     version: manifest?.version ?? null,
+    versionName: manifest?.version_name ?? null,
     manifest,
     checkedFiles: Array.from(checkedFiles).sort(),
     jsFiles: jsFiles.map((filePath) => normalizePosix(path.relative(EXTENSION_DIR, filePath))),
@@ -1594,7 +1608,7 @@ if (isDirectRun(import.meta.url)) {
   try {
     const result = verify();
     console.log(
-      `[verify] OK — v${result.version} (${result.checkedFiles.length} referenced files verified, ${result.jsFiles.length} JS syntax OK, 0 orphan app JS, config/patterns parity OK, ${result.smokeLoadedCount}-script vm smoke OK, ${result.i18nKeyCount} i18n keys parity OK, ${result.fixtureCases} offline fixtures OK)`
+      `[verify] OK — v${result.versionName || result.version} (${result.checkedFiles.length} referenced files verified, ${result.jsFiles.length} JS syntax OK, 0 orphan app JS, config/patterns parity OK, ${result.smokeLoadedCount}-script vm smoke OK, ${result.i18nKeyCount} i18n keys parity OK, ${result.fixtureCases} offline fixtures OK)`
     );
   } catch (err) {
     console.error('[verify] FAILED:');

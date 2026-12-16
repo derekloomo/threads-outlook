@@ -85,6 +85,7 @@
         `;
       }).join('');
 
+      const buildVer = TCO.getBuildVersion?.() || '';
       TCO.Dom.setHtml(pane, `
         <div class="tco-folder-top">
           <button type="button" class="tco-folder-collapse" data-act="toggle-folders" title="${esc(store.folderCollapsed ? f.expandPane : f.collapsePane)}">
@@ -93,6 +94,7 @@
         </div>
         <div class="tco-folder-tree">
           ${sectionsHtml}
+          ${buildVer ? `<div class="tco-folder-ver" title="Extension build version">v${esc(buildVer)}</div>` : ''}
         </div>
       `);
     }

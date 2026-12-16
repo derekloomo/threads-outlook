@@ -16,6 +16,7 @@
     "check": "node tools/verify.mjs",
     "build": "node tools/pack.mjs",
     "sync-version": "node tools/sync-version.mjs",
+    "bump:dev": "node tools/sync-version.mjs --dev",
     "bump:patch": "npm version patch --no-git-tag-version && node tools/sync-version.mjs",
     "bump:minor": "npm version minor --no-git-tag-version && node tools/sync-version.mjs",
     "bump:major": "npm version major --no-git-tag-version && node tools/sync-version.mjs"

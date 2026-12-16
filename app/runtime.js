@@ -21,6 +21,7 @@
   let origIcons = [];
   let lastHref = location.href;
   let lastPathname = location.pathname;
+  let loggedBootVersion = false;
 
   const hasSyncStorage = () => typeof chrome !== 'undefined' && Boolean(chrome.storage?.sync);
 
@@ -379,6 +380,10 @@
 
   async function boot() {
     try {
+      if (!loggedBootVersion) {
+        loggedBootVersion = true;
+        console.info('[TCO] Loaded', TCO.getBuildVersion?.() || '');
+      }
       config = await readConfig();
       syncPreloadCache();
       if (config.enabled) {

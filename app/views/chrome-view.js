@@ -353,6 +353,7 @@
 
       if (this.helpOpen) {
         const tr = store.t();
+        const buildVer = TCO.getBuildVersion?.() || '';
         slot.innerHTML = `
           <div class="tco-backdrop" data-act="close-modal">
             <div class="tco-dialog">
@@ -371,7 +372,10 @@
                 <span>${esc(tr.enableBetaFeatures)}</span>
                 <span class="tco-beta-badge">${esc(tr.betaBadge)}</span>
               </label>
-              <div style="text-align:right"><button class="tco-btn" data-act="close-modal">${md.gotIt}</button></div>
+              <div class="tco-dialog-foot">
+                <span class="tco-build-ver" title="Extension build version">${buildVer ? `v${esc(buildVer)}` : ''}</span>
+                <button class="tco-btn" data-act="close-modal">${md.gotIt}</button>
+              </div>
             </div>
           </div>
         `;

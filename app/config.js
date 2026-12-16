@@ -4,6 +4,17 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
+  TCO.VERSION = '1.4.0.1';
+  TCO.VERSION_DISPLAY = '1.4.0-dev.1 (1216-1507)';
+
+  TCO.getBuildVersion = () => {
+    try {
+      const m = typeof chrome !== 'undefined' ? chrome.runtime?.getManifest?.() : null;
+      if (m?.version_name) return String(m.version_name);
+      if (m?.version) return String(m.version);
+    } catch (_) {}
+    return String(TCO.VERSION_DISPLAY || TCO.VERSION || '');
+  };
 
   TCO.DEFAULT_CONFIG = {
     enabled: true,
