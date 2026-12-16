@@ -1749,18 +1749,32 @@
       return Promise.resolve({ ok: false, reason: 'unavailable' });
     }
 
+    const pk = String(post?.pk || TCO.Store?.getPost?.(id)?.pk || '');
     const task = fetch(postUrl, { credentials: 'include' })
       .then((resp) => {
-        if (!resp || !resp.ok) return { ok: false, reason: `http-${resp?.status || 0}` };
+        const finalUrl = String(resp?.url || '');
+        if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
+          return { ok: false, reason: 'session_expired' };
+        }
+        if (!resp || !resp.ok) return { ok: false, reason: 'no_replies_found' };
         return resp.text().then((html) => {
           const blocks = extractSjsScriptsFromHtml(html);
-          let parsedCount = 0;
           for (const raw of blocks) {
-            if (!raw || (!raw.includes('thread_items') && !raw.includes(id))) continue;
+            if (
+              !raw ||
+              (
+                !raw.includes(id) &&
+                !(pk && raw.includes(pk)) &&
+                !raw.includes('thread_items') &&
+                !raw.includes('reply_control') &&
+                !raw.includes('text_post_app_info')
+              )
+            ) {
+              continue;
+            }
             try {
               const json = JSON.parse(raw);
               const norm = normalizeRelayPayload(json, id);
-              parsedCount += norm.count;
               if (norm.count) {
                 commitNormalizedToStore(norm, { commitFeed: false });
               }
@@ -1770,12 +1784,12 @@
           if (hit && (hit.mainPost || hit.replies.length > 0)) {
             return { ok: true, mainPost: hit.mainPost, replies: hit.replies };
           }
-          return { ok: false, reason: parsedCount ? 'no-replies' : 'no-thread-items' };
+          return { ok: false, reason: 'no_replies_found' };
         });
       })
       .catch((err) => {
         console.warn('[TCO] fetchPostDetailReplies failed:', err);
-        return { ok: false, reason: 'fetch-error' };
+        return { ok: false, reason: 'no_replies_found' };
       })
       .finally(() => {
         apiFetchInFlight.delete(id);
@@ -1812,6 +1826,12 @@
           body: body.toString()
         })
           .then((resp) => {
+            const finalUrl = String(resp?.url || '');
+            if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
+              const err = new Error('session_expired');
+              err.reason = 'session_expired';
+              throw err;
+            }
             if (!resp || !resp.ok) throw new Error(`HTTP ${resp?.status || 0}`);
             return resp.text();
           })
@@ -1823,12 +1843,11 @@
             commitNormalizedToStore(norm, { commitFeed: false });
             return { ok: true };
           })
-          .catch(() => {
-            if (getPostDetailId() === postId) {
-              loadMoreReplies();
-              return { ok: true, fallback: true };
+          .catch((err) => {
+            if (err?.reason === 'session_expired') {
+              return { ok: false, reason: 'session_expired' };
             }
-            return { ok: false, reason: 'fetch-failed' };
+            return { ok: false, reason: 'no_replies_found' };
           })
           .finally(() => {
             TCO.Store?.setReplyPageLoading?.(postId, false);
@@ -1836,13 +1855,8 @@
       } catch (_) {}
     }
 
-    if (getPostDetailId() === postId) {
-      loadMoreReplies();
-      setTimeout(() => TCO.Store?.setReplyPageLoading?.(postId, false), 900);
-      return Promise.resolve({ ok: true, fallback: true });
-    }
     TCO.Store?.setReplyPageLoading?.(postId, false);
-    return Promise.resolve({ ok: false, reason: 'unavailable' });
+    return Promise.resolve({ ok: false, reason: 'no_replies_found' });
   }
 
   function handleRelayTapMessage(data) {
@@ -2065,45 +2079,9 @@
   }
 
   function openPostDetail(post) {
-    if (!post) return false;
-    const scheduleNavFallback = (targetUrl) => {
-      if (!targetUrl) return;
-      setTimeout(() => {
-        if (getPostDetailId() !== post.id) {
-          location.assign(targetUrl);
-        }
-      }, 250);
-    };
-    const strictPostRe = new RegExp('/@[^/]+/post/' + escapeRegex(post.id) + '/?(?:$|\\?)');
-    const matchesPostId = (a) => {
-      const h = a.getAttribute('href') || '';
-      return strictPostRe.test(h) && !POST_SUBROUTE_RE.test(h);
-    };
-    const node = postNodeIndex.get(post.id);
-    if (node && document.contains(node)) {
-      const ownedLinks = Array.from(node.querySelectorAll('a[href*="/post/"]'))
-        .filter((a) => ownedBy(a, node));
-      const link =
-        ownedLinks.find((a) => matchesPostId(a) && a.querySelector('time'))
-        || ownedLinks.find((a) => matchesPostId(a))
-        || null;
-      if (link) {
-        clickWithoutWindowScroll(link);
-        scheduleNavFallback(buildCleanPostUrl(link.href || post.url, post.author?.username, post.id));
-        return true;
-      }
-    }
-    const liveLinks = Array.from(document.querySelectorAll('a[href*="/post/"]'))
-      .filter((a) => !isForeign(a) && !a.closest('[hidden]') && !a.closest('[role="dialog"], [role="tooltip"]') && matchesPostId(a));
-    const liveLink = liveLinks.find((a) => a.querySelector('time')) || liveLinks[0] || null;
-    if (liveLink) {
-      clickWithoutWindowScroll(liveLink);
-      scheduleNavFallback(buildCleanPostUrl(liveLink.href || post.url, post.author?.username, post.id));
-      return true;
-    }
-    const cleanUrl = buildCleanPostUrl(post.url, post.author?.username, post.id);
-    if (cleanUrl) { location.assign(cleanUrl); return true; }
-    return false;
+    if (!post?.id) return false;
+    fetchPostDetailReplies(post).catch(() => {});
+    return true;
   }
 
   function extractAnchorPath(a) {
@@ -2571,9 +2549,10 @@
   }
 
   function loadMoreReplies() {
+    if (!getPostDetailId()) return false;
     const sx = window.scrollX, sy = window.scrollY;
-    const more = Array.from(document.querySelectorAll('button, [role="button"], a'))
-      .filter((el) => !isForeign(el))
+    const more = Array.from(document.querySelectorAll('button, [role="button"]'))
+      .filter((el) => !isForeign(el) && el.tagName !== 'A' && !el.closest('a[href]'))
       .find((el) => /^(顯示更多回覆|查看其他回覆|View more replies|Show more replies|Load more replies)/i.test((el.innerText || el.textContent || '').trim()));
     if (more) {
       clickWithoutWindowScroll(more);
