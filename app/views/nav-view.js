@@ -13,16 +13,19 @@
       const esc = TCO.escapeHtml;
       const tr = store.t();
       const railDict = tr.rail || {};
-      const buttons = (TCO.Nav.RAIL_ITEMS || []).map((item) => {
-        const active = typeof item.isActive === 'function' ? Boolean(item.isActive(store)) : false;
-        const baseLabel = railDict[item.labelKey] || item.id;
-        const label = item.id === 'dm' ? `${baseLabel} (${tr.betaBadge})` : baseLabel;
-        return `
-          <button type="button" class="tco-rail-btn ${active ? 'active' : ''}" data-act="rail" data-rail="${esc(item.id)}" title="${esc(label)}">
-            ${TCO.Icons.get(item.icon)}
-          </button>
-        `;
-      }).join('');
+      const isDev = Boolean(TCO.isDevBuild?.());
+      const buttons = (TCO.Nav.RAIL_ITEMS || [])
+        .filter((item) => isDev || item.id !== 'dm')
+        .map((item) => {
+          const active = typeof item.isActive === 'function' ? Boolean(item.isActive(store)) : false;
+          const baseLabel = railDict[item.labelKey] || item.id;
+          const label = item.id === 'dm' ? `${baseLabel} (${tr.betaBadge})` : baseLabel;
+          return `
+            <button type="button" class="tco-rail-btn ${active ? 'active' : ''}" data-act="rail" data-rail="${esc(item.id)}" title="${esc(label)}">
+              ${TCO.Icons.get(item.icon)}
+            </button>
+          `;
+        }).join('');
 
       TCO.Dom.setHtml(el, `
         ${buttons}
@@ -40,7 +43,8 @@
       const esc = TCO.escapeHtml;
       const tr = store.t();
       const f = tr.folders || {};
-      const betaEnabled = Boolean(store.config.enableBetaFeatures);
+      const isDev = Boolean(TCO.isDevBuild?.());
+      const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
       const sections = TCO.Nav.FOLDER_SECTIONS || [];
 
       const sectionsHtml = sections.map((sec, idx) => {
@@ -52,7 +56,9 @@
 
         const itemsHtml = collapsed
           ? ''
-          : (sec.items || []).map((item) => {
+          : (sec.items || [])
+              .filter((item) => isDev || (item.id !== 'dm' && item.id !== 'drafts'))
+              .map((item) => {
               const isCompose = item.isOverlay === 'compose';
               const isBetaItem = item.id === 'dm' || isCompose;
               const active = item.isOverlay

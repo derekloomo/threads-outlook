@@ -23,6 +23,10 @@
   let lastHref = location.href;
   let lastPathname = location.pathname;
   let loggedBootVersion = false;
+  let suspendedForMessages = false;
+
+  const isMessagesPath = () => /^\/messages(\/|$)/i.test(location.pathname || '');
+  const shouldSuspendForMessages = () => Boolean(config.enabled && !TCO.isDevBuild?.() && isMessagesPath());
 
   const hasSyncStorage = () => typeof chrome !== 'undefined' && Boolean(chrome.storage?.sync);
 
@@ -143,11 +147,11 @@
   }
 
   function scheduleSync(delayMs = 200) {
-    if (!config.enabled || !view) return;
+    if (!config.enabled || suspendedForMessages || !view) return;
     clearTimeout(pollTimer);
     pollTimer = setTimeout(() => {
       pollTimer = null;
-      if (!config.enabled || !view || !TCO.Extractor) return;
+      if (!config.enabled || suspendedForMessages || !view || !TCO.Extractor) return;
       try {
         view.ingestSnapshot(TCO.Extractor.snapshotPage());
         TCO.VideoMirror?.pauseBackgroundVideos?.(view?.videoMirror?.session?.orig || null);
@@ -184,6 +188,17 @@
         const pathnameChanged = nextPath !== lastPathname;
         lastHref = location.href;
         lastPathname = nextPath;
+
+        if (shouldSuspendForMessages()) {
+          if (!suspendedForMessages) suspendForMessages();
+          return;
+        }
+        if (suspendedForMessages) {
+          suspendedForMessages = false;
+          enable();
+          return;
+        }
+
         if (pathnameChanged) {
           const pageKind = TCO.Extractor?.getPageFeedKind?.() || '';
           const pending = TCO.FeedAdapter?.getPendingFeedTarget?.() || null;
@@ -298,7 +313,27 @@
     TCO.VideoMirror?.pauseBackgroundVideos?.(null);
   }
 
+  function suspendForMessages() {
+    suspendedForMessages = true;
+    document.documentElement.classList.remove('tco-ready', 'tco-boot', 'tco-lang-zh');
+    if (visibilityBound && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      visibilityBound = false;
+    }
+    stopSliceSubscriptions();
+    stopBodyWatch();
+    clearDelayedSyncs();
+    if (view) view.unmount();
+    syncTabIdentity(false);
+  }
+
   function enable() {
+    if (shouldSuspendForMessages()) {
+      suspendForMessages();
+      startHrefWatch();
+      return;
+    }
+    suspendedForMessages = false;
     applyRootClasses(true);
     if (!view) {
       view = new TCO.MailboxView(config);
@@ -323,6 +358,7 @@
   }
 
   function disable() {
+    suspendedForMessages = false;
     document.documentElement.classList.remove('tco-ready', 'tco-boot', 'tco-lang-zh');
     if (visibilityBound && typeof document.removeEventListener === 'function') {
       document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -346,14 +382,17 @@
     syncPreloadCache();
 
     if (config.enabled) {
-      if (!wasOn || !document.documentElement.classList.contains('tco-ready')) {
+      if (shouldSuspendForMessages()) {
+        suspendForMessages();
+        startHrefWatch();
+      } else if (!wasOn || suspendedForMessages || !document.documentElement.classList.contains('tco-ready')) {
         enable();
       } else {
         applyRootClasses(true);
         view?.applyConfig(config);
         syncTabIdentity(true);
       }
-    } else if (wasOn || document.documentElement.classList.contains('tco-ready')) {
+    } else if (wasOn || suspendedForMessages || document.documentElement.classList.contains('tco-ready')) {
       disable();
     }
   }

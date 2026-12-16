@@ -83,7 +83,7 @@
 
   function pullOlderDm(ctx, silent = false) {
     const store = ctx.store;
-    if (!store.config.enableBetaFeatures) {
+    if (!TCO.isBetaActive?.(store.config)) {
       if (!silent) ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
@@ -105,7 +105,7 @@
 
   function sendActiveDm(ctx, btnEl) {
     const store = ctx.store;
-    if (!store.config.enableBetaFeatures) {
+    if (!TCO.isBetaActive?.(store.config)) {
       ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
@@ -154,7 +154,7 @@
 
   function openDmThread(ctx, tid) {
     const store = ctx.store;
-    if (!store.config.enableBetaFeatures) {
+    if (!TCO.isBetaActive?.(store.config)) {
       ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
@@ -188,7 +188,7 @@
 
   function armUnsend(ctx, mid) {
     const store = ctx.store;
-    if (!store.config.enableBetaFeatures) {
+    if (!TCO.isBetaActive?.(store.config)) {
       ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
@@ -215,7 +215,7 @@
 
   function confirmUnsend(ctx, mid) {
     const store = ctx.store;
-    if (!store.config.enableBetaFeatures) {
+    if (!TCO.isBetaActive?.(store.config)) {
       ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
@@ -250,7 +250,7 @@
 
   function refreshDm(ctx, btnEl) {
     const store = ctx.store;
-    if (!store.config.enableBetaFeatures) {
+    if (!TCO.isBetaActive?.(store.config)) {
       ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
@@ -377,7 +377,7 @@
     },
 
     getStatusSummary(ctx) {
-      if (!ctx.store.config.enableBetaFeatures) {
+      if (!TCO.isBetaActive?.(ctx.store.config)) {
         return { items: 0, unread: 0, updating: false };
       }
       const threads = getStoreThreads(ctx.store);
@@ -395,7 +395,7 @@
       const tr = store.t();
       const ls = tr.list;
       const esc = TCO.escapeHtml;
-      const betaEnabled = Boolean(store.config.enableBetaFeatures);
+      const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
 
       if (head) {
         TCO.Dom.setHtml(head, `
@@ -467,7 +467,7 @@
       const esc = TCO.escapeHtml;
       const lang = store.lang();
 
-      if (!store.config.enableBetaFeatures) {
+      if (!TCO.isBetaActive?.(store.config)) {
         const betaFp = `dm:beta-disabled:${lang}`;
         if (lastReadingFp === betaFp && pane.classList.contains('empty') && pane.querySelector('.tco-beta-placeholder')) return;
         lastReadingFp = betaFp;

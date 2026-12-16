@@ -1531,6 +1531,56 @@ function runOfflineFixtureTests(tco, errors) {
     `for_you polluted by BarcelonaLikedPageViewerQuery: ${JSON.stringify(fyStill)}`
   );
 
+  // 16. Boss Key removal + release-vs-dev Beta/DM gating
+  casesRun++;
+  const shellSrc = fs.readFileSync(path.resolve(EXTENSION_DIR, 'app/views/shell.js'), 'utf8');
+  const chromeSrc = fs.readFileSync(path.resolve(EXTENSION_DIR, 'app/views/chrome-view.js'), 'utf8');
+  assert(!/_lastEscAt|bossCleared/.test(shellSrc), 'shell.js must not contain Boss Key state or strings');
+  assert(!/kBoss|Esc × 2/.test(chromeSrc), 'chrome-view.js must not contain Boss Key shortcut');
+
+  const gateStore = new tco.Store({ enableBetaFeatures: true });
+  const navView = new tco.NavView(gateStore);
+  const chromeView = new tco.ChromeView();
+  const makeHtmlSlot = () => ({ innerHTML: '', classList: { toggle() {} } });
+
+  try {
+    tco._forceDevBuild = false;
+    assert(tco.isDevBuild() === false, 'expected isDevBuild() === false in release mode');
+    assert(tco.isBetaActive({ enableBetaFeatures: true }) === false, 'expected isBetaActive() === false in release mode');
+
+    const relRailEl = makeHtmlSlot();
+    const relFolderEl = makeHtmlSlot();
+    const relModalSlot = makeHtmlSlot();
+    navView.renderRail(relRailEl, gateStore);
+    navView.renderFolders(relFolderEl, gateStore);
+    chromeView.openHelp(gateStore, relModalSlot);
+
+    assert(!relRailEl.innerHTML.includes('data-rail="dm"'), 'release rail must omit dm button');
+    assert(!relFolderEl.innerHTML.includes('data-folder="dm"'), 'release folders must omit dm folder');
+    assert(!relFolderEl.innerHTML.includes('data-folder="drafts"'), 'release folders must omit drafts folder');
+    assert(!relModalSlot.innerHTML.includes('data-act="toggle-beta"'), 'release Help modal must omit toggle-beta');
+    assert(!relModalSlot.innerHTML.includes('Esc × 2'), 'Help modal must omit Boss Key shortcut');
+
+    tco._forceDevBuild = true;
+    assert(tco.isDevBuild() === true, 'expected isDevBuild() === true in dev mode');
+    assert(tco.isBetaActive({ enableBetaFeatures: true }) === true, 'expected isBetaActive(true) === true in dev mode');
+    assert(tco.isBetaActive({ enableBetaFeatures: false }) === false, 'expected isBetaActive(false) === false in dev mode');
+
+    const devRailEl = makeHtmlSlot();
+    const devFolderEl = makeHtmlSlot();
+    const devModalSlot = makeHtmlSlot();
+    navView.renderRail(devRailEl, gateStore);
+    navView.renderFolders(devFolderEl, gateStore);
+    chromeView.openHelp(gateStore, devModalSlot);
+
+    assert(devRailEl.innerHTML.includes('data-rail="dm"'), 'dev rail must include dm button');
+    assert(devFolderEl.innerHTML.includes('data-folder="dm"'), 'dev folders must include dm folder');
+    assert(devFolderEl.innerHTML.includes('data-folder="drafts"'), 'dev folders must include drafts folder');
+    assert(devModalSlot.innerHTML.includes('data-act="toggle-beta"'), 'dev Help modal must include toggle-beta');
+  } finally {
+    delete tco._forceDevBuild;
+  }
+
   return casesRun;
 }
 

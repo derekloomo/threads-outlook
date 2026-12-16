@@ -65,7 +65,7 @@
         prof.title = `${name || acct}\n${acct}`;
       }
 
-      const betaEnabled = Boolean(store.config.enableBetaFeatures);
+      const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
       root.querySelectorAll('.tco-qat-btn[data-act="compose-reply"]').forEach((btn) => {
         btn.style.display = betaEnabled ? '' : 'none';
       });
@@ -78,9 +78,14 @@
       const rb = tr.ribbon;
       const sel = store.getSelectedPost();
       const hasSel = Boolean(sel);
-      const betaEnabled = Boolean(store.config.enableBetaFeatures);
-      const canCompose = betaEnabled;
+      const isDev = Boolean(TCO.isDevBuild?.());
+      const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
+      const canCompose = isDev ? betaEnabled : true;
       const canReply = betaEnabled && hasSel;
+      const composeNewTitle = isDev && !betaEnabled ? tr.betaDisabledNotice : rb.newEmail.join(' ');
+      const composeMenuTitle = isDev && !betaEnabled ? tr.betaDisabledNotice : rb.newItems.join(' ');
+      const replyTitle = isDev && !betaEnabled ? tr.betaDisabledNotice : rb.reply;
+      const replyAllTitle = isDev && !betaEnabled ? tr.betaDisabledNotice : rb.replyAll.join(' ');
       const flagged = Boolean(sel && store.flaggedIds.has(sel.id));
       const esc = TCO.escapeHtml;
       const activeTab = store.activeRibbonTab || 'home';
@@ -97,11 +102,11 @@
         <div class="tco-ribbon-card ${store.ribbonCollapsed ? 'collapsed' : ''}">
           <div class="tco-group">
             <div class="tco-group-row">
-              <button class="tco-rbtn" data-act="new-mail" ${canCompose ? '' : 'disabled'} title="${esc(canCompose ? rb.newEmail.join(' ') : tr.betaDisabledNotice)}">
+              <button class="tco-rbtn" data-act="new-mail" ${canCompose ? '' : 'disabled'} title="${esc(composeNewTitle)}">
                 <span class="tco-rbtn-icon">${I.get('newMail')}</span>
                 <span class="tco-rbtn-label"><span>${rb.newEmail[0]}</span><span>${rb.newEmail[1]}</span></span>
               </button>
-              <button class="tco-rbtn" data-act="new-mail-menu" data-dd="1" ${canCompose ? '' : 'disabled'} title="${esc(canCompose ? rb.newItems.join(' ') : tr.betaDisabledNotice)}">
+              <button class="tco-rbtn" data-act="new-mail-menu" data-dd="1" ${canCompose ? '' : 'disabled'} title="${esc(composeMenuTitle)}">
                 <span class="tco-rbtn-icon">${I.get('newItems')}</span>
                 <span class="tco-rbtn-label"><span>${rb.newItems[0]}</span><span class="tco-inline-caret">${rb.newItems[1]} ${I.get('chevDown')}</span></span>
               </button>
@@ -130,11 +135,11 @@
 
           <div class="tco-group">
             <div class="tco-group-row">
-              <button class="tco-rbtn" data-act="compose-reply" data-id="${esc(sel?.id || '')}" ${canReply ? '' : 'disabled'} title="${esc(betaEnabled ? rb.reply : tr.betaDisabledNotice)}">
+              <button class="tco-rbtn" data-act="compose-reply" data-id="${esc(sel?.id || '')}" ${canReply ? '' : 'disabled'} title="${esc(replyTitle)}">
                 <span class="tco-rbtn-icon">${I.get('replyBig')}</span>
                 <span class="tco-rbtn-label"><span>${rb.reply}</span></span>
               </button>
-              <button class="tco-rbtn" data-act="compose-reply" data-id="${esc(sel?.id || '')}" ${canReply ? '' : 'disabled'} title="${esc(betaEnabled ? rb.replyAll.join(' ') : tr.betaDisabledNotice)}">
+              <button class="tco-rbtn" data-act="compose-reply" data-id="${esc(sel?.id || '')}" ${canReply ? '' : 'disabled'} title="${esc(replyAllTitle)}">
                 <span class="tco-rbtn-icon">${I.get('replyAllBig')}</span>
                 <span class="tco-rbtn-label"><span>${rb.replyAll[0]}</span><span>${rb.replyAll[1]}</span></span>
               </button>
@@ -353,6 +358,7 @@
 
       if (this.helpOpen) {
         const tr = store.t();
+        const isDev = Boolean(TCO.isDevBuild?.());
         const buildVer = TCO.getBuildVersion?.() || '';
         slot.innerHTML = `
           <div class="tco-backdrop" data-act="close-modal">
@@ -360,18 +366,21 @@
               <h3>${md.helpTitle}</h3>
               <div class="tco-shortcuts">
                 <div class="tco-shortcut-row"><span>${md.kNav}</span><span class="tco-kbd">↑ / ↓ / J / K</span></div>
-                <div class="tco-shortcut-row"><span>${md.kReply}</span><span class="tco-kbd">R</span></div>
-                <div class="tco-shortcut-row"><span>${md.kNew}</span><span class="tco-kbd">N</span></div>
+                ${isDev ? `
+                  <div class="tco-shortcut-row"><span>${md.kReply}</span><span class="tco-kbd">R</span></div>
+                  <div class="tco-shortcut-row"><span>${md.kNew}</span><span class="tco-kbd">N</span></div>
+                ` : ''}
                 <div class="tco-shortcut-row"><span>${md.kSpace}</span><span class="tco-kbd">Space</span></div>
-                <div class="tco-shortcut-row"><span>${md.kBoss}</span><span class="tco-kbd">Esc × 2</span></div>
                 <div class="tco-shortcut-row"><span>${md.kLight}</span><span class="tco-kbd">← / →</span></div>
                 <div class="tco-shortcut-row"><span>${md.kToggle}</span><span class="tco-kbd">Alt + Shift + O</span></div>
               </div>
-              <label class="tco-beta-setting">
-                <input type="checkbox" data-act="toggle-beta" ${store.config.enableBetaFeatures ? 'checked' : ''} />
-                <span>${esc(tr.enableBetaFeatures)}</span>
-                <span class="tco-beta-badge">${esc(tr.betaBadge)}</span>
-              </label>
+              ${isDev ? `
+                <label class="tco-beta-setting">
+                  <input type="checkbox" data-act="toggle-beta" ${store.config.enableBetaFeatures ? 'checked' : ''} />
+                  <span>${esc(tr.enableBetaFeatures)}</span>
+                  <span class="tco-beta-badge">${esc(tr.betaBadge)}</span>
+                </label>
+              ` : ''}
               <div class="tco-dialog-foot">
                 <span class="tco-build-ver" title="Extension build version">${buildVer ? `v${esc(buildVer)}` : ''}</span>
                 <button class="tco-btn" data-act="close-modal">${md.gotIt}</button>

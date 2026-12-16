@@ -17,7 +17,6 @@
 
       this.root = null;
       this._pendingNav = null;
-      this._lastEscAt = 0;
 
       this._onKeydown = this.handleKeydown.bind(this);
       this._onDocClick = this.handleDocClick.bind(this);
@@ -81,7 +80,9 @@
 
     syncInitialRoute() {
       const kind = TCO.Extractor?.getPageFeedKind?.() || '';
+      const isDev = Boolean(TCO.isDevBuild?.());
       if (kind === 'dm') {
+        if (!isDev) return;
         this.store.rail = 'mail';
         this.store.folder = 'dm';
       } else if (FEED_KINDS.has(kind)) {
@@ -188,30 +189,6 @@
 
       if (e.key === 'Escape') {
         if (document.fullscreenElement) return;
-        const now = Date.now();
-        const isDouble = now - this._lastEscAt <= 450;
-        this._lastEscAt = now;
-
-        if (isDouble) {
-          e.preventDefault();
-          e.stopPropagation();
-          this._lastEscAt = 0;
-          this.chromeView.closeModal(this.store, modalSlot);
-          this.chromeView.closeMenu(menuSlot);
-          this.videoMirror.stop();
-          TCO.FeedView?.cancelReadTimer?.();
-          this.store.readingOverlay = null;
-          this.store.selectedId = null;
-          this.store.hasUserSelectedPost = false;
-          this.store.clearUnlockedMedia?.();
-          this.store.revealedIds.clear();
-          try { document.activeElement?.blur?.(); } catch (_) {}
-          TCO.FeedView?.resetReadingCache?.();
-          this.renderAll();
-          this.toast(this.store.t().status.bossCleared);
-          return;
-        }
-
         if (this.chromeView.lightbox || this.chromeView.helpOpen) {
           e.preventDefault();
           e.stopPropagation();
@@ -256,8 +233,12 @@
         }
       }
 
+      const isDev = Boolean(TCO.isDevBuild?.());
+      const betaActive = Boolean(TCO.isBetaActive?.(this.store.config));
+
       if (e.key === 'r' || e.key === 'R') {
-        if (!this.store.config.enableBetaFeatures) {
+        if (!isDev) return;
+        if (!betaActive) {
           e.preventDefault();
           e.stopPropagation();
           this.toast(this.store.t().betaDisabledNotice);
@@ -274,7 +255,12 @@
       if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
         e.stopPropagation();
-        if (!this.store.config.enableBetaFeatures) {
+        if (!isDev) {
+          TCO.Runtime?.setEnabled?.(false);
+          setTimeout(() => TCO.Extractor?.openNativeComposer?.(), 200);
+          return;
+        }
+        if (!betaActive) {
           this.toast(this.store.t().betaDisabledNotice);
           return;
         }
@@ -320,8 +306,11 @@
       if (!desc) return;
 
       const store = this.store;
+      const isDev = Boolean(TCO.isDevBuild?.());
+      const betaActive = Boolean(TCO.isBetaActive?.(store.config));
       if (desc.isOverlay === 'compose') {
-        if (!store.config.enableBetaFeatures) {
+        if (!isDev) return;
+        if (!betaActive) {
           this.toast(store.t().betaDisabledNotice);
           return;
         }
@@ -332,6 +321,8 @@
         this.render(['folders', 'reading']);
         return;
       }
+
+      if (desc.id === 'dm' && !isDev) return;
 
       this.leaveActiveView();
       TCO.FeedView?.cancelReadTimer?.();
@@ -347,7 +338,8 @@
       const gen = store.nextNavGen();
 
       if (desc.id === 'dm') {
-        if (!store.config.enableBetaFeatures) {
+        if (!isDev) return;
+        if (!betaActive) {
           this._pendingNav = null;
           store.dmBusy = false;
           this.renderAll();
@@ -436,6 +428,7 @@
       }
 
       if (snap.pageType === 'dm') {
+        if (!TCO.isDevBuild?.()) return;
         const dmView = TCO.ViewRegistry.get('dm');
         let res = { listDirty: false, readingDirty: false };
         try {
@@ -497,6 +490,8 @@
       const tr = store.t();
       const ctx = this.buildCtx();
       const modalSlot = this.root?.querySelector('#tco-modal');
+      const isDev = Boolean(TCO.isDevBuild?.());
+      const betaActive = Boolean(TCO.isBetaActive?.(store.config));
 
       switch (act) {
         case 'rail': {
@@ -509,6 +504,7 @@
             return;
           }
           if (target === 'dm') {
+            if (!isDev) return;
             this.navigateToFolder('dm');
             return;
           }
@@ -566,7 +562,8 @@
           return;
 
         case 'compose-reply': {
-          if (!store.config.enableBetaFeatures) {
+          if (!isDev) return;
+          if (!betaActive) {
             this.toast(tr.betaDisabledNotice);
             return;
           }
@@ -585,7 +582,12 @@
         }
 
         case 'new-mail':
-          if (!store.config.enableBetaFeatures) {
+          if (!isDev) {
+            TCO.Runtime?.setEnabled?.(false);
+            setTimeout(() => TCO.Extractor?.openNativeComposer?.(), 200);
+            return;
+          }
+          if (!betaActive) {
             this.toast(tr.betaDisabledNotice);
             return;
           }
@@ -618,7 +620,8 @@
           return;
 
         case 'send-compose':
-          if (!store.config.enableBetaFeatures) {
+          if (!isDev) return;
+          if (!betaActive) {
             this.toast(tr.betaDisabledNotice);
             return;
           }
@@ -634,7 +637,12 @@
           return;
 
         case 'new-mail-menu':
-          if (!store.config.enableBetaFeatures) {
+          if (!isDev) {
+            TCO.Runtime?.setEnabled?.(false);
+            setTimeout(() => TCO.Extractor?.openNativeComposer?.(), 200);
+            return;
+          }
+          if (!betaActive) {
             this.toast(tr.betaDisabledNotice);
             return;
           }
@@ -716,8 +724,8 @@
           ]);
           return;
 
-        case 'menu-view':
-          this.openMenu(el, [
+        case 'menu-view': {
+          const viewItems = [
             {
               label: `${store.config.blurMedia ? '✓ ' : ''}${tr.menus.optBlur}`,
               run: () => TCO.Runtime?.setOption?.('blurMedia', !store.config.blurMedia)
@@ -729,22 +737,27 @@
             {
               label: `${store.config.blankReadingOnStart !== false ? '✓ ' : ''}${tr.menus.optBlankStart}`,
               run: () => TCO.Runtime?.setOption?.('blankReadingOnStart', !(store.config.blankReadingOnStart !== false))
-            },
-            {
+            }
+          ];
+          if (isDev) {
+            viewItems.push({
               label: `${store.config.enableBetaFeatures ? '✓ ' : ''}${tr.menus.optBeta} [${tr.betaBadge}]`,
               run: () => TCO.Runtime?.setOption?.('enableBetaFeatures', !store.config.enableBetaFeatures)
-            },
-            {
-              label: `${store.folderCollapsed ? '' : '✓ '}${tr.menus.optFolders}`,
-              run: () => {
-                store.folderCollapsed = !store.folderCollapsed;
-                this.render(['folders']);
-              }
+            });
+          }
+          viewItems.push({
+            label: `${store.folderCollapsed ? '' : '✓ '}${tr.menus.optFolders}`,
+            run: () => {
+              store.folderCollapsed = !store.folderCollapsed;
+              this.render(['folders']);
             }
-          ]);
+          });
+          this.openMenu(el, viewItems);
           return;
+        }
 
         case 'toggle-beta': {
+          if (!isDev) return;
           const nextBeta = !store.config.enableBetaFeatures;
           if (!nextBeta && store.readingOverlay === 'compose') {
             store.readingOverlay = null;
@@ -754,6 +767,7 @@
         }
 
         case 'enable-beta':
+          if (!isDev) return;
           TCO.Runtime?.setOption?.('enableBetaFeatures', true);
           if (store.folder === 'dm') {
             this.navigateToFolder('dm');
