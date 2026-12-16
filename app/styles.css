@@ -1163,6 +1163,7 @@ html.tco-ready::before {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   padding: 12px 20px 24px;
 }
 
@@ -1270,6 +1271,10 @@ html.tco-ready::before {
 .tco-pill-btn svg {
   flex-shrink: 0;
   display: block;
+}
+
+.tco-pill-btn span {
+  font-variant-numeric: tabular-nums;
 }
 
 .tco-pill-btn:hover {

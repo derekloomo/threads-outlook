@@ -1173,8 +1173,8 @@
     if (!node || !document.contains(node)) return { ok: false };
     const acts = readActions(node);
     const btn = kind === 'like' ? acts.likeBtn : kind === 'repost' ? acts.repostBtn : acts.replyBtn;
-    if (!btn) return { ok: false };
-    btn.click();
+    if (!btn || !ownedBy(btn, node)) return { ok: false };
+    clickWithoutWindowScroll(btn);
     return { ok: true };
   }
 

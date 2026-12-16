@@ -245,6 +245,40 @@
       return removed;
     }
 
+    mergeDetailReplies(mainId, incoming) {
+      const prevReplies = this.repliesById.get(mainId) || [];
+      const merged = prevReplies.slice();
+      const indexById = new Map();
+      merged.forEach((r, idx) => {
+        if (r?.id) indexById.set(r.id, idx);
+      });
+
+      let changed = false;
+      for (const raw of incoming || []) {
+        if (!raw?.id) continue;
+        if (indexById.has(raw.id)) {
+          const idx = indexById.get(raw.id);
+          const prev = merged[idx];
+          const next = TCO.Schema?.preserveVideoPosters
+            ? TCO.Schema.preserveVideoPosters(prev, raw)
+            : raw;
+          const itemChanged = TCO.Schema?.hasPostChanged
+            ? TCO.Schema.hasPostChanged(prev, next)
+            : prev !== next;
+          if (itemChanged) {
+            merged[idx] = next;
+            changed = true;
+          }
+        } else {
+          indexById.set(raw.id, merged.length);
+          merged.push(raw);
+          changed = true;
+        }
+      }
+
+      return { replies: merged, changed };
+    }
+
     ingestFeed(feedKind, posts) {
       const kind = Object.prototype.hasOwnProperty.call(this.feeds, feedKind) ? feedKind : 'for_you';
       const bucket = this.feeds[kind];
