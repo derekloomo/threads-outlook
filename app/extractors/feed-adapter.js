@@ -348,7 +348,7 @@
     return null;
   }
 
-  function ingestParsedBatch(batch, { commitFeed = true, detailId = '' } = {}) {
+  function ingestParsedBatch(batch, { commitFeed = true, append = true, detailId = '' } = {}) {
     if (!batch || !batch.entities) return 0;
     const count =
       Object.keys(batch.entities.posts || {}).length +
@@ -360,7 +360,7 @@
     if (detailId) {
       cacheDetailRepliesFromBatch(batch, detailId);
     }
-    TCO.Store?.ingestBatch?.(batch, { commitFeed, append: true });
+    TCO.Store?.ingestBatch?.(batch, { commitFeed, append });
     return count;
   }
 
@@ -375,6 +375,66 @@
       if (m[2]) texts.push(m[2]);
     }
     return texts;
+  }
+
+  let likedHtmlInFlight = null;
+
+  function fetchLikedFeedFromHtml() {
+    if (likedHtmlInFlight) return likedHtmlInFlight;
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false });
+
+    const likedUrl = `${getBaseOrigin()}/liked`;
+    const task = fetch(likedUrl, {
+      credentials: 'include',
+      headers: { Accept: 'text/html,application/xhtml+xml' }
+    })
+      .then((resp) => {
+        const finalUrl = String(resp?.url || '');
+        if (/\/login(?:\/|\?|$)/i.test(finalUrl) || !resp || !resp.ok) {
+          return { ok: false };
+        }
+        return resp.text().then((html) => {
+          const blocks = extractSjsScriptsFromHtml(html);
+          let firstCommit = true;
+          let totalLiked = 0;
+          for (const raw of blocks) {
+            if (!raw) continue;
+            if (
+              raw.includes('BarcelonaRightPanel') ||
+              raw.includes('BarcelonaLoggedOutRelatedPosts') ||
+              raw.includes('SuggestedUsers')
+            ) {
+              continue;
+            }
+            try {
+              const json = JSON.parse(raw);
+              const batch = TCO.RelayParser?.normalizeRelayPayload?.(
+                json,
+                { source: 'liked_sjs', friendlyName: 'BarcelonaLikedPageViewerQuery' },
+                { feedKey: 'liked', pathname: '/liked', source: 'liked_sjs' }
+              );
+              const likedLen = batch?.collections?.feedsByKey?.liked?.length || 0;
+              if (likedLen > 0) {
+                ingestParsedBatch(batch, { commitFeed: true, append: !firstCommit });
+                firstCommit = false;
+                totalLiked += likedLen;
+              }
+            } catch (_) {}
+          }
+          if (totalLiked > 0) {
+            TCO.Runtime?.resync?.();
+            return { ok: true, count: totalLiked };
+          }
+          return { ok: false, count: 0 };
+        });
+      })
+      .catch(() => ({ ok: false }))
+      .finally(() => {
+        likedHtmlInFlight = null;
+      });
+
+    likedHtmlInFlight = task;
+    return task;
   }
 
   function extractPreloaderQueryFromHtml(html, blocks) {
@@ -921,24 +981,28 @@
       const detailId = getPostDetailId() || '';
       const isSearchPage = /^\/search(\/|$)/i.test(location.pathname);
       const isLikedQuery = /BarcelonaLikedPageViewerQuery|LikedPageViewer/i.test(fname);
+      const isSidebarNoise = /RightPanel|Suggested|LoggedOutRelated/i.test(fname);
       const isLikedRoute = /^\/liked(\/|$)/i.test(location.pathname || '');
       const freshPendingKey = pendingFeedTarget && (Date.now() - pendingFeedTarget.ts <= PENDING_FEED_TTL_MS)
         ? pendingFeedTarget.key
         : '';
-      const hasExplicitTabName = /Liked|BarcelonaLikedPageViewerQuery|LikedPageViewer|Saved|Following|Search|ForYou|Profile|UserPosts/i.test(fname);
+      const hasExplicitTabName = /Liked|BarcelonaLikedPageViewerQuery|LikedPageViewer|Saved|Following|Search|ForYou|Profile|UserPosts|RightPanel|Suggested|LoggedOutRelated/i.test(fname);
       const opts = {
         focalPostId: detailId,
         source: 'relay',
         pathname: location.pathname
       };
-      if (isLikedQuery || (isLikedRoute && freshPendingKey === 'liked')) {
+      if (isLikedQuery) {
         opts.feedKey = 'liked';
       } else if (freshPendingKey && !hasExplicitTabName) {
         opts.feedKey = freshPendingKey;
       }
       const batch = TCO.RelayParser.normalizeRelayPayload(payload, meta, opts);
+      const shouldCommit = !isSidebarNoise && !(isLikedRoute && !isLikedQuery && hasExplicitTabName) && (
+        isOnHomeFeed() || isSearchPage || Boolean(freshPendingKey) || isLikedQuery
+      );
       ingestParsedBatch(batch, {
-        commitFeed: isOnHomeFeed() || isSearchPage || Boolean(freshPendingKey) || isLikedQuery,
+        commitFeed: shouldCommit,
         detailId
       });
     }
@@ -1200,6 +1264,7 @@
       const via = isVisibleControl(bestAnchor) ? 'direct' : 'drawer-anchor';
       clickWithoutWindowScroll(bestAnchor);
       restoreQuietFocus();
+      if (canonicalKind === 'liked') fetchLikedFeedFromHtml().catch(() => {});
       return { ok: true, via };
     }
 
@@ -1213,6 +1278,7 @@
     if (tabPick) {
       clickWithoutWindowScroll(tabPick);
       restoreQuietFocus();
+      if (canonicalKind === 'liked') fetchLikedFeedFromHtml().catch(() => {});
       return { ok: true, via: 'direct' };
     }
 
@@ -1274,6 +1340,7 @@
         if (hit) {
           clickWithoutWindowScroll(hit);
           restoreQuietFocus();
+          if (canonicalKind === 'liked') fetchLikedFeedFromHtml().catch(() => {});
           return { ok: true, via: 'menu-sim' };
         }
         if (attempt < 12) await waitMs(50);
@@ -1283,6 +1350,9 @@
       }
     }
 
+    if (canonicalKind === 'liked' && /^\/liked(\/|$)/i.test(location.pathname || '')) {
+      fetchLikedFeedFromHtml().catch(() => {});
+    }
     console.debug('[TCO][nav]', { kind: canonicalKind, ok: false, triggersTried });
     restoreQuietFocus();
     return { ok: false, reason: 'not_found', triggersTried };
