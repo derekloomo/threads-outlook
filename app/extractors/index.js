@@ -28,6 +28,7 @@
     getDmThreadId: Dm.getDmThreadId,
     triggerPostAction: Feed.triggerPostAction,
     fetchPostDetailReplies: Feed.fetchPostDetailReplies,
+    fetchMorePostReplies: Feed.fetchMorePostReplies,
     openPostDetail: Feed.openPostDetail,
     navigateFeed: Feed.navigateFeed,
     navigateHome: Feed.navigateHome,

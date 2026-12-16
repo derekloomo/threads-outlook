@@ -52,6 +52,7 @@
     const post = store.getPost(store.selectedId);
     if (!post) return '';
     const replies = store.getReplies(post.id);
+    const pageInfo = store.getReplyPageInfo?.(post.id);
     const replySig = replies
       .map((r) => [r.id, r.content?.text || '', r.metrics?.likesLabel || '', r.viewerState?.isLiked ? '1' : '0'].join(':'))
       .join('|');
@@ -63,6 +64,9 @@
       post.viewerState?.isLiked ? '1' : '0',
       store.loadingReplyId || '',
       store.repliesOpenIds.has(post.id) ? '1' : '0',
+      pageInfo?.hasNextPage ? '1' : '0',
+      pageInfo?.endCursor || '',
+      pageInfo?.loadingMore ? '1' : '0',
       replySig
     ].join('§');
   }
@@ -1002,7 +1006,21 @@
       }];
     } else {
       const nextKeys = new Set();
-      const fpParts = [post.id, lang, revealed ? '1' : '0', store.config.hoverPeek ? '1' : '0', rd.loadMoreReplies];
+      const pageInfo = store.getReplyPageInfo?.(post.id);
+      const hasCursorMore = Boolean(pageInfo?.hasNextPage && pageInfo?.endCursor);
+      const isLoadingMoreReplies = Boolean(pageInfo?.loadingMore);
+      const onNativeDetail = TCO.Extractor?.getPostDetailId?.() === post.id;
+      const fpParts = [
+        post.id,
+        lang,
+        revealed ? '1' : '0',
+        store.config.hoverPeek ? '1' : '0',
+        rd.loadMoreReplies,
+        hasCursorMore ? '1' : '0',
+        isLoadingMoreReplies ? '1' : '0',
+        pageInfo?.endCursor || '',
+        onNativeDetail ? '1' : '0'
+      ];
       items = replies.map((r) => {
         const rFp = computeReplyFp(r, revealed, store, lang);
         fpParts.push(rFp);
@@ -1020,10 +1038,18 @@
       for (const key of replyRenderCache.keys()) {
         if (!nextKeys.has(key)) replyRenderCache.delete(key);
       }
-      items.push({
-        key: '__more__',
-        html: `<div style="text-align:center;padding:6px 0"><button type="button" class="tco-btn" data-act="more-replies">${rd.loadMoreReplies}</button></div>`
-      });
+      if (hasCursorMore) {
+        const moreLabel = isLoadingMoreReplies ? rd.loadingMoreReplies : rd.loadMoreReplies;
+        items.push({
+          key: '__more__',
+          html: `<div style="text-align:center;padding:6px 0"><button type="button" class="tco-btn" data-act="load-more-replies" data-action="load-more-replies" data-id="${esc(post.id)}" ${isLoadingMoreReplies ? 'disabled' : ''}>${esc(moreLabel)}</button></div>`
+        });
+      } else if (onNativeDetail) {
+        items.push({
+          key: '__more__',
+          html: `<div style="text-align:center;padding:6px 0"><button type="button" class="tco-btn" data-act="more-replies">${rd.loadMoreReplies}</button></div>`
+        });
+      }
       repliesFp = fpParts.join('\n');
     }
 
@@ -1681,6 +1707,36 @@
             preserveReadingScroll(ctx, store.selectedId, () => { TCO.Extractor?.openPostDetail?.(obj); });
           }
         }
+      },
+
+      'load-more-replies'(ctx, el, e) {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        const store = ctx.store;
+        const postId = el.dataset.id || store.selectedId;
+        if (!postId) return;
+        const rd = store.t().reading;
+        const scroller = ctx.root?.querySelector('.tco-reading-scroll');
+        const savedTop = scroller ? scroller.scrollTop : 0;
+        TCO.Dom?.flashButtonState?.(el, rd.loadingMoreReplies, {
+          sticky: true,
+          disabled: true,
+          variant: 'pending'
+        });
+        Promise.resolve(TCO.Extractor?.fetchMorePostReplies?.(postId))
+          .finally(() => {
+            if (el?.isConnected) {
+              TCO.Dom?.restoreButtonState?.(el);
+            }
+            if (scroller && scroller.isConnected && store.selectedId === postId) {
+              scroller.scrollTop = savedTop;
+              requestAnimationFrame(() => {
+                if (scroller.isConnected && store.selectedId === postId) {
+                  scroller.scrollTop = savedTop;
+                }
+              });
+            }
+          });
       },
 
       'more-replies'(ctx) {

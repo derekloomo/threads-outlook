@@ -76,7 +76,8 @@
       };
       this.collections = {
         feedIds: [],
-        repliesByPostId: Object.create(null)
+        repliesByPostId: Object.create(null),
+        replyPageInfoByPostId: Object.create(null)
       };
       this.pending = {
         likes: Object.create(null),
@@ -466,7 +467,7 @@
       return { changed, feedKind: kind };
     }
 
-    commitReplies(parentId, orderedReplyIds, { merge = true } = {}) {
+    commitReplies(parentId, orderedReplyIds, { merge = true, pageInfo = null } = {}) {
       if (!parentId) return { changed: false, replies: [] };
       const pid = String(parentId);
       const seen = new Set();
@@ -507,6 +508,25 @@
 
       this.collections.repliesByPostId[pid] = nextIds;
 
+      let pageInfoChanged = false;
+      if (pageInfo && typeof pageInfo === 'object') {
+        const prevPage = this.collections.replyPageInfoByPostId[pid];
+        const nextPage = {
+          endCursor: pageInfo.endCursor ? String(pageInfo.endCursor) : '',
+          hasNextPage: Boolean(pageInfo.hasNextPage && pageInfo.endCursor),
+          loadingMore: false
+        };
+        if (
+          !prevPage ||
+          prevPage.endCursor !== nextPage.endCursor ||
+          prevPage.hasNextPage !== nextPage.hasNextPage ||
+          prevPage.loadingMore !== false
+        ) {
+          this.collections.replyPageInfoByPostId[pid] = nextPage;
+          pageInfoChanged = true;
+        }
+      }
+
       const now = Date.now();
       for (const [tempId, pendingItem] of Object.entries(this.pending.replies)) {
         if (!pendingItem || pendingItem.expiresAt <= now || (pendingItem.parentId === pid && nextResolved.length > prevResolved.length)) {
@@ -514,21 +534,70 @@
         }
       }
 
-      if (changed || !this.repliesById.has(pid)) {
+      if (changed || pageInfoChanged || !this.repliesById.has(pid)) {
         this.repliesById.set(pid, nextResolved);
         if (this.ui.selectedId === pid) {
           this.detailReplies = nextResolved;
         }
-        if (changed) this.notifySlices(['reading']);
+        if (changed || pageInfoChanged) this.notifySlices(['reading']);
       }
 
-      return { changed, replies: nextResolved };
+      return { changed: Boolean(changed || pageInfoChanged), replies: nextResolved };
+    }
+
+    getReplyPageInfo(postId) {
+      if (!postId) return null;
+      return this.collections.replyPageInfoByPostId[String(postId)] || null;
+    }
+
+    setReplyPageLoading(postId, loadingMore) {
+      if (!postId) return;
+      const pid = String(postId);
+      const prev = this.collections.replyPageInfoByPostId[pid] || {
+        endCursor: '',
+        hasNextPage: false,
+        loadingMore: false
+      };
+      const flag = Boolean(loadingMore);
+      if (prev.loadingMore === flag) return;
+      this.collections.replyPageInfoByPostId[pid] = {
+        ...prev,
+        loadingMore: flag
+      };
+      this.notifySlices(['reading']);
+    }
+
+    _patchPostEverywhere(id, patchFn) {
+      if (!id || typeof patchFn !== 'function') return;
+      const sid = String(id);
+      if (this.entities.posts[sid]) {
+        this.entities.posts[sid] = patchFn(this.entities.posts[sid]);
+      }
+      if (this.postsById.has(sid)) {
+        this.postsById.set(sid, patchFn(this.postsById.get(sid)));
+      }
+      if (this.detailPost?.id === sid) {
+        this.detailPost = patchFn(this.detailPost);
+      }
+      for (const [k, list] of this.repliesById.entries()) {
+        if (!Array.isArray(list) || !list.some((r) => r?.id === sid)) continue;
+        const patched = list.map((r) => (r?.id === sid ? patchFn(r) : r));
+        this.repliesById.set(k, patched);
+        if (k === this.ui.selectedId) this.detailReplies = patched;
+      }
+      if (Array.isArray(this.detailReplies) && this.detailReplies.some((r) => r?.id === sid)) {
+        this.detailReplies = this.detailReplies.map((r) => (r?.id === sid ? patchFn(r) : r));
+      }
     }
 
     applyOptimisticLike(postId, liked, likes, ttlMs = 4500, likesLabel = null) {
       if (!postId) return null;
       const id = String(postId);
       const target = this.getPost(id) || this.findPostById(id);
+      const existingPending = this.pending.likes[id];
+      const prevLiked = existingPending ? existingPending.prevLiked : Boolean(target?.viewerState?.isLiked);
+      const prevLikes = existingPending ? existingPending.prevLikes : Number(target?.metrics?.likes || 0);
+      const prevLikesLabel = existingPending ? existingPending.prevLikesLabel : String(target?.metrics?.likesLabel || '');
       const nextLiked = Boolean(liked);
       const nextLikes = Math.max(0, Number(likes) || 0);
       let nextLabel = likesLabel !== null && likesLabel !== undefined ? String(likesLabel) : '';
@@ -542,35 +611,106 @@
       }
 
       this.pending.likes[id] = {
+        prevLiked,
+        prevLikes,
+        prevLikesLabel,
         liked: nextLiked,
         likes: nextLikes,
         likesLabel: nextLabel,
         expiresAt: Date.now() + ttlMs
       };
 
-      const patchOne = (p) => this.applyPendingLikeToPost(p);
-
-      if (this.entities.posts[id]) {
-        this.entities.posts[id] = patchOne(this.entities.posts[id]);
-      }
-      if (this.postsById.has(id)) {
-        this.postsById.set(id, patchOne(this.postsById.get(id)));
-      }
-      if (this.detailPost?.id === id) {
-        this.detailPost = patchOne(this.detailPost);
-      }
-      for (const [k, list] of this.repliesById.entries()) {
-        if (!Array.isArray(list) || !list.some((r) => r?.id === id)) continue;
-        const patched = list.map((r) => (r?.id === id ? patchOne(r) : r));
-        this.repliesById.set(k, patched);
-        if (k === this.ui.selectedId) this.detailReplies = patched;
-      }
-      if (Array.isArray(this.detailReplies) && this.detailReplies.some((r) => r?.id === id)) {
-        this.detailReplies = this.detailReplies.map((r) => (r?.id === id ? patchOne(r) : r));
-      }
-
+      this._patchPostEverywhere(id, (p) => this.applyPendingLikeToPost(p));
       this.notifySlices(['feed', 'reading']);
       return this.getPost(id) || this.findPostById(id);
+    }
+
+    reconcileLikeMutation(postId, { ok, liked, likes, likesLabel } = {}) {
+      if (!postId) return { rolledBack: false };
+      const id = String(postId);
+      const lock = this.pending.likes[id];
+      delete this.pending.likes[id];
+
+      if (!ok) {
+        if (!lock) return { rolledBack: false };
+        this._patchPostEverywhere(id, (p) => ({
+          ...p,
+          viewerState: { ...p.viewerState, isLiked: lock.prevLiked },
+          metrics: { ...p.metrics, likes: lock.prevLikes, likesLabel: lock.prevLikesLabel }
+        }));
+        this.notifySlices(['feed', 'reading']);
+        return { rolledBack: true };
+      }
+
+      if (liked !== undefined || likes !== undefined || likesLabel !== undefined) {
+        this._patchPostEverywhere(id, (p) => {
+          const nextLiked = liked !== undefined ? Boolean(liked) : Boolean(p.viewerState?.isLiked);
+          const nextLikes = likes !== undefined ? Math.max(0, Number(likes) || 0) : Number(p.metrics?.likes || 0);
+          const nextLbl = likesLabel !== undefined ? String(likesLabel) : String(p.metrics?.likesLabel || '');
+          return {
+            ...p,
+            viewerState: { ...p.viewerState, isLiked: nextLiked },
+            metrics: { ...p.metrics, likes: nextLikes, likesLabel: nextLbl }
+          };
+        });
+      }
+      this.notifySlices(['feed', 'reading']);
+      return { rolledBack: false };
+    }
+
+    reconcileReplyMutation(parentId, realReplyPost, { ok } = {}) {
+      if (!parentId) return { rolledBack: false };
+      const pid = String(parentId);
+      const tempIds = [];
+      for (const [tempId, pendingItem] of Object.entries(this.pending.replies)) {
+        if (pendingItem && pendingItem.parentId === pid) {
+          tempIds.push(tempId);
+        }
+      }
+
+      if (!ok) {
+        for (const tid of tempIds) {
+          delete this.pending.replies[tid];
+        }
+        const curIds = Array.isArray(this.collections.repliesByPostId[pid]) ? this.collections.repliesByPostId[pid] : [];
+        const tempSet = new Set(tempIds);
+        const filteredIds = curIds.filter((id) => !tempSet.has(id));
+        const removed = curIds.length - filteredIds.length;
+        if (removed > 0) {
+          this.collections.repliesByPostId[pid] = filteredIds;
+          const resolved = filteredIds.map((id) => this.resolvePost(id)).filter(Boolean);
+          this.repliesById.set(pid, resolved);
+          if (this.ui.selectedId === pid) this.detailReplies = resolved;
+          this._patchPostEverywhere(pid, (p) => {
+            const nextCount = Math.max(0, Number(p.metrics?.replies || 0) - removed);
+            const rawLbl = String(p.metrics?.repliesLabel || '').trim();
+            const nextLbl = !rawLbl || /^\d+$/.test(rawLbl) ? (nextCount > 0 ? String(nextCount) : '') : rawLbl;
+            return { ...p, metrics: { ...p.metrics, replies: nextCount, repliesLabel: nextLbl } };
+          });
+        }
+        this.notifySlices(['reading', 'feed']);
+        return { rolledBack: Boolean(removed > 0 || tempIds.length > 0) };
+      }
+
+      if (realReplyPost && realReplyPost.id) {
+        this.upsertEntities({ posts: [realReplyPost] });
+        this.registerReplyIds([realReplyPost.id]);
+        const curIds = Array.isArray(this.collections.repliesByPostId[pid]) ? this.collections.repliesByPostId[pid].slice() : [];
+        if (tempIds.length) {
+          const replaceIdx = curIds.indexOf(tempIds[0]);
+          if (replaceIdx !== -1) curIds[replaceIdx] = realReplyPost.id;
+          else if (!curIds.includes(realReplyPost.id)) curIds.push(realReplyPost.id);
+          for (const tid of tempIds) delete this.pending.replies[tid];
+        } else if (!curIds.includes(realReplyPost.id)) {
+          curIds.push(realReplyPost.id);
+        }
+        this.collections.repliesByPostId[pid] = curIds;
+        const resolved = curIds.map((id) => this.resolvePost(id)).filter(Boolean);
+        this.repliesById.set(pid, resolved);
+        if (this.ui.selectedId === pid) this.detailReplies = resolved;
+        this.notifySlices(['reading']);
+      }
+      return { rolledBack: false };
     }
 
     markRead(id) {
@@ -797,6 +937,18 @@
   );
   Store.applyOptimisticLike = (postId, liked, likes, ttlMs, likesLabel) => (
     activeStore ? activeStore.applyOptimisticLike(postId, liked, likes, ttlMs, likesLabel) : null
+  );
+  Store.reconcileLikeMutation = (postId, result) => (
+    activeStore ? activeStore.reconcileLikeMutation(postId, result) : { rolledBack: false }
+  );
+  Store.reconcileReplyMutation = (parentId, realReplyPost, result) => (
+    activeStore ? activeStore.reconcileReplyMutation(parentId, realReplyPost, result) : { rolledBack: false }
+  );
+  Store.getReplyPageInfo = (postId) => (
+    activeStore ? activeStore.getReplyPageInfo(postId) : null
+  );
+  Store.setReplyPageLoading = (postId, loadingMore) => (
+    activeStore ? activeStore.setReplyPageLoading(postId, loadingMore) : undefined
   );
   Store.subscribe = (sliceOrFn, listener) => (
     activeStore ? activeStore.subscribe(sliceOrFn, listener) : () => {}
