@@ -13,6 +13,7 @@
   let headObs = null;
   let pollTimer = null;
   let hrefTimer = null;
+  let visibilityBound = false;
   let sliceUnsubs = [];
   let sliceFlushTimer = null;
   const dirtySlices = new Set();
@@ -20,6 +21,12 @@
   let origTitle = document.title;
   let origIcons = [];
   let lastHref = location.href;
+  let lastPathname = location.pathname;
+  let loggedBootVersion = false;
+  let suspendedForMessages = false;
+
+  const isMessagesPath = () => /^\/messages(\/|$)/i.test(location.pathname || '');
+  const shouldSuspendForMessages = () => Boolean(config.enabled && !TCO.isDevBuild?.() && isMessagesPath());
 
   const hasSyncStorage = () => typeof chrome !== 'undefined' && Boolean(chrome.storage?.sync);
 
@@ -140,13 +147,14 @@
   }
 
   function scheduleSync(delayMs = 200) {
-    if (!config.enabled || !view) return;
+    if (!config.enabled || suspendedForMessages || !view) return;
     clearTimeout(pollTimer);
     pollTimer = setTimeout(() => {
       pollTimer = null;
-      if (!config.enabled || !view || !TCO.Extractor) return;
+      if (!config.enabled || suspendedForMessages || !view || !TCO.Extractor) return;
       try {
         view.ingestSnapshot(TCO.Extractor.snapshotPage());
+        TCO.VideoMirror?.pauseBackgroundVideos?.(view?.videoMirror?.session?.orig || null);
       } catch (err) {
         console.warn('[TCO] runtime error:', err);
       }
@@ -172,10 +180,45 @@
   function startHrefWatch() {
     if (hrefTimer) return;
     lastHref = location.href;
+    lastPathname = location.pathname;
     hrefTimer = setInterval(() => {
       if (!config.enabled) return;
       if (location.href !== lastHref) {
+        const nextPath = location.pathname;
+        const pathnameChanged = nextPath !== lastPathname;
         lastHref = location.href;
+        lastPathname = nextPath;
+
+        if (shouldSuspendForMessages()) {
+          if (!suspendedForMessages) suspendForMessages();
+          return;
+        }
+        if (suspendedForMessages) {
+          suspendedForMessages = false;
+          enable();
+          return;
+        }
+
+        if (pathnameChanged) {
+          const pageKind = TCO.Extractor?.getPageFeedKind?.() || '';
+          const pending = TCO.FeedAdapter?.getPendingFeedTarget?.() || null;
+          if (pending && pending.key === pageKind) {
+            TCO.FeedAdapter?.clearPendingFeedTarget?.(pageKind);
+          }
+          if (
+            ['for_you', 'following', 'liked', 'saved'].includes(pageKind) &&
+            view?.store &&
+            (!pending || pending.key === pageKind)
+          ) {
+            if (
+              view.store.rail === 'mail' &&
+              (['for_you', 'following', 'liked', 'saved'].includes(view.store.folder) || view.store.folder === 'dm')
+            ) {
+              view.store.folder = pageKind;
+            }
+            view.store.setActiveFeedKey?.(pageKind);
+          }
+        }
         scheduleSync(420);
         scheduleDelayedSync(1400);
       }
@@ -198,6 +241,10 @@
     const parts = [];
     if (dirtySlices.has('feed')) parts.push('folders', 'list', 'status');
     if (dirtySlices.has('reading')) parts.push('reading');
+    if (dirtySlices.has('chrome')) parts.push('ribbon', 'status');
+    if (dirtySlices.has('contacts') && TCO.Nav?.getActiveViewId?.(view.store) === 'contacts') {
+      parts.push('list', 'reading', 'status');
+    }
     dirtySlices.clear();
     if (parts.length) {
       view.render(Array.from(new Set(parts)));
@@ -232,30 +279,24 @@
     if (!view?.store?.subscribe) return;
     sliceUnsubs.push(view.store.subscribe('feed', () => scheduleSliceFlush('feed')));
     sliceUnsubs.push(view.store.subscribe('reading', () => scheduleSliceFlush('reading')));
+    sliceUnsubs.push(view.store.subscribe('chrome', () => scheduleSliceFlush('chrome')));
+    sliceUnsubs.push(view.store.subscribe('contacts', () => scheduleSliceFlush('contacts')));
   }
 
   function startBodyWatch() {
     if (bodyObs) return;
-    bodyObs = new MutationObserver((records) => {
+    bodyObs = new MutationObserver(() => {
       try {
         if (!config.enabled) return;
         if (view && (!view.root || !document.contains(view.root))) {
           view.unmount();
           view.mount();
         }
-        for (const m of records) {
-          if (m.target?.closest?.('#tco-app-root')) continue;
-          if (m.addedNodes.length || m.removedNodes.length) {
-            const delay = TCO.Extractor?.isOnMessagesPage?.() ? 400 : 1200;
-            scheduleSync(delay);
-            break;
-          }
-        }
       } catch (err) {
         console.warn('[TCO] runtime error:', err);
       }
     });
-    bodyObs.observe(document.body, { childList: true, subtree: true });
+    bodyObs.observe(document.body, { childList: true });
   }
 
   function stopBodyWatch() {
@@ -267,7 +308,32 @@
     pollTimer = null;
   }
 
+  function onVisibilityChange() {
+    if (!config.enabled || !document.hidden) return;
+    TCO.VideoMirror?.pauseBackgroundVideos?.(null);
+  }
+
+  function suspendForMessages() {
+    suspendedForMessages = true;
+    document.documentElement.classList.remove('tco-ready', 'tco-boot', 'tco-lang-zh');
+    if (visibilityBound && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      visibilityBound = false;
+    }
+    stopSliceSubscriptions();
+    stopBodyWatch();
+    clearDelayedSyncs();
+    if (view) view.unmount();
+    syncTabIdentity(false);
+  }
+
   function enable() {
+    if (shouldSuspendForMessages()) {
+      suspendForMessages();
+      startHrefWatch();
+      return;
+    }
+    suspendedForMessages = false;
     applyRootClasses(true);
     if (!view) {
       view = new TCO.MailboxView(config);
@@ -279,12 +345,25 @@
     syncTabIdentity(true);
     startBodyWatch();
     startHrefWatch();
+    if (!visibilityBound && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      visibilityBound = true;
+    }
+    if (typeof window.postMessage === 'function') {
+      try {
+        window.postMessage({ source: 'tco-net-tap-ready' }, '*');
+      } catch (_) {}
+    }
     scheduleSync(120);
-    scheduleDelayedSync(1200);
   }
 
   function disable() {
+    suspendedForMessages = false;
     document.documentElement.classList.remove('tco-ready', 'tco-boot', 'tco-lang-zh');
+    if (visibilityBound && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      visibilityBound = false;
+    }
     stopSliceSubscriptions();
     stopBodyWatch();
     stopHrefWatch();
@@ -303,14 +382,17 @@
     syncPreloadCache();
 
     if (config.enabled) {
-      if (!wasOn || !document.documentElement.classList.contains('tco-ready')) {
+      if (shouldSuspendForMessages()) {
+        suspendForMessages();
+        startHrefWatch();
+      } else if (!wasOn || suspendedForMessages || !document.documentElement.classList.contains('tco-ready')) {
         enable();
       } else {
         applyRootClasses(true);
         view?.applyConfig(config);
         syncTabIdentity(true);
       }
-    } else if (wasOn || document.documentElement.classList.contains('tco-ready')) {
+    } else if (wasOn || suspendedForMessages || document.documentElement.classList.contains('tco-ready')) {
       disable();
     }
   }
@@ -360,6 +442,10 @@
 
   async function boot() {
     try {
+      if (!loggedBootVersion) {
+        loggedBootVersion = true;
+        console.info('[TCO] Loaded', TCO.getBuildVersion?.() || '');
+      }
       config = await readConfig();
       syncPreloadCache();
       if (config.enabled) {

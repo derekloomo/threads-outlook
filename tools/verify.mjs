@@ -494,13 +494,17 @@ function runContentScriptSmokeTest(manifest, errors) {
   }
 
   const schemaExports = [
+    'createStandardBatch',
+    'createUserRecord',
     'createPostRecord',
     'withThreadMeta',
     'createTrendingItem',
     'createSuggestedItem',
     'createDmThread',
+    'createDmThreadRecord',
     'createDmSharedCard',
-    'createDmMessage'
+    'createDmMessage',
+    'createDmMessageRecord'
   ];
   if (!tco.Schema || typeof tco.Schema !== 'object') {
     errors.push('Smoke test failed: missing TCO.Schema');
@@ -510,6 +514,13 @@ function runContentScriptSmokeTest(manifest, errors) {
         errors.push(`Smoke test failed: missing TCO.Schema.${fnName}`);
       }
     }
+  }
+
+  if (!tco.RelayParser || typeof tco.RelayParser.normalizeRelayPayload !== 'function' || typeof tco.RelayParser.normalizeDmPayload !== 'function' || typeof tco.RelayParser.inferFeedKey !== 'function') {
+    errors.push('Smoke test failed: missing TCO.RelayParser APIs');
+  }
+  if (typeof tco.Store?.ingestBatch !== 'function' || typeof tco.Store?.exportStandardJson !== 'function' || typeof tco.Store?.getFeedPosts !== 'function') {
+    errors.push('Smoke test failed: missing TCO.Store batch/export/feed APIs');
   }
 
   if (typeof tco.Extractor?.snapshotPage !== 'function') {
@@ -523,6 +534,1054 @@ function runContentScriptSmokeTest(manifest, errors) {
   }
 
   return { tco, loadedCount };
+}
+
+function runOfflineFixtureTests(tco, errors) {
+  if (!tco?.Schema || !tco?.RelayParser || !tco?.Store) {
+    errors.push('Offline fixture tests skipped: missing TCO modules');
+    return 0;
+  }
+
+  const assert = (cond, msg) => {
+    if (!cond) errors.push(`Offline fixture failed: ${msg}`);
+  };
+
+  const store = new tco.Store({});
+  let casesRun = 0;
+
+  // 1. Home feed + embedded quoted post + numeric pk normalization
+  casesRun++;
+  const homeFixture = {
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk: '111222333_999',
+                    code: 'C_HOME_1',
+                    taken_at: 1730000100,
+                    user: { pk: '10', username: 'alice', full_name: 'Alice', profile_pic_url: 'https://img/a.jpg' },
+                    caption: { text: 'Hello home feed' },
+                    like_count: 12,
+                    has_liked: false,
+                    text_post_app_info: {
+                      direct_reply_count: 3,
+                      repost_count: 1,
+                      share_info: {
+                        quoted_post: {
+                          pk: '444555666',
+                          code: 'C_QUOTE_1',
+                          taken_at: 1730000050,
+                          user: { pk: '20', username: 'bob', full_name: 'Bob', profile_pic_url: 'https://img/b.jpg' },
+                          caption: { text: 'Quoted content' },
+                          like_count: 4
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  };
+  const homeBatch = tco.RelayParser.normalizeRelayPayload(homeFixture, { friendlyName: 'HomeTimelineQuery' });
+  assert(homeBatch.schemaVersion === '1.0', 'homeBatch.schemaVersion must be 1.0');
+  assert(homeBatch.feedKey === 'for_you', `expected for_you feedKey, got ${homeBatch.feedKey}`);
+  assert(homeBatch.entities.posts.C_HOME_1?.pk === '111222333', 'numeric pk mismatch on C_HOME_1');
+  assert(homeBatch.entities.posts.C_HOME_1?.quotedPostId === 'C_QUOTE_1', 'quotedPostId mismatch on C_HOME_1');
+  assert(Boolean(homeBatch.entities.posts.C_QUOTE_1), 'quoted post C_QUOTE_1 missing from entities.posts');
+  store.ingestBatch(homeBatch);
+  assert(store.getFeedPosts('home').some((p) => p.id === 'C_HOME_1'), 'C_HOME_1 missing from store home feed');
+
+  // 2. Following feed isolation
+  casesRun++;
+  const followingFixture = {
+    data: {
+      following_feed: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk: '777888999',
+                    code: 'C_FOL_1',
+                    taken_at: 1730000200,
+                    user: { pk: '30', username: 'carol', full_name: 'Carol' },
+                    caption: { text: 'Following only post' },
+                    like_count: 5
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  };
+  const folBatch = tco.RelayParser.normalizeRelayPayload(followingFixture, { friendlyName: 'FollowingFeedQuery' });
+  assert(folBatch.feedKey === 'following', `expected following feedKey, got ${folBatch.feedKey}`);
+  store.ingestBatch(folBatch);
+  assert(store.collections.feedsByKey.following.includes('C_FOL_1'), 'C_FOL_1 missing from feedsByKey.following');
+  assert(!store.collections.feedsByKey.for_you.includes('C_FOL_1'), 'C_FOL_1 leaked into feedsByKey.for_you');
+
+  // 3. Permalink reply chain + page_info cursor
+  casesRun++;
+  const detailFixture = {
+    data: {
+      containing_thread: {
+        thread_items: [
+          {
+            post: {
+              pk: '111222333',
+              code: 'C_HOME_1',
+              taken_at: 1730000100,
+              user: { pk: '10', username: 'alice' },
+              caption: { text: 'Hello home feed' }
+            }
+          }
+        ]
+      },
+      reply_threads_connection: {
+        page_info: { end_cursor: 'CURSOR_ABC', has_next_page: true }
+      },
+      reply_threads: [
+        {
+          thread_items: [
+            {
+              post: {
+                pk: '999000111',
+                code: 'C_REP_1',
+                taken_at: 1730000300,
+                user: { pk: '40', username: 'dave' },
+                caption: { text: 'First reply' }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  };
+  const detailBatch = tco.RelayParser.normalizeRelayPayload(detailFixture, null, { focalPostId: 'C_HOME_1', detailOnly: true });
+  assert(detailBatch.collections.repliesByPostId.C_HOME_1?.includes('C_REP_1'), 'C_REP_1 missing from repliesByPostId');
+  assert(detailBatch.collections.replyPageInfoByPostId.C_HOME_1?.endCursor === 'CURSOR_ABC', 'endCursor mismatch');
+  assert(detailBatch.collections.replyPageInfoByPostId.C_HOME_1?.hasNextPage === true, 'hasNextPage mismatch');
+  store.ingestBatch(detailBatch, { commitFeed: false });
+  assert(store.getReplyPageInfo('C_HOME_1')?.endCursor === 'CURSOR_ABC', 'store replyPageInfoByPostId missing CURSOR_ABC');
+
+  // 4. DM inbox + out-of-order messages chronological sorting
+  casesRun++;
+  const dmFixture = {
+    viewer_id: '9001',
+    inbox: {
+      threads: [
+        {
+          thread_v2_id: 'T_DM_1',
+          thread_title: 'Erin',
+          users: [
+            { pk: '9001', username: 'me_user' },
+            { pk: '9002', username: 'erin', full_name: 'Erin' }
+          ],
+          items: [
+            { item_id: 'M_2', user_id: '9001', text: 'Second msg', timestamp: 1730000500000000 },
+            { item_id: 'M_1', user_id: '9002', text: 'First msg', timestamp: 1730000400000000 }
+          ]
+        }
+      ]
+    }
+  };
+  const dmBatch = tco.RelayParser.normalizeDmPayload(dmFixture, { url: 'https://www.threads.com/api/v1/direct_v2/inbox/' });
+  assert(Boolean(dmBatch.entities.dmThreads.T_DM_1), 'DM thread T_DM_1 missing');
+  assert(dmBatch.collections.dmMessageIdsByThreadId.T_DM_1?.[0] === 'M_1', 'DM messages must be sorted ascending by timestamp');
+  assert(dmBatch.entities.dmMessages.M_2?.isSelf === true, 'DM outgoing message isSelf must be true');
+  store.ingestBatch(dmBatch);
+  assert(store.getDmMessages('T_DM_1').map((m) => m.id).join(',') === 'M_1,M_2', 'store getDmMessages order mismatch');
+
+  // 5. Memory eviction cap (<= 600) preserving selectedId and pending.likes
+  casesRun++;
+  store.selectedId = 'C_HOME_1';
+  store.applyOptimisticLike('C_FOL_1', true, 6, 4500, '6');
+  const bulkBatch = tco.Schema.createStandardBatch('bulk-test', 'search');
+  const bulkIds = [];
+  for (let i = 0; i < 650; i++) {
+    const pid = `C_BULK_${i}`;
+    bulkIds.push(pid);
+    bulkBatch.entities.posts[pid] = tco.Schema.createPostRecord({
+      id: pid,
+      pk: String(500000 + i),
+      username: 'bulk_user',
+      timestamp: 1730001000000 + i,
+      text: `Bulk ${i}`
+    });
+  }
+  bulkBatch.collections.feedsByKey.search = bulkIds;
+  store.ingestBatch(bulkBatch);
+  const storedCount = Object.keys(store.entities.posts).length;
+  assert(storedCount <= 600, `post eviction cap exceeded: ${storedCount}`);
+  assert(Boolean(store.entities.posts.C_HOME_1), 'selectedId C_HOME_1 must survive eviction');
+  assert(Boolean(store.entities.posts.C_FOL_1), 'pending.likes post C_FOL_1 must survive eviction');
+
+  // 6. exportStandardJson round-trip
+  casesRun++;
+  const exported = store.exportStandardJson();
+  const roundTripped = JSON.parse(JSON.stringify(exported));
+  assert(roundTripped.schemaVersion === '1.0', 'exported schemaVersion must be 1.0');
+  assert(Array.isArray(roundTripped.collections?.feedsByKey?.following), 'exported feedsByKey.following missing');
+  assert(Boolean(roundTripped.entities?.dmThreads?.T_DM_1), 'exported dmThreads.T_DM_1 missing');
+
+  // 7. Permalink reply_threads + containing_thread extraction bound to targetPostId
+  casesRun++;
+  const homeCountBefore = (store.collections.feedsByKey.for_you || []).length;
+  const folCountBefore = (store.collections.feedsByKey.following || []).length;
+  const permalinkFixture = {
+    require: [[
+      'RelayPrefetchedStreamCache',
+      'next',
+      [],
+      {
+        data: {
+          containing_thread: {
+            thread_items: [
+              {
+                post: {
+                  pk: '888111222',
+                  code: 'C_PERM_ROOT',
+                  taken_at: 1730002000,
+                  user: { pk: '50', username: 'root_op' },
+                  caption: { text: 'Root permalink post' }
+                }
+              }
+            ]
+          },
+          reply_threads: [
+            {
+              thread_items: [
+                {
+                  post: {
+                    pk: '888111223',
+                    code: 'C_PERM_R1',
+                    taken_at: 1730002010,
+                    user: { pk: '51', username: 'replier1' },
+                    caption: { text: 'First permalink reply' }
+                  }
+                }
+              ]
+            },
+            {
+              thread_items: [
+                {
+                  post: {
+                    pk: '888111224',
+                    code: 'C_PERM_R2',
+                    taken_at: 1730002020,
+                    user: { pk: '52', username: 'replier2' },
+                    caption: { text: 'Second permalink reply' }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]]
+  };
+  const permBatch = tco.RelayParser.normalizeRelayPayload(permalinkFixture, {
+    source: 'permalink_sjs',
+    targetPostId: 'C_PERM_ROOT',
+    targetPostPk: '888111222'
+  });
+  assert(Object.keys(permBatch.collections.feedsByKey || {}).length === 0, 'permalink batch must not populate feedsByKey');
+  store.ingestBatch(permBatch);
+  const permReplies = store.getReplies('C_PERM_ROOT');
+  assert(permReplies.length >= 2, `expected >= 2 replies for C_PERM_ROOT, got ${permReplies.length}`);
+  assert(permReplies.some((r) => r.id === 'C_PERM_R1') && permReplies.some((r) => r.id === 'C_PERM_R2'), 'permalink reply IDs missing');
+  assert(!permReplies.some((r) => r.id === 'C_PERM_ROOT'), 'root post leaked into repliesByPostId');
+  assert((store.collections.feedsByKey.for_you || []).length === homeCountBefore, 'permalink ingest mutated feedsByKey.for_you');
+  assert((store.collections.feedsByKey.following || []).length === folCountBefore, 'permalink ingest mutated feedsByKey.following');
+
+  // 8. Split preloader BarcelonaPostPageDownwardQuery edges[].node.media without thread_items/reply_threads
+  casesRun++;
+  const homeCountBefore8 = (store.collections.feedsByKey.for_you || []).length;
+  const folCountBefore8 = (store.collections.feedsByKey.following || []).length;
+  const downwardFixture = {
+    data: {
+      direct_replies: {
+        page_info: { end_cursor: 'DOWN_CUR_1', has_next_page: true },
+        edges: [
+          {
+            node: {
+              media: {
+                pk: '9991',
+                code: 'C_DOWN_1',
+                taken_at: '1730003010',
+                user: { pk: '60', username: 'alice' },
+                caption: { text: 'OP follow-up reply' }
+              }
+            }
+          },
+          {
+            node: {
+              media: {
+                pk: '9992',
+                code: 'C_DOWN_2',
+                taken_at: 1730003020,
+                user: { pk: '61', username: 'frank' },
+                caption: { text: 'Direct edge media reply' }
+              }
+            }
+          }
+        ]
+      }
+    }
+  };
+  const downwardBatch = tco.RelayParser.normalizeRelayPayload(
+    downwardFixture,
+    { source: 'permalink_sjs', targetPostId: 'ROOT123' },
+    { opAuthor: 'alice' }
+  );
+  assert(Object.keys(downwardBatch.collections.feedsByKey || {}).length === 0, 'downward split-preloader batch must not populate feedsByKey');
+  store.ingestBatch(downwardBatch);
+  const downReplies = store.getReplies('ROOT123');
+  const r1 = downReplies.find((r) => r.id === 'C_DOWN_1');
+  const r2 = downReplies.find((r) => r.id === 'C_DOWN_2');
+  assert(Boolean(r1) && Boolean(r2), `expected C_DOWN_1 and C_DOWN_2 replies, got ${downReplies.map((r) => r.id).join(',')}`);
+  assert(r1?.thread?.isOp === true, 'C_DOWN_1 from alice must be marked isOp=true via opts.opAuthor');
+  assert(r2?.thread?.isOp === false, 'C_DOWN_2 from frank must be marked isOp=false');
+  assert(store.getReplyPageInfo('ROOT123')?.endCursor === 'DOWN_CUR_1', 'missing DOWN_CUR_1 reply cursor');
+  assert(store.getReplyPageInfo('ROOT123')?.hasNextPage === true, 'expected hasNextPage=true for ROOT123');
+  assert((store.collections.feedsByKey.for_you || []).length === homeCountBefore8, 'downward ingest mutated feedsByKey.for_you');
+  assert((store.collections.feedsByKey.following || []).length === folCountBefore8, 'downward ingest mutated feedsByKey.following');
+
+  // 9. Cursor pagination regression: top-level direct_replies page_info must not be overwritten by nested child page_info, and cursor batch 2 appends cleanly without duplicates
+  casesRun++;
+  const cursorPage1Fixture = {
+    data: {
+      direct_replies: {
+        page_info: { end_cursor: 'CUR_1', has_next_page: true },
+        edges: [
+          {
+            node: {
+              media: {
+                pk: '99101',
+                code: 'C_PG1_R1',
+                taken_at: 1730004010,
+                user: { pk: '70', username: 'grace' },
+                caption: { text: 'Page 1 reply' }
+              },
+              direct_replies: {
+                page_info: { end_cursor: null, has_next_page: false },
+                edges: []
+              },
+              page_info: { end_cursor: null, has_next_page: false }
+            }
+          }
+        ]
+      }
+    }
+  };
+  const page1Batch = tco.RelayParser.normalizeRelayPayload(
+    cursorPage1Fixture,
+    { source: 'permalink_sjs', targetPostId: 'CUR_ROOT' },
+    { opAuthor: 'alice' }
+  );
+  store.ingestBatch(page1Batch, { commitFeed: false, append: true });
+  assert(store.getReplyPageInfo('CUR_ROOT')?.endCursor === 'CUR_1', 'top-level CUR_1 cursor was overwritten by nested page_info');
+  assert(store.getReplyPageInfo('CUR_ROOT')?.hasNextPage === true, 'expected hasNextPage=true for CUR_ROOT after page 1');
+  assert(store.getReplies('CUR_ROOT').some((r) => r.id === 'C_PG1_R1'), 'C_PG1_R1 missing after page 1 ingest');
+
+  const cursorPage2Fixture = {
+    data: {
+      direct_replies: {
+        page_info: { end_cursor: null, has_next_page: false },
+        edges: [
+          {
+            node: {
+              media: {
+                pk: '99101',
+                code: 'C_PG1_R1',
+                taken_at: 1730004010,
+                user: { pk: '70', username: 'grace' },
+                caption: { text: 'Page 1 reply' }
+              }
+            }
+          },
+          {
+            node: {
+              media: {
+                pk: '99102',
+                code: 'C_PG2_R2',
+                taken_at: 1730004020,
+                user: { pk: '71', username: 'henry' },
+                caption: { text: 'Page 2 reply' }
+              }
+            }
+          }
+        ]
+      }
+    }
+  };
+  const page2Batch = tco.RelayParser.normalizeRelayPayload(
+    cursorPage2Fixture,
+    { source: 'permalink_sjs', targetPostId: 'CUR_ROOT' },
+    { opAuthor: 'alice' }
+  );
+  store.ingestBatch(page2Batch, { commitFeed: false, append: true });
+  const mergedCursorReplies = store.getReplies('CUR_ROOT');
+  const mergedCursorIds = mergedCursorReplies.map((r) => r.id);
+  assert(
+    mergedCursorIds.length === 2 && mergedCursorIds.includes('C_PG1_R1') && mergedCursorIds.includes('C_PG2_R2'),
+    `expected exactly C_PG1_R1 and C_PG2_R2 after page 2, got ${mergedCursorIds.join(',')}`
+  );
+  assert(store.getReplyPageInfo('CUR_ROOT')?.hasNextPage === false, 'expected hasNextPage=false after page 2');
+
+  // 10. Multi-tag feed bucket isolation + setActiveFeedKey switching (For You / Liked / Saved / Following)
+  casesRun++;
+  const isoStore = new tco.Store(tco.DEFAULT_CONFIG);
+  let feedNotifs = 0;
+  isoStore.subscribe('feed', () => { feedNotifs++; });
+
+  const makeFeedPayload = (code, pk, text) => ({
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk,
+                    code,
+                    taken_at: 1730005000,
+                    user: { pk: '80', username: 'iso_author' },
+                    caption: { text }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  });
+
+  const fyBatch = tco.RelayParser.normalizeRelayPayload(
+    makeFeedPayload('C_ISO_FY_1', '88001', 'For you post'),
+    { friendlyName: 'HomeTimelineQuery' }
+  );
+  const lkBatch = tco.RelayParser.normalizeRelayPayload(
+    makeFeedPayload('C_ISO_LK_1', '88002', 'Liked post'),
+    { friendlyName: 'BarcelonaProfileLikedTimelineQuery' }
+  );
+  const svBatch = tco.RelayParser.normalizeRelayPayload(
+    makeFeedPayload('C_ISO_SV_1', '88003', 'Saved post'),
+    { friendlyName: 'SavedTimelineQuery' }
+  );
+  assert(fyBatch.feedKey === 'for_you', `expected fyBatch.feedKey=for_you, got ${fyBatch.feedKey}`);
+  assert(lkBatch.feedKey === 'liked', `expected lkBatch.feedKey=liked (not profile), got ${lkBatch.feedKey}`);
+  assert(svBatch.feedKey === 'saved', `expected svBatch.feedKey=saved, got ${svBatch.feedKey}`);
+
+  const genericLikedBatch = tco.RelayParser.normalizeRelayPayload(
+    makeFeedPayload('C_ISO_LK_2', '88004', 'Generic liked'),
+    { friendlyName: 'TimelineQuery' },
+    { pathname: '/liked' }
+  );
+  const genericSavedBatch = tco.RelayParser.normalizeRelayPayload(
+    makeFeedPayload('C_ISO_SV_2', '88005', 'Generic saved'),
+    { friendlyName: 'TimelineQuery' },
+    { pathname: '/saved' }
+  );
+  assert(genericLikedBatch.feedKey === 'liked', `generic TimelineQuery on /liked inferred ${genericLikedBatch.feedKey}`);
+  assert(genericSavedBatch.feedKey === 'saved', `generic TimelineQuery on /saved inferred ${genericSavedBatch.feedKey}`);
+
+  isoStore.ingestBatch(fyBatch);
+  isoStore.ingestBatch(lkBatch);
+  isoStore.ingestBatch(svBatch);
+
+  isoStore.setActiveFeedKey('for_you');
+  isoStore.selectedId = 'C_ISO_FY_1';
+  assert(
+    JSON.stringify(isoStore.getFeedPosts(isoStore.getActiveFeedKey()).map((p) => p.id)) === '["C_ISO_FY_1"]',
+    'for_you bucket must contain only C_ISO_FY_1'
+  );
+
+  const notifsBeforeSwitch = feedNotifs;
+  isoStore.setActiveFeedKey('liked');
+  assert(feedNotifs > notifsBeforeSwitch, 'setActiveFeedKey must emit feed slice notification');
+  assert(isoStore.ui.selectedId === null, 'switching to liked must clear stale selectedId from for_you');
+  assert(
+    JSON.stringify(isoStore.getFeedPosts(isoStore.getActiveFeedKey()).map((p) => p.id)) === '["C_ISO_LK_1"]',
+    'liked bucket must contain only C_ISO_LK_1'
+  );
+
+  isoStore.setActiveFeedKey('saved');
+  assert(
+    JSON.stringify(isoStore.getFeedPosts(isoStore.getActiveFeedKey()).map((p) => p.id)) === '["C_ISO_SV_1"]',
+    'saved bucket must contain only C_ISO_SV_1'
+  );
+
+  isoStore.setActiveFeedKey('following');
+  assert(
+    isoStore.getFeedPosts(isoStore.getActiveFeedKey()).length === 0,
+    'unloaded following bucket must stay empty without falling back to previous tab'
+  );
+
+  isoStore.setActiveFeedKey('for_you');
+  assert(
+    JSON.stringify(isoStore.getFeedPosts(isoStore.getActiveFeedKey()).map((p) => p.id)) === '["C_ISO_FY_1"]',
+    'switching back to for_you must restore only C_ISO_FY_1'
+  );
+
+  // 11. Slide DM schema (get_slide_mailbox_for_iris_subscription, SlideThread, THViewer1To1Thread, THMessagingUser, SlideMessage, TH1To1Message)
+  casesRun++;
+  const slideStore = new tco.Store(tco.DEFAULT_CONFIG);
+  const slideDmFixture = {
+    data: {
+      get_slide_mailbox_for_iris_subscription: {
+        id: 'FB_VIEWER_100',
+        threads_by_folder: {
+          edges: [
+            {
+              node: {
+                __typename: 'SlideThread',
+                id: 'SLIDE_TH_901',
+                as_micg_interface: {
+                  __typename: 'THViewer1To1Thread',
+                  __isTHMessagingViewerThread: 'THViewer1To1Thread',
+                  id: 'SLIDE_TH_901',
+                  is_unread: true,
+                  timestamp_ms: 1730006000000,
+                  snippet: 'Hey, did you see the deck?',
+                  participants: {
+                    nodes: [
+                      {
+                        __typename: 'THMessagingUser',
+                        id: 'FB_VIEWER_100',
+                        igid: 'IG_VIEWER_100',
+                        username: 'me_slide',
+                        name: 'Me Slide',
+                        profile_pic_uri: 'https://img/me.jpg'
+                      },
+                      {
+                        __typename: 'THMessagingUser',
+                        id: 'FB_PARTNER_200',
+                        igid: 'IG_PARTNER_200',
+                        username: 'zoe_design',
+                        name: 'Zoe Lin',
+                        profile_pic_uri: 'https://img/zoe.jpg'
+                      }
+                    ]
+                  }
+                },
+                messages: {
+                  edges: [
+                    {
+                      node: {
+                        __typename: 'SlideMessage',
+                        id: 'SLIDE_M_2',
+                        as_micg_interface: {
+                          __typename: 'TH1To1Message',
+                          message_id: 'SLIDE_M_2',
+                          sender_fbid: 'FB_PARTNER_200',
+                          timestamp_ms: 1730005950000,
+                          content: { text: 'Hey, did you see the deck?' }
+                        }
+                      }
+                    },
+                    {
+                      node: {
+                        __typename: 'SlideMessage',
+                        id: 'SLIDE_M_1',
+                        as_micg_interface: {
+                          __typename: 'TH1To1Message',
+                          message_id: 'SLIDE_M_1',
+                          sender_fbid: 'FB_VIEWER_100',
+                          timestamp_ms: 1730005900000,
+                          content: { text: 'Sent you the draft' }
+                        }
+                      }
+                    },
+                    {
+                      node: {
+                        __typename: 'SlideMessage',
+                        id: 'SLIDE_M_3',
+                        as_micg_interface: {
+                          __typename: 'TH1To1Message',
+                          message_id: 'SLIDE_M_3',
+                          sender_fbid: 'FB_PARTNER_200',
+                          timestamp_ms: 1730006000000,
+                          content: { __typename: 'UnknownSlideCard', custom_blob: { ok: true } }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  };
+  const slideBatch = tco.RelayParser.normalizeDmPayload(slideDmFixture);
+  assert(Boolean(slideBatch.entities.dmThreads.SLIDE_TH_901), 'Slide thread SLIDE_TH_901 missing from normalizeDmPayload');
+  slideStore.ingestBatch(slideBatch, { commitFeed: false });
+  const slideThreads = slideStore.getDmThreads();
+  const sThread = slideThreads.find((t) => t.id === 'SLIDE_TH_901');
+  assert(Boolean(sThread), 'SLIDE_TH_901 missing from slideStore.getDmThreads()');
+  assert(sThread.name === 'Zoe Lin', `expected partner name Zoe Lin, got ${sThread.name}`);
+  assert(sThread.partnerUsername === 'zoe_design', `expected partnerUsername zoe_design, got ${sThread.partnerUsername}`);
+  assert(sThread.avatarUrl === 'https://img/zoe.jpg', `expected avatarUrl https://img/zoe.jpg, got ${sThread.avatarUrl}`);
+  assert(sThread.unread === true, 'expected SLIDE_TH_901 unread === true');
+  assert(sThread.preview === 'Hey, did you see the deck?', `unexpected preview: ${sThread.preview}`);
+  const slideMsgs = slideStore.getDmMessages('SLIDE_TH_901');
+  assert(
+    slideMsgs.map((m) => m.id).join(',') === 'SLIDE_M_1,SLIDE_M_2,SLIDE_M_3',
+    `expected chronological Slide messages SLIDE_M_1,SLIDE_M_2,SLIDE_M_3, got ${slideMsgs.map((m) => m.id).join(',')}`
+  );
+  assert(slideMsgs[0].isSelf === true, 'SLIDE_M_1 from viewer FBID must be isSelf=true');
+  assert(slideMsgs[1].isSelf === false, 'SLIDE_M_2 from partner FBID must be isSelf=false');
+  assert(slideMsgs[2].text === '[Attachment]', `expected [Attachment] fallback placeholder, got ${slideMsgs[2].text}`);
+
+  // 12. Zero-reload navigateFeed static guard + offline node:vm SPA dropdown simulation test
+  casesRun++;
+  const feedAdapterSrc = fs.readFileSync(path.resolve(EXTENSION_DIR, 'app/extractors/feed-adapter.js'), 'utf8');
+  const navStart = feedAdapterSrc.indexOf('async function navigateFeed(');
+  const navEnd = feedAdapterSrc.indexOf('function navigateHome(', navStart);
+  assert(navStart !== -1 && navEnd !== -1, 'navigateFeed/navigateHome markers missing in feed-adapter.js');
+  const navBody = feedAdapterSrc.slice(navStart, navEnd);
+  assert(!/location\.href/.test(navBody), 'navigateFeed must NEVER use location.href full-page reload');
+  assert(!/['"]Escape['"]/.test(navBody), 'navigateFeed must NEVER dispatch synthetic Escape events');
+
+  let triggerClicked = false;
+  let menuItemClicked = false;
+  let menuMounted = false;
+  const makeMockDomEl = (opts = {}) => {
+    const attrs = { ...(opts.attrs || {}) };
+    return {
+      tagName: String(opts.tagName || 'DIV').toUpperCase(),
+      innerText: opts.text || '',
+      textContent: opts.text || '',
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      closest() { return null; },
+      querySelector() { return null; },
+      querySelectorAll: opts.querySelectorAll || (() => []),
+      getBoundingClientRect() { return opts.rect || { top: 10, left: 10, right: 110, bottom: 40, width: 100, height: 30 }; },
+      click: opts.onClick || (() => {})
+    };
+  };
+  const likedMenuItemEl = makeMockDomEl({
+    tagName: 'DIV',
+    text: 'Liked',
+    attrs: { role: 'menuitem' },
+    onClick() { menuItemClicked = true; }
+  });
+  const menuBoxEl = makeMockDomEl({
+    tagName: 'DIV',
+    attrs: { role: 'menu' },
+    querySelectorAll(sel) {
+      return sel.includes('menuitem') ? [likedMenuItemEl] : [];
+    }
+  });
+  let triggerBtnEl;
+  triggerBtnEl = makeMockDomEl({
+    tagName: 'BUTTON',
+    text: 'For you',
+    attrs: { 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
+    onClick() {
+      triggerClicked = true;
+      triggerBtnEl.setAttribute('aria-expanded', 'true');
+      menuMounted = true;
+    }
+  });
+  const simSandbox = {
+    console,
+    URL,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    RegExp,
+    JSON,
+    Promise,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Error,
+    TypeError,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-verify' },
+    scrollX: 0,
+    scrollY: 0,
+    scrollTo() {},
+    setTimeout: (fn) => { try { fn?.(); } catch (_) {} return 0; },
+    clearTimeout() {},
+    requestAnimationFrame() { return 0; },
+    document: {
+      activeElement: null,
+      body: makeMockDomEl({ tagName: 'BODY' }),
+      documentElement: makeMockDomEl({ tagName: 'HTML' }),
+      contains() { return true; },
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        if (sel.includes('button, [role="button"]')) return [triggerBtnEl];
+        if (menuMounted && sel.includes('[role="menu"]')) return [menuBoxEl];
+        if (menuMounted && sel.includes('[role="menuitem"]')) return [likedMenuItemEl];
+        return [];
+      }
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {}
+  };
+  simSandbox.window = simSandbox;
+  simSandbox.self = simSandbox;
+  simSandbox.globalThis = simSandbox;
+  const simCtx = vm.createContext(simSandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/feed-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, simCtx, { filename: rel });
+  }
+  const vmTco = simCtx.window.TCO;
+  const vmStore = new vmTco.Store(vmTco.DEFAULT_CONFIG);
+  vmStore.ingestBatch(vmTco.RelayParser.normalizeRelayPayload({
+    data: { feedData: { edges: [{ node: { thread_items: [{ post: { pk: '101', code: 'SIM_FY_1', taken_at: 1730007000, user: { pk: '1', username: 'u1' }, caption: { text: 'For You Sim' } } }] } }] } }
+  }, { friendlyName: 'HomeTimelineQuery' }));
+  vmStore.ingestBatch(vmTco.RelayParser.normalizeRelayPayload({
+    data: { feedData: { edges: [{ node: { thread_items: [{ post: { pk: '102', code: 'SIM_LK_1', taken_at: 1730007010, user: { pk: '2', username: 'u2' }, caption: { text: 'Liked Sim' } } }] } }] } }
+  }, { friendlyName: 'BarcelonaProfileLikedTimelineQuery' }));
+  const navPromise = vmTco.FeedAdapter.navigateFeed('liked');
+  assert(navPromise && typeof navPromise.then === 'function', 'navigateFeed must return a Promise');
+  assert(vmStore.getActiveFeedKey() === 'liked', `expected activeFeedKey=liked, got ${vmStore.getActiveFeedKey()}`);
+  assert(triggerClicked === true, 'expected navigateFeed to click dropdown trigger');
+  assert(menuItemClicked === true, 'expected navigateFeed to click dynamic [role="menuitem"] for Liked');
+  assert(
+    JSON.stringify(vmStore.getFeedPosts('for_you').map((p) => p.id)) === '["SIM_FY_1"]',
+    'for_you bucket leaked after navigateFeed simulation'
+  );
+  assert(
+    JSON.stringify(vmStore.getFeedPosts('liked').map((p) => p.id)) === '["SIM_LK_1"]',
+    'liked bucket mismatch after navigateFeed simulation'
+  );
+
+  // 13. NDJSON multi-line rawText with for(;;); prefix + rapid setActiveFeedKey & ingestBatch isolation
+  casesRun++;
+  const ndjsonStore = new tco.Store(tco.DEFAULT_CONFIG);
+  let ndFeedEvents = 0;
+  let ndReadingEvents = 0;
+  ndjsonStore.subscribe('feed', () => { ndFeedEvents++; });
+  ndjsonStore.subscribe('reading', () => { ndReadingEvents++; });
+
+  const makeChunkObj = (code, pk, text) => ({
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk,
+                    code,
+                    taken_at: 1730008000,
+                    user: { pk: '90', username: 'ndjson_user' },
+                    caption: { text }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  });
+
+  const ndjsonRawForYou =
+    `for (;;); ${JSON.stringify(makeChunkObj('ND_FY_1', '9001', 'NDJSON For You 1'))}\n` +
+    `for (;;); ${JSON.stringify(makeChunkObj('ND_FY_2', '9002', 'NDJSON For You 2'))}`;
+  const ndjsonRawLiked =
+    `for (;;); ${JSON.stringify(makeChunkObj('ND_LK_1', '9003', 'NDJSON Liked 1'))}\n` +
+    `${JSON.stringify(makeChunkObj('ND_LK_2', '9004', 'NDJSON Liked 2'))}`;
+  const ndjsonRawSaved =
+    `for (;;); ${JSON.stringify(makeChunkObj('ND_SV_1', '9005', 'NDJSON Saved 1'))}\n` +
+    `${JSON.stringify({ extensions: { is_final: true } })}`;
+
+  const parsedFy = tco.RelayParser.parseTapMessagePayloads({ rawText: ndjsonRawForYou });
+  const parsedLk = tco.RelayParser.parseTapMessagePayloads({ rawText: ndjsonRawLiked });
+  const parsedSv = tco.RelayParser.parseTapMessagePayloads({ rawText: ndjsonRawSaved });
+  assert(parsedFy.length === 2, `expected 2 NDJSON chunks for for_you, got ${parsedFy.length}`);
+  assert(parsedLk.length === 2, `expected 2 NDJSON chunks for liked, got ${parsedLk.length}`);
+  assert(parsedSv.length === 2, `expected 2 NDJSON chunks for saved, got ${parsedSv.length}`);
+
+  for (const chunk of parsedFy) {
+    ndjsonStore.ingestBatch(tco.RelayParser.normalizeRelayPayload(chunk, { friendlyName: 'HomeTimelineQuery' }));
+  }
+  for (const chunk of parsedLk) {
+    ndjsonStore.ingestBatch(tco.RelayParser.normalizeRelayPayload(chunk, { friendlyName: 'BarcelonaProfileLikedTimelineQuery' }));
+  }
+  for (const chunk of parsedSv) {
+    ndjsonStore.ingestBatch(tco.RelayParser.normalizeRelayPayload(chunk, { friendlyName: 'SavedTimelineQuery' }));
+  }
+
+  const prevFeedNotif = ndFeedEvents;
+  const prevReadNotif = ndReadingEvents;
+  ndjsonStore.setActiveFeedKey('for_you');
+  const fyOut = ndjsonStore.getFeedPosts(ndjsonStore.getActiveFeedKey()).map((p) => p.id);
+  ndjsonStore.setActiveFeedKey('liked');
+  const lkOut = ndjsonStore.getFeedPosts(ndjsonStore.getActiveFeedKey()).map((p) => p.id);
+  ndjsonStore.setActiveFeedKey('saved');
+  const svOut = ndjsonStore.getFeedPosts(ndjsonStore.getActiveFeedKey()).map((p) => p.id);
+  ndjsonStore.setActiveFeedKey('for_you');
+  const fyOut2 = ndjsonStore.getFeedPosts(ndjsonStore.getActiveFeedKey()).map((p) => p.id);
+
+  assert(JSON.stringify(fyOut) === '["ND_FY_1","ND_FY_2"]', `NDJSON for_you mismatch: ${fyOut.join(',')}`);
+  assert(JSON.stringify(lkOut) === '["ND_LK_1","ND_LK_2"]', `NDJSON liked mismatch: ${lkOut.join(',')}`);
+  assert(JSON.stringify(svOut) === '["ND_SV_1"]', `NDJSON saved mismatch: ${svOut.join(',')}`);
+  assert(JSON.stringify(fyOut2) === '["ND_FY_1","ND_FY_2"]', 'rapid switch back to for_you lost posts');
+  assert(ndFeedEvents - prevFeedNotif === 4, `expected 4 feed notifications for 4 switches, got ${ndFeedEvents - prevFeedNotif}`);
+  assert(ndReadingEvents - prevReadNotif === 4, `expected 4 reading notifications for 4 switches, got ${ndReadingEvents - prevReadNotif}`);
+
+  // 14. Collapsed-sidebar 0x0 drawer anchor navigation (LikedLiked / SavedSaved)
+  casesRun++;
+  let likedDrawerClicked = false;
+  let savedDrawerClicked = false;
+  const zeroRect = { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  const makeDrawerAnchor = (href, text, onClick) => ({
+    tagName: 'A',
+    innerText: text,
+    textContent: text,
+    getAttribute(k) { return k === 'href' ? href : null; },
+    closest() { return null; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    getBoundingClientRect() { return zeroRect; },
+    click: onClick
+  });
+  const likedDrawerEl = makeDrawerAnchor('/liked/', 'LikedLiked', () => { likedDrawerClicked = true; });
+  const savedDrawerEl = makeDrawerAnchor('/saved/', 'SavedSaved', () => { savedDrawerClicked = true; });
+  const drawerSandbox = {
+    console,
+    URL,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    RegExp,
+    JSON,
+    Promise,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Error,
+    TypeError,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-verify' },
+    scrollX: 0,
+    scrollY: 0,
+    scrollTo() {},
+    setTimeout: (fn) => { try { fn?.(); } catch (_) {} return 0; },
+    clearTimeout() {},
+    requestAnimationFrame() { return 0; },
+    document: {
+      activeElement: null,
+      body: { tagName: 'BODY', closest() { return null; } },
+      documentElement: { tagName: 'HTML', closest() { return null; } },
+      contains() { return true; },
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        if (sel.includes('a[href]')) return [likedDrawerEl, savedDrawerEl];
+        return [];
+      }
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {}
+  };
+  drawerSandbox.window = drawerSandbox;
+  drawerSandbox.self = drawerSandbox;
+  drawerSandbox.globalThis = drawerSandbox;
+  const drawerCtx = vm.createContext(drawerSandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/feed-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, drawerCtx, { filename: rel });
+  }
+  const drawerTco = drawerCtx.window.TCO;
+  const drawerStore = new drawerTco.Store(drawerTco.DEFAULT_CONFIG);
+  drawerTco.FeedAdapter.navigateFeed('liked');
+  assert(likedDrawerClicked === true, 'expected navigateFeed("liked") to click 0x0 LikedLiked drawer anchor');
+  assert(drawerStore.getActiveFeedKey() === 'liked', `expected activeFeedKey=liked, got ${drawerStore.getActiveFeedKey()}`);
+  drawerTco.FeedAdapter.navigateFeed('saved');
+  assert(savedDrawerClicked === true, 'expected navigateFeed("saved") to click 0x0 SavedSaved drawer anchor');
+  assert(drawerStore.getActiveFeedKey() === 'saved', `expected activeFeedKey=saved, got ${drawerStore.getActiveFeedKey()}`);
+
+  // 15. BarcelonaLikedPageViewerQuery ingestion isolated to feedsByKey.liked
+  casesRun++;
+  const likedStore = new tco.Store(tco.DEFAULT_CONFIG);
+  const baseFyBatch = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk: '71001',
+                    code: 'C_FY_BASE_1',
+                    taken_at: 1730009000,
+                    user: { pk: '95', username: 'fy_user' },
+                    caption: { text: 'Base home feed post' }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }, { friendlyName: 'HomeTimelineQuery' });
+  likedStore.ingestBatch(baseFyBatch);
+
+  const likedViewerFixture = {
+    data: {
+      viewer: {
+        liked_posts: {
+          edges: [
+            {
+              node: {
+                media: {
+                  pk: '71002',
+                  code: 'C_LIKED_VIEWER_1',
+                  taken_at: 1730009100,
+                  user: { pk: '96', username: 'liked_a' },
+                  caption: { text: 'Liked viewer post 1' },
+                  has_liked: true,
+                  like_count: 15
+                }
+              }
+            },
+            {
+              node: {
+                thread_items: [
+                  {
+                    post: {
+                      pk: '71003',
+                      code: 'C_LIKED_VIEWER_2',
+                      taken_at: 1730009200,
+                      user: { pk: '97', username: 'liked_b' },
+                      caption: { text: 'Liked viewer post 2' },
+                      has_liked: true,
+                      like_count: 28
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  };
+  const likedViewerBatch = tco.RelayParser.normalizeRelayPayload(
+    likedViewerFixture,
+    { friendlyName: 'BarcelonaLikedPageViewerQuery' }
+  );
+  assert(likedViewerBatch.feedKey === 'liked', `expected BarcelonaLikedPageViewerQuery feedKey=liked, got ${likedViewerBatch.feedKey}`);
+  likedStore.ingestBatch(likedViewerBatch);
+  const likedOut = likedStore.getFeedPosts('liked').map((p) => p.id);
+  const fyStill = likedStore.getFeedPosts('for_you').map((p) => p.id);
+  assert(
+    JSON.stringify(likedOut) === '["C_LIKED_VIEWER_1","C_LIKED_VIEWER_2"]',
+    `expected ["C_LIKED_VIEWER_1","C_LIKED_VIEWER_2"] in liked, got ${JSON.stringify(likedOut)}`
+  );
+  assert(
+    JSON.stringify(fyStill) === '["C_FY_BASE_1"]',
+    `for_you polluted by BarcelonaLikedPageViewerQuery: ${JSON.stringify(fyStill)}`
+  );
+
+  // 16. Boss Key removal + release-vs-dev Beta/DM gating
+  casesRun++;
+  const shellSrc = fs.readFileSync(path.resolve(EXTENSION_DIR, 'app/views/shell.js'), 'utf8');
+  const chromeSrc = fs.readFileSync(path.resolve(EXTENSION_DIR, 'app/views/chrome-view.js'), 'utf8');
+  assert(!/_lastEscAt|bossCleared/.test(shellSrc), 'shell.js must not contain Boss Key state or strings');
+  assert(!/kBoss|Esc × 2/.test(chromeSrc), 'chrome-view.js must not contain Boss Key shortcut');
+
+  const gateStore = new tco.Store({ enableBetaFeatures: true });
+  const navView = new tco.NavView(gateStore);
+  const chromeView = new tco.ChromeView();
+  const makeHtmlSlot = () => ({ innerHTML: '', classList: { toggle() {} } });
+
+  try {
+    tco._forceDevBuild = false;
+    assert(tco.isDevBuild() === false, 'expected isDevBuild() === false in release mode');
+    assert(tco.isBetaActive({ enableBetaFeatures: true }) === false, 'expected isBetaActive() === false in release mode');
+
+    const relRailEl = makeHtmlSlot();
+    const relFolderEl = makeHtmlSlot();
+    const relModalSlot = makeHtmlSlot();
+    navView.renderRail(relRailEl, gateStore);
+    navView.renderFolders(relFolderEl, gateStore);
+    chromeView.openHelp(gateStore, relModalSlot);
+
+    assert(!relRailEl.innerHTML.includes('data-rail="dm"'), 'release rail must omit dm button');
+    assert(!relFolderEl.innerHTML.includes('data-folder="dm"'), 'release folders must omit dm folder');
+    assert(!relFolderEl.innerHTML.includes('data-folder="drafts"'), 'release folders must omit drafts folder');
+    assert(!relModalSlot.innerHTML.includes('data-act="toggle-beta"'), 'release Help modal must omit toggle-beta');
+    assert(!relModalSlot.innerHTML.includes('Esc × 2'), 'Help modal must omit Boss Key shortcut');
+
+    tco._forceDevBuild = true;
+    assert(tco.isDevBuild() === true, 'expected isDevBuild() === true in dev mode');
+    assert(tco.isBetaActive({ enableBetaFeatures: true }) === true, 'expected isBetaActive(true) === true in dev mode');
+    assert(tco.isBetaActive({ enableBetaFeatures: false }) === false, 'expected isBetaActive(false) === false in dev mode');
+
+    const devRailEl = makeHtmlSlot();
+    const devFolderEl = makeHtmlSlot();
+    const devModalSlot = makeHtmlSlot();
+    navView.renderRail(devRailEl, gateStore);
+    navView.renderFolders(devFolderEl, gateStore);
+    chromeView.openHelp(gateStore, devModalSlot);
+
+    assert(devRailEl.innerHTML.includes('data-rail="dm"'), 'dev rail must include dm button');
+    assert(devFolderEl.innerHTML.includes('data-folder="dm"'), 'dev folders must include dm folder');
+    assert(devFolderEl.innerHTML.includes('data-folder="drafts"'), 'dev folders must include drafts folder');
+    assert(devModalSlot.innerHTML.includes('data-act="toggle-beta"'), 'dev Help modal must include toggle-beta');
+  } finally {
+    delete tco._forceDevBuild;
+  }
+
+  return casesRun;
 }
 
 function runMainWorldSmokeTest(manifest, errors) {
@@ -677,10 +1736,23 @@ export function verify({ throwOnError = true } = {}) {
       errors.push(
         `manifest.json has invalid version ${JSON.stringify(manifest.version)} (expected 1 to 4 dot-separated integers)`
       );
-    } else if (pkg && typeof pkg.version === 'string' && manifest.version !== pkg.version) {
-      errors.push(
-        `Version mismatch: manifest.json is "${manifest.version}" but package.json is "${pkg.version}"`
-      );
+    } else if (pkg && typeof pkg.version === 'string') {
+      const base = pkg.version.trim();
+      const escapedBase = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const isExact = manifest.version === base;
+      const isDevStamp = new RegExp(`^${escapedBase}\\.[1-9]\\d*$`).test(manifest.version);
+      if (!isExact && !isDevStamp) {
+        errors.push(
+          `Version mismatch: manifest.json is "${manifest.version}" but package.json is "${base}"`
+        );
+      } else if (
+        isDevStamp &&
+        (typeof manifest.version_name !== 'string' || !manifest.version_name.startsWith(`${base}-dev.`))
+      ) {
+        errors.push(
+          `Dev build version "${manifest.version}" requires manifest.version_name starting with "${base}-dev."`
+        );
+      }
     }
 
     if (manifest.icons !== undefined) {
@@ -797,6 +1869,7 @@ export function verify({ throwOnError = true } = {}) {
 
   let smokeLoadedCount = 0;
   let i18nKeyCount = 0;
+  let fixtureCases = 0;
   if (manifest) {
     checkOrphanAppJs(manifest, errors);
     checkConfigAndPatternsParity(manifest, errors);
@@ -804,16 +1877,19 @@ export function verify({ throwOnError = true } = {}) {
     runMainWorldSmokeTest(manifest, errors);
     smokeLoadedCount = smoke.loadedCount;
     i18nKeyCount = checkI18nParity(smoke.tco, errors);
+    fixtureCases = runOfflineFixtureTests(smoke.tco, errors);
   }
 
   const result = {
     ok: errors.length === 0,
     version: manifest?.version ?? null,
+    versionName: manifest?.version_name ?? null,
     manifest,
     checkedFiles: Array.from(checkedFiles).sort(),
     jsFiles: jsFiles.map((filePath) => normalizePosix(path.relative(EXTENSION_DIR, filePath))),
     smokeLoadedCount,
     i18nKeyCount,
+    fixtureCases,
     errors,
   };
 
@@ -830,7 +1906,7 @@ if (isDirectRun(import.meta.url)) {
   try {
     const result = verify();
     console.log(
-      `[verify] OK — v${result.version} (${result.checkedFiles.length} referenced files verified, ${result.jsFiles.length} JS syntax OK, 0 orphan app JS, config/patterns parity OK, ${result.smokeLoadedCount}-script vm smoke OK, ${result.i18nKeyCount} i18n keys parity OK)`
+      `[verify] OK — v${result.versionName || result.version} (${result.checkedFiles.length} referenced files verified, ${result.jsFiles.length} JS syntax OK, 0 orphan app JS, config/patterns parity OK, ${result.smokeLoadedCount}-script vm smoke OK, ${result.i18nKeyCount} i18n keys parity OK, ${result.fixtureCases} offline fixtures OK)`
     );
   } catch (err) {
     console.error('[verify] FAILED:');

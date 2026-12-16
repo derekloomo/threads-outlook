@@ -10,29 +10,24 @@
 
 ---
 
-## Features (v1.4.0)
+## Features (v1.5.0)
 
-### Stable Core
 - **Normalized JSON Feed**: Passive payload interception (`app/net-tap.js`) backed by a normalized Store supports **For You (`/`), Following (`/following`), Liked (`/liked`), Saved (`/saved`), Search, and Quoted Posts**, with DOM scraping kept as fallback.
 - **Zero-Jump Background Replies & Cursor Pagination**: Clicking **Load replies** fetches and expands nested replies in place without page navigation or scroll jumps, with **Load more replies** cursor pagination for long threads.
 - **Reliable Likes & Safe Interactions**: Sends Likes with preserved numeric `pk` (`media_id`), automatic rollback on mutation errors, guest sign-in dialog prevention, and background focus-trap guards.
+- **Seamless Native Composer & Direct Messages Handoff**: Clicking **New email** or pressing `N` switches directly to Threads' native composer; navigating to `/messages` suspends the overlay cleanly for native DM and restores Outlook automatically when returning to feeds.
 - **Classic Outlook Disguise & Privacy Controls**:
   - **Style B Branding & Tab Disguise**: Outlook envelope × `@` icon alongside `disguiseTab` pure Outlook tab title and favicon masking.
   - **Safe-Landing Blank Reading Pane**: Starts with a blank reading pane by default so media and post content stay hidden until selected.
   - **Unread Blue Bar & Inline Feedback**: Classic left unread bar, **Mark as unread**, and direct button status feedback (`Liked ✓`, `Synced ✓`).
-  - **Media Blur & Click-to-Unlock**: Blurs images, link thumbnails, and videos by default; hover slightly peeks, clicking an individual image temporarily reveals it (auto-reblurring on post switch or `Esc`), with lightbox navigation and live MSE video mirroring.
+  - **Media Blur & Click-to-Unlock**: Blurs images, link thumbnails, and videos by default; hover slightly peeks, clicking an individual image temporarily reveals it (auto-reblurring on post switch), with lightbox navigation and live MSE video mirroring.
   - **Bilingual UI**: Switch instantly between **English** and **繁體中文** from the toolbar popup.
-
-### Beta Features (Opt-In via Settings, Off by Default)
-> Enable **Enable Beta features (Posting & Direct Messages)** in the toolbar popup or in-app Help/Settings dialog to unlock:
-- **Direct New Post & Reply Composer (`N` / `R`)**: Publish new posts or reply inline with up to **10 image attachments**, thumbnail previews, and `Ctrl+Enter` / `Cmd+Enter` submission.
-- **Direct Messages (DM)**: Normalized Store-backed DM inbox and chat pane with two-step **Unsend** protection (with DOM scraping kept as fallback).
 
 ---
 
 ## Installation (Chrome / Edge)
 
-1. Download the latest `threads-outlook-v1.4.0.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
+1. Download the latest `threads-outlook-v1.5.0.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
 2. Unzip the archive into a **permanent folder that you will not move or delete** (e.g., `C:\Extensions\threads-outlook`).
 3. Open `chrome://extensions/` (Chrome) or `edge://extensions/` (Edge) and enable **Developer mode**.
 4. Click **Load unpacked** and select the unzipped root folder (the folder containing `manifest.json`).
@@ -47,9 +42,8 @@
 | `Alt+Shift+O` (`MacCtrl+Shift+O` on macOS) | Toggle Classic Outlook overlay globally |
 | `J` / `K` or `↑` / `↓` | Select previous / next item |
 | `Space` | Reveal or hide blurred media in the current item |
+| `N` | Temporarily switch to native Threads to compose a new post |
 | `Esc` | Close lightbox, dialog, or dropdown menu |
-| **`Esc × 2`** (double-press) | **Boss Key**: clear reading pane & re-blur all media immediately |
-| `R` / `N` / `Ctrl+Enter` *(Beta)* | Reply / New Post / Submit (requires Beta opt-in) |
 
 ---
 

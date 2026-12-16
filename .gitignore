@@ -8,3 +8,5 @@ Thumbs.db
 .env.*
 *.zip
 build/
+AGENTS.local.md
+

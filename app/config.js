@@ -4,6 +4,29 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
+  TCO.VERSION = '1.5.0';
+  TCO.VERSION_DISPLAY = '1.5.0';
+
+  TCO.getBuildVersion = () => {
+    try {
+      const m = typeof chrome !== 'undefined' ? chrome.runtime?.getManifest?.() : null;
+      if (m?.version_name) return String(m.version_name);
+      if (m?.version) return String(m.version);
+    } catch (_) {}
+    return String(TCO.VERSION_DISPLAY || TCO.VERSION || '');
+  };
+
+  TCO.isDevBuild = () => {
+    if (typeof TCO._forceDevBuild === 'boolean') return TCO._forceDevBuild;
+    let manifestVer = '';
+    try {
+      manifestVer = typeof chrome !== 'undefined' ? String(chrome.runtime?.getManifest?.()?.version_name || '') : '';
+    } catch (_) {}
+    const v = String(TCO.VERSION_DISPLAY || TCO.VERSION || manifestVer || '');
+    return /-dev\b/i.test(v);
+  };
+
+  TCO.isBetaActive = (cfg) => Boolean(TCO.isDevBuild() && cfg?.enableBetaFeatures);
 
   TCO.DEFAULT_CONFIG = {
     enabled: true,
@@ -334,7 +357,6 @@
         upToDate: 'All folders are up to date.',
         updating: 'Updating this folder…',
         connected: 'Connected to: Microsoft Exchange',
-        bossCleared: 'Reading pane cleared & media re-blurred',
         mediaUnlocked: 'Media temporarily unlocked',
         mediaReblurred: 'Media re-blurred'
       },
@@ -371,7 +393,6 @@
         kToggle: 'Toggle Classic Outlook Mode globally',
         kReply: 'Reply to selected message',
         kNew: 'Compose new message',
-        kBoss: 'Boss Key (clear reading pane & re-blur)',
         gotIt: 'Got it'
       },
       toasts: {
@@ -605,7 +626,6 @@
         upToDate: '所有資料夾均已更新。',
         updating: '正在更新此資料夾…',
         connected: '已連線至: Microsoft Exchange',
-        bossCleared: '已清空閱讀窗並重新模糊媒體',
         mediaUnlocked: '已暫時顯示媒體',
         mediaReblurred: '已重新模糊媒體'
       },
@@ -642,7 +662,6 @@
         kToggle: '全站開關 Outlook 模式',
         kReply: '回覆目前選取的郵件',
         kNew: '撰寫新貼文',
-        kBoss: '老闆鍵（清空閱讀窗並重新模糊）',
         gotIt: '知道了'
       },
       toasts: {

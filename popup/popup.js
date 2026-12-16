@@ -217,7 +217,7 @@
     renderStatus();
   }
 
-  function bindEvents() {
+  function bindEvents(isDev = false) {
     els.enabled.addEventListener('change', () => {
       broadcastPatch({ enabled: els.enabled.checked })
         .then(() => renderStatus())
@@ -236,9 +236,11 @@
     els.blank?.addEventListener('change', () =>
       broadcastPatch({ blankReadingOnStart: els.blank.checked }).catch((err) => console.warn('[TCO popup]', err))
     );
-    els.beta?.addEventListener('change', () =>
-      broadcastPatch({ enableBetaFeatures: els.beta.checked }).catch((err) => console.warn('[TCO popup]', err))
-    );
+    if (isDev) {
+      els.beta?.addEventListener('change', () =>
+        broadcastPatch({ enableBetaFeatures: els.beta.checked }).catch((err) => console.warn('[TCO popup]', err))
+      );
+    }
 
     els.langBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -266,16 +268,22 @@
   }
 
   async function init() {
-    const manifest = chrome.runtime.getManifest();
-    if (manifest?.version) {
-      els.versionTag.textContent = `v${manifest.version}`;
+    const manifest = chrome.runtime?.getManifest?.();
+    const displayVer = manifest?.version_name || manifest?.version || '';
+    if (displayVer && els.versionTag) {
+      els.versionTag.textContent = `v${displayVer}`;
+    }
+    const isDev = /-dev\b/i.test(String(manifest?.version_name || ''));
+    if (!isDev) {
+      const betaRow = els.beta?.closest?.('.check-row');
+      if (betaRow) betaRow.style.display = 'none';
     }
 
     const saved = await chrome.storage.sync.get(Object.keys(DEFAULT_CONFIG));
     state = { ...DEFAULT_CONFIG, ...(saved || {}) };
     syncInputs();
     applyLocalization();
-    bindEvents();
+    bindEvents(isDev);
     await probeActiveTab();
   }
 

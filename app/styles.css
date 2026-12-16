@@ -587,6 +587,16 @@ html.tco-ready::before {
   display: none;
 }
 
+.tco-folder-ver {
+  padding: 12px 10px 2px;
+  font-size: 11px;
+  color: var(--tco-ink-muted);
+  opacity: 0.78;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .tco-folder-top {
   display: flex;
   justify-content: flex-end;
@@ -838,6 +848,8 @@ html.tco-ready::before {
   border-left: 3px solid transparent;
   background: var(--tco-surface);
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }
 
 .tco-row:hover {
@@ -2058,6 +2070,19 @@ html.tco-ready::before {
 .tco-dialog h3 {
   margin: 0 0 12px;
   font-size: 16px;
+}
+
+.tco-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tco-build-ver {
+  font-size: 11px;
+  color: var(--tco-ink-muted);
+  opacity: 0.82;
 }
 
 .tco-shortcuts {

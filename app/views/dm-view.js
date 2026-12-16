@@ -6,6 +6,7 @@
   let lastReadingFp = '';
   let lastOlderPull = 0;
   let unsendTimer = null;
+  let dmAutoFetchAttempted = false;
   const dmSliceStores = new WeakSet();
   let dmSliceCtx = null;
   let dmSliceFlushTimer = null;
@@ -82,7 +83,7 @@
 
   function pullOlderDm(ctx, silent = false) {
     const store = ctx.store;
-    if (!store.config.enableBetaFeatures) {
+    if (!TCO.isBetaActive?.(store.config)) {
       if (!silent) ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
@@ -104,7 +105,7 @@
 
   function sendActiveDm(ctx, btnEl) {
     const store = ctx.store;
-    if (!store.config.enableBetaFeatures) {
+    if (!TCO.isBetaActive?.(store.config)) {
       ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
@@ -153,7 +154,7 @@
 
   function openDmThread(ctx, tid) {
     const store = ctx.store;
-    if (!store.config.enableBetaFeatures) {
+    if (!TCO.isBetaActive?.(store.config)) {
       ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
@@ -162,18 +163,32 @@
     store.folder = 'dm';
     store.readingOverlay = null;
     store.dmActiveThreadId = tid;
-    store.dmBusy = true;
     lastReadingFp = '';
-    TCO.Extractor?.openDmThread?.(tid);
+    const needFetch = getStoreMessages(store, tid).length <= 1 && typeof TCO.DmAdapter?.fetchDmThreadMessages === 'function';
+    store.dmBusy = needFetch;
+    if (TCO.Extractor?.isOnMessagesPage?.()) {
+      TCO.Extractor?.openDmThread?.(tid);
+      setTimeout(() => TCO.Runtime?.resync?.(), 350);
+    }
     renderParts(ctx, ['list', 'reading', 'status']);
-    setTimeout(() => TCO.Runtime?.resync?.(), 350);
-    setTimeout(() => TCO.Runtime?.resync?.(), 1000);
-    setTimeout(() => TCO.Runtime?.resync?.(), 2100);
+    if (needFetch) {
+      Promise.resolve(TCO.DmAdapter.fetchDmThreadMessages(tid))
+        .then((res) => {
+          if (res?.reason === 'session_expired') {
+            ctx.toast?.(store.t().toasts.sessionExpired);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          store.dmBusy = false;
+          renderParts(ctx, ['list', 'reading', 'status']);
+        });
+    }
   }
 
   function armUnsend(ctx, mid) {
     const store = ctx.store;
-    if (!store.config.enableBetaFeatures) {
+    if (!TCO.isBetaActive?.(store.config)) {
       ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
@@ -200,7 +215,7 @@
 
   function confirmUnsend(ctx, mid) {
     const store = ctx.store;
-    if (!store.config.enableBetaFeatures) {
+    if (!TCO.isBetaActive?.(store.config)) {
       ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
@@ -235,24 +250,44 @@
 
   function refreshDm(ctx, btnEl) {
     const store = ctx.store;
-    if (!store.config.enableBetaFeatures) {
+    if (!TCO.isBetaActive?.(store.config)) {
       ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
     const tr = store.t();
+    dmAutoFetchAttempted = false;
     const btn = btnEl || ctx.root?.querySelector('[data-act="dm-refresh"]');
     TCO.Dom?.flashButtonState?.(btn, tr.feedback.syncing, { sticky: true, variant: 'pending' });
-    if (!TCO.Extractor?.isOnMessagesPage?.()) {
-      store.dmBusy = true;
-      TCO.Extractor?.navigateMessages?.();
-    }
-    TCO.Runtime?.resync?.();
-    setTimeout(() => {
+    store.dmBusy = true;
+    renderParts(ctx, ['list', 'status']);
+    if (TCO.Extractor?.isOnMessagesPage?.()) {
       TCO.Runtime?.resync?.();
-      const liveBtn = btn?.isConnected ? btn : ctx.root?.querySelector('[data-act="dm-refresh"]');
-      TCO.Dom?.flashButtonState?.(liveBtn, tr.feedback.synced, { variant: 'success', duration: 1600 });
-      ctx.toast?.(tr.toasts.synced);
-    }, 700);
+    }
+
+    const tasks = [];
+    if (typeof TCO.DmAdapter?.fetchDmInbox === 'function') {
+      tasks.push(Promise.resolve(TCO.DmAdapter.fetchDmInbox()));
+    }
+    if (store.dmActiveThreadId && typeof TCO.DmAdapter?.fetchDmThreadMessages === 'function') {
+      tasks.push(Promise.resolve(TCO.DmAdapter.fetchDmThreadMessages(store.dmActiveThreadId)));
+    }
+
+    Promise.all(tasks.map((p) => p.catch((err) => ({ ok: false, error: err }))))
+      .then((results) => {
+        const expired = results.some((r) => r?.reason === 'session_expired');
+        const liveBtn = btn?.isConnected ? btn : ctx.root?.querySelector('[data-act="dm-refresh"]');
+        if (expired) {
+          TCO.Dom?.restoreButtonState?.(liveBtn);
+          ctx.toast?.(tr.toasts.sessionExpired);
+        } else {
+          TCO.Dom?.flashButtonState?.(liveBtn, tr.feedback.synced, { variant: 'success', duration: 1600 });
+          ctx.toast?.(tr.toasts.synced);
+        }
+      })
+      .finally(() => {
+        store.dmBusy = false;
+        renderParts(ctx, ['folders', 'list', 'reading', 'status']);
+      });
   }
 
   function filteredThreads(store) {
@@ -342,7 +377,7 @@
     },
 
     getStatusSummary(ctx) {
-      if (!ctx.store.config.enableBetaFeatures) {
+      if (!TCO.isBetaActive?.(ctx.store.config)) {
         return { items: 0, unread: 0, updating: false };
       }
       const threads = getStoreThreads(ctx.store);
@@ -360,7 +395,7 @@
       const tr = store.t();
       const ls = tr.list;
       const esc = TCO.escapeHtml;
-      const betaEnabled = Boolean(store.config.enableBetaFeatures);
+      const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
 
       if (head) {
         TCO.Dom.setHtml(head, `
@@ -386,6 +421,16 @@
       }
       const list = filteredThreads(store);
       if (!list.length) {
+        if (!store.dmBusy && !dmAutoFetchAttempted && typeof TCO.DmAdapter?.fetchDmInbox === 'function') {
+          dmAutoFetchAttempted = true;
+          store.dmBusy = true;
+          Promise.resolve(TCO.DmAdapter.fetchDmInbox())
+            .catch(() => {})
+            .finally(() => {
+              store.dmBusy = false;
+              renderParts(ctx, ['folders', 'list', 'status']);
+            });
+        }
         TCO.Dom.setHtml(scroll, `
           <div class="tco-empty">
             <div>${store.dmBusy ? ls.loadingDm : ls.emptyDm}</div>
@@ -422,7 +467,7 @@
       const esc = TCO.escapeHtml;
       const lang = store.lang();
 
-      if (!store.config.enableBetaFeatures) {
+      if (!TCO.isBetaActive?.(store.config)) {
         const betaFp = `dm:beta-disabled:${lang}`;
         if (lastReadingFp === betaFp && pane.classList.contains('empty') && pane.querySelector('.tco-beta-placeholder')) return;
         lastReadingFp = betaFp;
@@ -662,6 +707,7 @@
       clearTimeout(unsendTimer);
       unsendTimer = null;
       clearDmSliceFlush();
+      dmAutoFetchAttempted = false;
       ctx.store.dmUnsendingId = null;
       lastReadingFp = '';
       ctx.videoMirror?.stop?.();

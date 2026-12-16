@@ -56,6 +56,7 @@
         this._toast('videoMissing', opts);
         return false;
       }
+      this.pauseBackgroundVideos(orig);
       const cap = orig.captureStream || orig.mozCaptureStream;
       if (typeof cap !== 'function') {
         this._toast('videoNoCapture', opts);
@@ -316,6 +317,31 @@
       const ok = attach();
       sync();
       return ok;
+    }
+
+    pauseBackgroundVideos(activeOrig = this.session?.orig || null) {
+      return VideoMirror.pauseBackgroundVideos(activeOrig);
+    }
+
+    static pauseBackgroundVideos(activeOrig = null) {
+      if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return 0;
+      const hidden = Boolean(document.hidden);
+      let pausedCount = 0;
+      for (const v of document.querySelectorAll('video')) {
+        if (!v || typeof v.pause !== 'function') continue;
+        const inAppRoot = Boolean(v.closest?.('#tco-app-root'));
+        if (!hidden) {
+          if (inAppRoot) continue;
+          if (activeOrig && v === activeOrig) continue;
+        }
+        if (!v.paused && !v.ended) {
+          try {
+            v.pause();
+            pausedCount++;
+          } catch (_) {}
+        }
+      }
+      return pausedCount;
     }
   }
 
