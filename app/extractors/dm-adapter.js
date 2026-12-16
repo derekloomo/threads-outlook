@@ -30,15 +30,198 @@
     }) || boxes[0] || null;
   }
 
-  function ingestDmBatch(payload, meta = null) {
+  function ingestDmBatch(payload, meta = null, activeOverride = null) {
     if (!payload || typeof payload !== 'object' || !TCO.RelayParser?.normalizeDmPayload) return null;
-    const batch = TCO.RelayParser.normalizeDmPayload(payload, meta, { activeThreadId: getDmThreadId() });
-    const hasThreads = Object.keys(batch.entities?.dmThreads || {}).length > 0;
-    const hasMsgs = Object.keys(batch.collections?.dmMessageIdsByThreadId || {}).length > 0;
-    if (hasThreads || hasMsgs) {
-      TCO.Store?.ingestBatch?.(batch, { activeThreadId: getDmThreadId() || undefined });
+    const activeId = activeOverride !== null ? activeOverride : getDmThreadId();
+    const batch = TCO.RelayParser.normalizeDmPayload(payload, meta, { activeThreadId: activeId });
+    const threadsCount = Object.keys(batch.entities?.dmThreads || {}).length;
+    const msgIdsByThread = batch.collections?.dmMessageIdsByThreadId || {};
+    const messagesCount = Object.values(msgIdsByThread).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0);
+    if (threadsCount > 0 || messagesCount > 0) {
+      TCO.Store?.ingestBatch?.(batch, { commitFeed: false, activeThreadId: activeId || undefined });
     }
-    return batch;
+    return { batch, threadsCount, messagesCount };
+  }
+
+  function getBaseOrigin() {
+    if (typeof window !== 'undefined' && window.location && /^https?:$/i.test(window.location.protocol)) {
+      return window.location.origin;
+    }
+    if (typeof location !== 'undefined' && location && /^https?:$/i.test(location.protocol)) {
+      return location.origin;
+    }
+    return 'https://www.threads.com';
+  }
+
+  function extractJsonScriptsFromHtml(html) {
+    const texts = [];
+    if (!html || typeof html !== 'string') return texts;
+    const re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      const attrs = m[1] || '';
+      if (!/type\s*=\s*["']application\/json["']/i.test(attrs)) continue;
+      if (m[2]) texts.push(m[2]);
+    }
+    return texts;
+  }
+
+  let dmInboxInFlight = null;
+  const dmThreadFetchInFlight = new Map();
+
+  function fetchDmInbox() {
+    if (dmInboxInFlight) return dmInboxInFlight;
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: 'unavailable' });
+
+    const inboxUrl = `${getBaseOrigin()}/messages`;
+    const task = fetch(inboxUrl, {
+      credentials: 'include',
+      headers: { Accept: 'text/html,application/xhtml+xml' }
+    })
+      .then((resp) => {
+        const finalUrl = String(resp?.url || '');
+        if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
+          return { ok: false, reason: 'session_expired' };
+        }
+        if (!resp || !resp.ok) {
+          return { ok: false, reason: 'http_error' };
+        }
+        return resp.text().then((html) => {
+          const blocks = extractJsonScriptsFromHtml(html);
+          const relevant = blocks.filter((raw) => {
+            if (!raw || typeof raw !== 'string') return false;
+            const hasSlideOrDm =
+              raw.includes('get_slide_mailbox_') ||
+              raw.includes('SlideThread') ||
+              raw.includes('BarcelonaMessagesThreadListMailboxQuery') ||
+              raw.includes('THMessagingViewerThread') ||
+              raw.includes('threads_by_folder') ||
+              raw.includes('direct_v2') ||
+              raw.includes('thread_v2_id');
+            if (!hasSlideOrDm) return false;
+            if (
+              raw.includes('SearchTypeaheadNullstate') &&
+              !raw.includes('get_slide_mailbox_') &&
+              !raw.includes('SlideThread')
+            ) {
+              return false;
+            }
+            return true;
+          });
+
+          relevant.sort((a, b) => {
+            const pa = (a.includes('BarcelonaMessagesThreadListMailboxQuery') || a.includes('get_slide_mailbox_')) ? 1 : 0;
+            const pb = (b.includes('BarcelonaMessagesThreadListMailboxQuery') || b.includes('get_slide_mailbox_')) ? 1 : 0;
+            return pb - pa;
+          });
+
+          let threadsCount = 0;
+          let messagesCount = 0;
+          for (const raw of relevant) {
+            try {
+              const json = JSON.parse(raw);
+              const res = ingestDmBatch(json, { source: 'dm-inbox-sjs', url: finalUrl || inboxUrl });
+              if (res) {
+                threadsCount += res.threadsCount;
+                messagesCount += res.messagesCount;
+              }
+            } catch (_) {}
+          }
+          return { ok: true, threadsCount, messagesCount };
+        });
+      })
+      .catch((err) => {
+        console.warn('[TCO] fetchDmInbox failed:', err);
+        return { ok: false, reason: 'network_error' };
+      })
+      .finally(() => {
+        dmInboxInFlight = null;
+      });
+
+    dmInboxInFlight = task;
+    return task;
+  }
+
+  function fetchDmThreadMessages(threadId) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return Promise.resolve({ ok: false, reason: 'missing-id' });
+    if (dmThreadFetchInFlight.has(tid)) return dmThreadFetchInFlight.get(tid);
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: 'unavailable' });
+
+    const origin = getBaseOrigin();
+    const candidates = [
+      `${origin}/messages/t/${encodeURIComponent(tid)}/`,
+      `${origin}/messages/${encodeURIComponent(tid)}`
+    ];
+
+    const tryUrl = (url) =>
+      fetch(url, {
+        credentials: 'include',
+        headers: { Accept: 'text/html,application/xhtml+xml' }
+      }).then((resp) => {
+        const finalUrl = String(resp?.url || '');
+        if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
+          return { ok: false, reason: 'session_expired', messagesCount: 0 };
+        }
+        if (!resp || !resp.ok) {
+          return { ok: false, reason: 'http_error', messagesCount: 0 };
+        }
+        return resp.text().then((html) => {
+          const blocks = extractJsonScriptsFromHtml(html);
+          let messagesCount = 0;
+          let threadsCount = 0;
+          for (const raw of blocks) {
+            if (!raw || typeof raw !== 'string') continue;
+            if (
+              !raw.includes('SlideMessage') &&
+              !raw.includes('TH1To1Message') &&
+              !raw.includes('SlideThread') &&
+              !raw.includes('get_slide_mailbox_') &&
+              !raw.includes('THMessaging') &&
+              !raw.includes('messages') &&
+              !raw.includes(tid)
+            ) {
+              continue;
+            }
+            try {
+              const json = JSON.parse(raw);
+              const res = ingestDmBatch(json, { source: 'dm-thread-sjs', url: finalUrl || url }, tid);
+              if (res) {
+                threadsCount += res.threadsCount;
+                messagesCount += res.messagesCount;
+              }
+            } catch (_) {}
+          }
+          return { ok: true, threadsCount, messagesCount };
+        });
+      });
+
+    const task = tryUrl(candidates[0])
+      .then((firstRes) => {
+        if (firstRes?.reason === 'session_expired') return firstRes;
+        if (firstRes?.ok && firstRes.messagesCount > 0) return firstRes;
+        return tryUrl(candidates[1]).then((secRes) => {
+          if (secRes?.reason === 'session_expired') return secRes;
+          if (secRes?.ok) {
+            return {
+              ok: true,
+              threadsCount: (firstRes?.threadsCount || 0) + (secRes.threadsCount || 0),
+              messagesCount: (firstRes?.messagesCount || 0) + (secRes.messagesCount || 0)
+            };
+          }
+          return firstRes?.ok ? firstRes : secRes;
+        });
+      })
+      .catch((err) => {
+        console.warn('[TCO] fetchDmThreadMessages failed:', err);
+        return { ok: false, reason: 'network_error', messagesCount: 0 };
+      })
+      .finally(() => {
+        dmThreadFetchInFlight.delete(tid);
+      });
+
+    dmThreadFetchInFlight.set(tid, task);
+    return task;
   }
 
   if (typeof window.addEventListener === 'function') {
@@ -377,6 +560,8 @@
     getDmThreadId,
     readDmSnapshot,
     normalizeDmRelayPayload: (payload, meta = null) => TCO.RelayParser?.normalizeDmPayload?.(payload, meta, { activeThreadId: getDmThreadId() }),
+    fetchDmInbox,
+    fetchDmThreadMessages,
     navigateMessages,
     openDmThread,
     loadOlderDm,

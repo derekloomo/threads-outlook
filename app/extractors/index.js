@@ -44,6 +44,8 @@
     followSidebarEntry: Feed.followSidebarEntry,
     getLiveVideo: Feed.getLiveVideo,
     navigateMessages: Dm.navigateMessages,
+    fetchDmInbox: Dm.fetchDmInbox,
+    fetchDmThreadMessages: Dm.fetchDmThreadMessages,
     openDmThread: Dm.openDmThread,
     loadOlderDm: Dm.loadOlderDm,
     scrollDmLatest: Dm.scrollDmLatest,

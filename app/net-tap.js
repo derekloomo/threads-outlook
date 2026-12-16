@@ -9,7 +9,7 @@
   const MAX_BUFFER_SIZE = 30;
   const GRAPHQL_RE = /\/(?:api\/graphql|graphql\/query)(?:\/|\?|$)/i;
   const DIRECT_API_RE = /\/(?:api\/v1\/direct_v2|direct_v2)(?:\/|\?|$)/i;
-  const RELEVANT_FRIENDLY_RE = /LikeMutation|UnlikeMutation|CreateReplyMutation|ReplyMutation|Feed|Timeline|Following|Liked|Saved|PostPage|Thread|Replies|Search|Profile|Direct|Inbox|Message/i;
+  const RELEVANT_FRIENDLY_RE = /LikeMutation|UnlikeMutation|CreateReplyMutation|ReplyMutation|Feed|Timeline|Following|Liked|Saved|PostPage|Thread|Replies|Search|Profile|Direct|Inbox|Message|BarcelonaMessages|SlideMailbox|SlideThread|SlideMessage|THMessaging|THViewer|Messaging/i;
   const NOISE_FRIENDLY_RE = /Logger|Logging|Telemetry|Analytics|QPL|Falco|Heartbeat|Presence|Typing|Experiment|Bootloader|WebBloks/i;
   const seenScripts = new WeakSet();
   const ringBuffer = [];
@@ -27,13 +27,34 @@
       text.includes('"reply_control"') ||
       text.includes('"text_post_app_info"') ||
       text.includes('"quoted_post"') ||
-      text.includes('"xdt_create_reply"')
+      text.includes('"xdt_create_reply"') ||
+      text.includes('BarcelonaMessages') ||
+      text.includes('slide_mailbox') ||
+      text.includes('SlideThread') ||
+      text.includes('SlideMessage') ||
+      text.includes('THMessaging') ||
+      text.includes('THViewer') ||
+      text.includes('threads_by_folder') ||
+      text.includes('/messages')
     );
+  }
+
+  function hasSlidePayloadKeys(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    const targets = [obj, obj.data];
+    for (const target of targets) {
+      if (!target || typeof target !== 'object') continue;
+      if (target.threads_by_folder) return true;
+      for (const k of Object.keys(target)) {
+        if (k.startsWith('get_slide_mailbox_')) return true;
+      }
+    }
+    return false;
   }
 
   function isRelevantTapPayload(payload, meta, rawText = '') {
     if (meta && meta.ok === false) return true;
-    if (meta?.url && DIRECT_API_RE.test(meta.url)) return true;
+    if (meta?.url && (DIRECT_API_RE.test(meta.url) || /\/messages(?:\/|\?|$)/i.test(meta.url))) return true;
     const fname = String(meta?.friendlyName || '');
     if (fname && RELEVANT_FRIENDLY_RE.test(fname)) return true;
     if (fname && NOISE_FRIENDLY_RE.test(fname)) {
@@ -42,7 +63,15 @@
     if (rawText) return hasInterestingToken(rawText);
     return Boolean(
       payload &&
-      (payload.errors || payload.inbox || payload.direct_inbox || payload.thread || payload.direct_thread || payload.thread_items)
+      (
+        payload.errors ||
+        payload.inbox ||
+        payload.direct_inbox ||
+        payload.thread ||
+        payload.direct_thread ||
+        payload.thread_items ||
+        hasSlidePayloadKeys(payload)
+      )
     );
   }
 

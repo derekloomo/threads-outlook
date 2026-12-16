@@ -1037,6 +1037,117 @@ function runOfflineFixtureTests(tco, errors) {
     'switching back to for_you must restore only C_ISO_FY_1'
   );
 
+  // 11. Slide DM schema (get_slide_mailbox_for_iris_subscription, SlideThread, THViewer1To1Thread, THMessagingUser, SlideMessage, TH1To1Message)
+  casesRun++;
+  const slideStore = new tco.Store(tco.DEFAULT_CONFIG);
+  const slideDmFixture = {
+    data: {
+      get_slide_mailbox_for_iris_subscription: {
+        id: 'FB_VIEWER_100',
+        threads_by_folder: {
+          edges: [
+            {
+              node: {
+                __typename: 'SlideThread',
+                id: 'SLIDE_TH_901',
+                as_micg_interface: {
+                  __typename: 'THViewer1To1Thread',
+                  __isTHMessagingViewerThread: 'THViewer1To1Thread',
+                  id: 'SLIDE_TH_901',
+                  is_unread: true,
+                  timestamp_ms: 1730006000000,
+                  snippet: 'Hey, did you see the deck?',
+                  participants: {
+                    nodes: [
+                      {
+                        __typename: 'THMessagingUser',
+                        id: 'FB_VIEWER_100',
+                        igid: 'IG_VIEWER_100',
+                        username: 'me_slide',
+                        name: 'Me Slide',
+                        profile_pic_uri: 'https://img/me.jpg'
+                      },
+                      {
+                        __typename: 'THMessagingUser',
+                        id: 'FB_PARTNER_200',
+                        igid: 'IG_PARTNER_200',
+                        username: 'zoe_design',
+                        name: 'Zoe Lin',
+                        profile_pic_uri: 'https://img/zoe.jpg'
+                      }
+                    ]
+                  }
+                },
+                messages: {
+                  edges: [
+                    {
+                      node: {
+                        __typename: 'SlideMessage',
+                        id: 'SLIDE_M_2',
+                        as_micg_interface: {
+                          __typename: 'TH1To1Message',
+                          message_id: 'SLIDE_M_2',
+                          sender_fbid: 'FB_PARTNER_200',
+                          timestamp_ms: 1730005950000,
+                          content: { text: 'Hey, did you see the deck?' }
+                        }
+                      }
+                    },
+                    {
+                      node: {
+                        __typename: 'SlideMessage',
+                        id: 'SLIDE_M_1',
+                        as_micg_interface: {
+                          __typename: 'TH1To1Message',
+                          message_id: 'SLIDE_M_1',
+                          sender_fbid: 'FB_VIEWER_100',
+                          timestamp_ms: 1730005900000,
+                          content: { text: 'Sent you the draft' }
+                        }
+                      }
+                    },
+                    {
+                      node: {
+                        __typename: 'SlideMessage',
+                        id: 'SLIDE_M_3',
+                        as_micg_interface: {
+                          __typename: 'TH1To1Message',
+                          message_id: 'SLIDE_M_3',
+                          sender_fbid: 'FB_PARTNER_200',
+                          timestamp_ms: 1730006000000,
+                          content: { __typename: 'UnknownSlideCard', custom_blob: { ok: true } }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  };
+  const slideBatch = tco.RelayParser.normalizeDmPayload(slideDmFixture);
+  assert(Boolean(slideBatch.entities.dmThreads.SLIDE_TH_901), 'Slide thread SLIDE_TH_901 missing from normalizeDmPayload');
+  slideStore.ingestBatch(slideBatch, { commitFeed: false });
+  const slideThreads = slideStore.getDmThreads();
+  const sThread = slideThreads.find((t) => t.id === 'SLIDE_TH_901');
+  assert(Boolean(sThread), 'SLIDE_TH_901 missing from slideStore.getDmThreads()');
+  assert(sThread.name === 'Zoe Lin', `expected partner name Zoe Lin, got ${sThread.name}`);
+  assert(sThread.partnerUsername === 'zoe_design', `expected partnerUsername zoe_design, got ${sThread.partnerUsername}`);
+  assert(sThread.avatarUrl === 'https://img/zoe.jpg', `expected avatarUrl https://img/zoe.jpg, got ${sThread.avatarUrl}`);
+  assert(sThread.unread === true, 'expected SLIDE_TH_901 unread === true');
+  assert(sThread.preview === 'Hey, did you see the deck?', `unexpected preview: ${sThread.preview}`);
+  const slideMsgs = slideStore.getDmMessages('SLIDE_TH_901');
+  assert(
+    slideMsgs.map((m) => m.id).join(',') === 'SLIDE_M_1,SLIDE_M_2,SLIDE_M_3',
+    `expected chronological Slide messages SLIDE_M_1,SLIDE_M_2,SLIDE_M_3, got ${slideMsgs.map((m) => m.id).join(',')}`
+  );
+  assert(slideMsgs[0].isSelf === true, 'SLIDE_M_1 from viewer FBID must be isSelf=true');
+  assert(slideMsgs[1].isSelf === false, 'SLIDE_M_2 from partner FBID must be isSelf=false');
+  assert(slideMsgs[2].text === '[Attachment]', `expected [Attachment] fallback placeholder, got ${slideMsgs[2].text}`);
+
   return casesRun;
 }
 
