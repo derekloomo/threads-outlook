@@ -1052,11 +1052,6 @@
           key: '__more__',
           html: `<div style="text-align:center;padding:6px 0"><button type="button" class="tco-btn" data-act="load-more-replies" data-action="load-more-replies" data-id="${esc(post.id)}" ${isLoadingMoreReplies ? 'disabled' : ''}>${esc(moreLabel)}</button></div>`
         });
-      } else if (onNativeDetail) {
-        items.push({
-          key: '__more__',
-          html: `<div style="text-align:center;padding:6px 0"><button type="button" class="tco-btn" data-act="more-replies">${rd.loadMoreReplies}</button></div>`
-        });
       }
       repliesFp = fpParts.join('\n');
     }
@@ -1760,7 +1755,8 @@
         });
         store.loadingReplyId = postId;
         store.loadingReplyStartedAt = Date.now();
-        Promise.resolve(TCO.Extractor?.fetchMorePostReplies?.(postId))
+        const fetchMore = TCO.FeedAdapter?.fetchMorePostReplies || TCO.Extractor?.fetchMorePostReplies;
+        Promise.resolve(typeof fetchMore === 'function' ? fetchMore(postId) : { ok: false, reason: 'no_replies_found' })
           .then((res) => {
             if (res?.reason === 'session_expired') {
               ctx.toast?.(tr.toasts.sessionExpired);
@@ -1776,6 +1772,9 @@
               store.loadingReplyId = null;
               store.loadingReplyStartedAt = 0;
             }
+            preserveReadingScroll(ctx, postId, () => {
+              renderParts(ctx, ['reading']);
+            });
             if (scroller && scroller.isConnected && store.selectedId === postId) {
               scroller.scrollTop = savedTop;
               requestAnimationFrame(() => {

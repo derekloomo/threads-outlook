@@ -858,6 +858,88 @@ function runOfflineFixtureTests(tco, errors) {
   assert((store.collections.feedsByKey.home || []).length === homeCountBefore8, 'downward ingest mutated feedsByKey.home');
   assert((store.collections.feedsByKey.following || []).length === folCountBefore8, 'downward ingest mutated feedsByKey.following');
 
+  // 9. Cursor pagination regression: top-level direct_replies page_info must not be overwritten by nested child page_info, and cursor batch 2 appends cleanly without duplicates
+  casesRun++;
+  const cursorPage1Fixture = {
+    data: {
+      direct_replies: {
+        page_info: { end_cursor: 'CUR_1', has_next_page: true },
+        edges: [
+          {
+            node: {
+              media: {
+                pk: '99101',
+                code: 'C_PG1_R1',
+                taken_at: 1730004010,
+                user: { pk: '70', username: 'grace' },
+                caption: { text: 'Page 1 reply' }
+              },
+              direct_replies: {
+                page_info: { end_cursor: null, has_next_page: false },
+                edges: []
+              },
+              page_info: { end_cursor: null, has_next_page: false }
+            }
+          }
+        ]
+      }
+    }
+  };
+  const page1Batch = tco.RelayParser.normalizeRelayPayload(
+    cursorPage1Fixture,
+    { source: 'permalink_sjs', targetPostId: 'CUR_ROOT' },
+    { opAuthor: 'alice' }
+  );
+  store.ingestBatch(page1Batch, { commitFeed: false, append: true });
+  assert(store.getReplyPageInfo('CUR_ROOT')?.endCursor === 'CUR_1', 'top-level CUR_1 cursor was overwritten by nested page_info');
+  assert(store.getReplyPageInfo('CUR_ROOT')?.hasNextPage === true, 'expected hasNextPage=true for CUR_ROOT after page 1');
+  assert(store.getReplies('CUR_ROOT').some((r) => r.id === 'C_PG1_R1'), 'C_PG1_R1 missing after page 1 ingest');
+
+  const cursorPage2Fixture = {
+    data: {
+      direct_replies: {
+        page_info: { end_cursor: null, has_next_page: false },
+        edges: [
+          {
+            node: {
+              media: {
+                pk: '99101',
+                code: 'C_PG1_R1',
+                taken_at: 1730004010,
+                user: { pk: '70', username: 'grace' },
+                caption: { text: 'Page 1 reply' }
+              }
+            }
+          },
+          {
+            node: {
+              media: {
+                pk: '99102',
+                code: 'C_PG2_R2',
+                taken_at: 1730004020,
+                user: { pk: '71', username: 'henry' },
+                caption: { text: 'Page 2 reply' }
+              }
+            }
+          }
+        ]
+      }
+    }
+  };
+  const page2Batch = tco.RelayParser.normalizeRelayPayload(
+    cursorPage2Fixture,
+    { source: 'permalink_sjs', targetPostId: 'CUR_ROOT' },
+    { opAuthor: 'alice' }
+  );
+  store.ingestBatch(page2Batch, { commitFeed: false, append: true });
+  const mergedCursorReplies = store.getReplies('CUR_ROOT');
+  const mergedCursorIds = mergedCursorReplies.map((r) => r.id);
+  assert(
+    mergedCursorIds.length === 2 && mergedCursorIds.includes('C_PG1_R1') && mergedCursorIds.includes('C_PG2_R2'),
+    `expected exactly C_PG1_R1 and C_PG2_R2 after page 2, got ${mergedCursorIds.join(',')}`
+  );
+  assert(store.getReplyPageInfo('CUR_ROOT')?.hasNextPage === false, 'expected hasNextPage=false after page 2');
+
   return casesRun;
 }
 

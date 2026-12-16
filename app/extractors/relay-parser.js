@@ -188,8 +188,25 @@
     const quotedIds = new Set();
     let containingChain = null;
     let replyPageInfo = null;
+    let replyPageInfoPriority = 0;
     let steps = 0;
     const MAX_NODES = 40000;
+
+    const considerReplyPageInfo = (pi, priority) => {
+      if (!pi || typeof pi.has_next_page !== 'boolean') return;
+      const incomingHasMore = Boolean(pi.has_next_page && pi.end_cursor);
+      const currentHasMore = Boolean(replyPageInfo?.has_next_page && replyPageInfo?.end_cursor);
+      if (!replyPageInfo) {
+        replyPageInfo = pi;
+        replyPageInfoPriority = priority;
+        return;
+      }
+      if (currentHasMore && !incomingHasMore) return;
+      if (priority > replyPageInfoPriority || (!currentHasMore && incomingHasMore)) {
+        replyPageInfo = pi;
+        replyPageInfoPriority = priority;
+      }
+    };
 
     const addUser = (rawUser) => {
       if (!rawUser || typeof rawUser !== 'object') return;
@@ -297,7 +314,7 @@
 
       if (Array.isArray(cur.reply_threads) && cur.reply_threads.length) {
         if (cur.page_info && typeof cur.page_info.has_next_page === 'boolean') {
-          replyPageInfo = cur.page_info;
+          considerReplyPageInfo(cur.page_info, 2);
         }
         for (const rt of cur.reply_threads) {
           if (Array.isArray(rt?.thread_items) && rt.thread_items.length) {
@@ -308,17 +325,16 @@
       }
 
       if (cur.direct_replies?.page_info && typeof cur.direct_replies.page_info.has_next_page === 'boolean') {
-        replyPageInfo = cur.direct_replies.page_info;
+        considerReplyPageInfo(cur.direct_replies.page_info, 3);
       } else if (cur.reply_threads_connection?.page_info && typeof cur.reply_threads_connection.page_info.has_next_page === 'boolean') {
-        replyPageInfo = cur.reply_threads_connection.page_info;
+        considerReplyPageInfo(cur.reply_threads_connection.page_info, 3);
       } else if (
-        !replyPageInfo &&
         cur.page_info &&
         typeof cur.page_info.has_next_page === 'boolean' &&
         (Array.isArray(cur.edges) || Array.isArray(cur.reply_threads)) &&
         (focalPostId || containingChain || replyChains.length > 0)
       ) {
-        replyPageInfo = cur.page_info;
+        considerReplyPageInfo(cur.page_info, 1);
       }
 
       if (cur.media && typeof cur.media === 'object') {
