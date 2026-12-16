@@ -6,6 +6,9 @@
   let lastReadingFp = '';
   let lastOlderPull = 0;
   let unsendTimer = null;
+  const dmSliceStores = new WeakSet();
+  let dmSliceCtx = null;
+  let dmSliceFlushTimer = null;
 
   function safeStringify(val) {
     try {
@@ -13,6 +16,51 @@
     } catch (_) {
       return '';
     }
+  }
+
+  function getStoreThreads(store) {
+    if (typeof store?.getDmThreads === 'function') return store.getDmThreads();
+    if (typeof TCO.Store?.getDmThreads === 'function') return TCO.Store.getDmThreads();
+    return store?.dmThreads || [];
+  }
+
+  function getStoreMessages(store, tid) {
+    if (!tid) return [];
+    if (typeof store?.getDmMessages === 'function') return store.getDmMessages(tid);
+    if (typeof TCO.Store?.getDmMessages === 'function') return TCO.Store.getDmMessages(tid);
+    return store?.dmHistoryByThread?.get?.(tid) || [];
+  }
+
+  function clearDmSliceFlush() {
+    if (dmSliceFlushTimer !== null) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(dmSliceFlushTimer);
+      else clearTimeout(dmSliceFlushTimer);
+      dmSliceFlushTimer = null;
+    }
+  }
+
+  function ensureDmSliceSubscription(ctx) {
+    if (!ctx?.store || typeof ctx.store.subscribe !== 'function') return;
+    dmSliceCtx = ctx;
+    if (dmSliceStores.has(ctx.store)) return;
+    dmSliceStores.add(ctx.store);
+    ctx.store.subscribe('dm', (store) => {
+      if (dmSliceFlushTimer !== null) return;
+      const runFlush = () => {
+        dmSliceFlushTimer = null;
+        const activeCtx = dmSliceCtx;
+        if (!activeCtx?.root || !document.contains(activeCtx.root)) return;
+        const parts = TCO.Nav?.getActiveViewId?.(store) === 'dm'
+          ? ['folders', 'list', 'reading', 'status']
+          : ['folders'];
+        renderParts(activeCtx, parts);
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        dmSliceFlushTimer = requestAnimationFrame(runFlush);
+      } else {
+        dmSliceFlushTimer = setTimeout(runFlush, 16);
+      }
+    });
   }
 
   function renderParts(ctx, parts) {
@@ -184,7 +232,7 @@
   }
 
   function filteredThreads(store) {
-    let list = store.dmThreads || [];
+    let list = getStoreThreads(store);
     const q = String(store.searchQuery || '').trim().toLowerCase();
     if (q) {
       list = list.filter((t) => `${t.name || ''} ${t.preview || ''}`.toLowerCase().includes(q));
@@ -196,6 +244,7 @@
     id: 'dm',
 
     ingest(snap, ctx) {
+      ensureDmSliceSubscription(ctx);
       const store = ctx.store;
       const dm = snap?.dm || {};
       store.dmBusy = false;
@@ -203,31 +252,65 @@
 
       let listDirty = snap.pageType !== store.lastPageType;
       let readingDirty = false;
+      const prevActiveTid = store.dmActiveThreadId;
+      const tid = dm.activeChat?.threadId || dm.activeThreadId || '';
+      const preferPrepend = Date.now() < store.dmOlderWindowUntil;
+      const messagesByThreadId = dm.activeChat && tid
+        ? { [tid]: dm.activeChat.messages || [] }
+        : undefined;
 
-      if (dm.threads?.length) {
-        if (safeStringify(store.dmThreads) !== safeStringify(dm.threads)) {
-          store.dmThreads = dm.threads;
+      if (typeof store.upsertDmData === 'function') {
+        const prevThreads = getStoreThreads(store);
+        const prevMsgs = tid ? getStoreMessages(store, tid) : [];
+        const res = store.upsertDmData({
+          threads: dm.threads?.length ? dm.threads : undefined,
+          messagesByThreadId,
+          activeThreadId: dm.activeThreadId || undefined,
+          preferPrepend
+        });
+        const nextThreads = getStoreThreads(store);
+        if (res?.changed && safeStringify(prevThreads) !== safeStringify(nextThreads)) {
           listDirty = true;
         }
-      }
-      if (dm.activeThreadId && dm.activeThreadId !== store.dmActiveThreadId) {
-        store.dmActiveThreadId = dm.activeThreadId;
-        listDirty = true;
-        readingDirty = true;
-      }
-      if (dm.activeChat) {
-        const tid = dm.activeChat.threadId;
-        const prev = tid ? (store.dmHistoryByThread.get(tid) || []) : [];
-        const preferPrepend = Date.now() < store.dmOlderWindowUntil;
-        const merged = TCO.Schema.mergeDmHistory(prev, dm.activeChat.messages || [], preferPrepend);
-        if (tid) store.dmHistoryByThread.set(tid, merged);
-        const nextChat = { ...dm.activeChat, messages: merged };
-        if (safeStringify(store.dmChat) !== safeStringify(nextChat)) {
-          store.dmChat = nextChat;
-          store.dmMessages = merged;
-          store.dmPartner = nextChat.partnerName || '';
-          store.dmLastMsgCount = merged.length;
+        if (dm.activeThreadId && dm.activeThreadId !== prevActiveTid) {
+          listDirty = true;
           readingDirty = true;
+        }
+        if (dm.activeChat && tid) {
+          const merged = getStoreMessages(store, tid);
+          const nextChat = { ...dm.activeChat, messages: merged };
+          if (safeStringify(store.dmChat) !== safeStringify(nextChat) || merged.length !== prevMsgs.length) {
+            store.dmChat = nextChat;
+            store.dmMessages = merged;
+            store.dmPartner = nextChat.partnerName || '';
+            store.dmLastMsgCount = merged.length;
+            readingDirty = true;
+          }
+        }
+      } else {
+        if (dm.threads?.length) {
+          if (safeStringify(store.dmThreads) !== safeStringify(dm.threads)) {
+            store.dmThreads = dm.threads;
+            listDirty = true;
+          }
+        }
+        if (dm.activeThreadId && dm.activeThreadId !== store.dmActiveThreadId) {
+          store.dmActiveThreadId = dm.activeThreadId;
+          listDirty = true;
+          readingDirty = true;
+        }
+        if (dm.activeChat) {
+          const prev = tid ? (store.dmHistoryByThread.get(tid) || []) : [];
+          const merged = TCO.Schema.mergeDmHistory(prev, dm.activeChat.messages || [], preferPrepend);
+          if (tid) store.dmHistoryByThread.set(tid, merged);
+          const nextChat = { ...dm.activeChat, messages: merged };
+          if (safeStringify(store.dmChat) !== safeStringify(nextChat)) {
+            store.dmChat = nextChat;
+            store.dmMessages = merged;
+            store.dmPartner = nextChat.partnerName || '';
+            store.dmLastMsgCount = merged.length;
+            readingDirty = true;
+          }
         }
       }
 
@@ -235,7 +318,7 @@
     },
 
     getStatusSummary(ctx) {
-      const threads = ctx.store.dmThreads || [];
+      const threads = getStoreThreads(ctx.store);
       return {
         items: threads.length,
         unread: threads.filter((t) => t.unread).length,
@@ -244,6 +327,7 @@
     },
 
     renderList(ctx, el) {
+      ensureDmSliceSubscription(ctx);
       const store = ctx.store;
       const { head, scroll } = resolveListNodes(ctx, el);
       const tr = store.t();
@@ -294,6 +378,7 @@
 
     renderReading(ctx, pane) {
       if (!pane) return;
+      ensureDmSliceSubscription(ctx);
       const store = ctx.store;
 
       if (store.readingOverlay === 'compose' && TCO.FeedView?.renderCompose) {
@@ -318,10 +403,13 @@
 
       const revealKey = `dm:${tid}`;
       const revealed = !store.config.blurMedia || store.revealedIds.has(revealKey);
+      const allThreads = getStoreThreads(store);
       const chat = store.dmChat && store.dmChat.threadId === tid ? store.dmChat : null;
-      const msgs = chat?.messages || [];
-      const partner = chat?.partnerName || store.dmThreads.find((t) => t.id === tid)?.name || 'Direct Message';
-      const partnerHandle = chat?.partnerUsername || '';
+      const storeMsgs = getStoreMessages(store, tid);
+      const msgs = storeMsgs.length ? storeMsgs : (chat?.messages || []);
+      const matchedThread = allThreads.find((t) => t.id === tid) || null;
+      const partner = chat?.partnerName || matchedThread?.name || 'Direct Message';
+      const partnerHandle = chat?.partnerUsername || matchedThread?.partnerUsername || '';
       const selfLabel = (store.config.displayName || '').trim() || (lang === 'zh-Hant' ? '我' : 'You');
       const canReply = Boolean(chat?.canReply);
       const hasDmMedia = msgs.some((m) => m.hasMedia || (m.sharedPosts || []).some((s) => s.thumb));
@@ -495,13 +583,16 @@
         openDmThread(ctx, list[next].id);
         return true;
       }
-      if (e.key === ' ' && store.dmChat) {
-        const hasDmVisual = (store.dmChat.messages || []).some(
+      const activeDmTid = store.dmActiveThreadId || store.dmChat?.threadId || '';
+      const activeDmMsgs = getStoreMessages(store, activeDmTid);
+      if (e.key === ' ' && (activeDmMsgs.length || store.dmChat)) {
+        const msgsToCheck = activeDmMsgs.length ? activeDmMsgs : (store.dmChat?.messages || []);
+        const hasDmVisual = msgsToCheck.some(
           (m) => m.hasMedia || (m.sharedPosts || []).some((s) => s.thumb)
         );
         if (hasDmVisual) {
           e.preventDefault();
-          const key = `dm:${store.dmChat.threadId}`;
+          const key = `dm:${activeDmTid}`;
           if (store.revealedIds.has(key)) store.revealedIds.delete(key);
           else store.revealedIds.add(key);
           renderParts(ctx, ['reading']);
@@ -514,6 +605,7 @@
     onLeave(ctx) {
       clearTimeout(unsendTimer);
       unsendTimer = null;
+      clearDmSliceFlush();
       ctx.store.dmUnsendingId = null;
       lastReadingFp = '';
       ctx.videoMirror?.stop?.();
@@ -588,7 +680,9 @@
       lightbox(ctx, el) {
         const id = el.dataset.id;
         const idx = Number(el.dataset.idx || 0);
-        const msg = (ctx.store.dmChat?.messages || []).find((m) => m.id === id);
+        const tid = ctx.store.dmActiveThreadId || ctx.store.dmChat?.threadId || '';
+        const msgs = getStoreMessages(ctx.store, tid);
+        const msg = (msgs.length ? msgs : (ctx.store.dmChat?.messages || [])).find((m) => m.id === id);
         const imgs = (msg?.media || []).filter((m) => m.type === 'image');
         if (imgs.length) ctx.openLightbox?.(imgs, idx);
       }

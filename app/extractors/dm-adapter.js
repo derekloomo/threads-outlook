@@ -169,6 +169,307 @@
   const DM_SELF_CUE_PAT = /\bYou sent\b|你傳送了|你已傳送/i;
   const DM_SELF_TEXT_PAT = /^(You sent|你傳送了|你已傳送)$/i;
 
+  let hasJsonDmThreads = false;
+  const jsonDmThreadIds = new Set();
+  let viewerUserId = '';
+
+  function detectViewerUserId(payload) {
+    if (payload && typeof payload === 'object') {
+      const cand =
+        payload.viewer_id ||
+        payload.viewer?.pk ||
+        payload.viewer?.id ||
+        payload.inbox?.viewer_id ||
+        payload.direct_inbox?.viewer_id ||
+        payload.data?.viewer?.user?.pk ||
+        payload.data?.viewer?.user?.id ||
+        '';
+      if (cand) {
+        viewerUserId = String(cand);
+        return viewerUserId;
+      }
+    }
+    if (!viewerUserId && typeof document !== 'undefined' && typeof document.cookie === 'string') {
+      try {
+        const m = document.cookie.match(/(?:^|;\s*)ds_user_id=(\d+)/);
+        if (m) viewerUserId = m[1];
+      } catch (_) {}
+    }
+    return viewerUserId;
+  }
+
+  function formatDmTimestampMs(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    if (n > 1e14) return Math.floor(n / 1000);
+    if (n < 1e12) return Math.floor(n * 1000);
+    return Math.floor(n);
+  }
+
+  function formatDmTimeLabel(tsMs) {
+    if (!tsMs || tsMs <= 0) return '';
+    if (typeof TCO.formatTimestamp === 'function') {
+      const lang = TCO.Store?.getActive?.()?.lang?.() || 'en';
+      return TCO.formatTimestamp(tsMs, lang)?.short || '';
+    }
+    return '';
+  }
+
+  function extractDmItemText(item) {
+    if (!item || typeof item !== 'object') return '';
+    const candidates = [
+      item.text,
+      item.message,
+      item.action_log?.description,
+      item.link?.text,
+      item.placeholder?.message
+    ];
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim()) return c.trim();
+    }
+    return '';
+  }
+
+  function extractDmItemMedia(item) {
+    const media = [];
+    const seen = new Set();
+    const pushObj = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      if (Array.isArray(obj.video_versions) && obj.video_versions.length) {
+        const url = obj.video_versions[0]?.url || '';
+        const poster = obj.image_versions2?.candidates?.[0]?.url || '';
+        const key = url || poster;
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          media.push({ type: 'video', url, poster, liveKey: '', isLiveStream: !url, alt: '' });
+        }
+        return;
+      }
+      const imgUrl = obj.image_versions2?.candidates?.[0]?.url || '';
+      if (imgUrl && !seen.has(imgUrl)) {
+        seen.add(imgUrl);
+        media.push({ type: 'image', url: imgUrl, alt: '' });
+      }
+    };
+
+    pushObj(item.media);
+    pushObj(item.visual_media?.media);
+    pushObj(item.raven_media);
+    const gifUrl = item.animated_media?.images?.fixed_height?.url || item.animated_media?.images?.original?.url || '';
+    if (gifUrl && !seen.has(gifUrl)) {
+      seen.add(gifUrl);
+      media.push({ type: 'image', url: gifUrl, alt: 'GIF' });
+    }
+    return media;
+  }
+
+  function extractDmItemSharedPosts(item) {
+    const origin = /^https?:$/i.test(location.protocol) ? location.origin : 'https://www.threads.com';
+    const cards = [];
+    const seen = new Set();
+
+    const addShare = (share) => {
+      if (!share || typeof share !== 'object') return;
+      const post = share.media || share.clip || share.video || share;
+      const code = post.code || share.code || '';
+      const author = post.user?.username || share.user?.username || share.header_title_text || '';
+      const rawUrl = share.action_url || share.target_url || share.url || (author && code ? `/@${author}/post/${code}` : '');
+      const parsed = rawUrl ? U.safeParseUrl(rawUrl, origin) : null;
+      const url = parsed?.href || rawUrl || '';
+      if (!url || seen.has(url)) return;
+      seen.add(url);
+      const text = post.caption?.text || share.title_text || share.subtitle_text || share.preview_text || '';
+      const thumb =
+        post.image_versions2?.candidates?.[0]?.url ||
+        share.preview_url ||
+        share.header_icon_url ||
+        '';
+      cards.push(TCO.Schema.createDmSharedCard({ url, author, text, thumb }));
+    };
+
+    if (item.media_share) addShare(item.media_share);
+    if (item.clip?.clip) addShare(item.clip.clip);
+    if (item.felix_share?.video) addShare(item.felix_share.video);
+    if (Array.isArray(item.xma_media_share)) {
+      for (const x of item.xma_media_share) addShare(x);
+    } else if (item.xma_media_share) {
+      addShare(item.xma_media_share);
+    }
+    if (item.link?.link_context?.link_url) {
+      addShare({
+        url: item.link.link_context.link_url,
+        title_text: item.link.link_context.link_title || '',
+        preview_url: item.link.link_context.link_image_url || ''
+      });
+    }
+    return cards;
+  }
+
+  function normalizeDmThreadObject(raw, vId, activeId) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = String(raw.thread_v2_id || raw.thread_id || raw.id || '').trim();
+    if (!id) return null;
+
+    const users = Array.isArray(raw.users) ? raw.users : [];
+    const partners = vId
+      ? users.filter((u) => u && String(u.pk || u.id || u.interop_messaging_user_id || '') !== vId)
+      : users;
+    const primaryPartner = partners[0] || users[0] || null;
+    const partnerUsername = String(primaryPartner?.username || '').trim();
+    const titleNames = partners.map((u) => u?.full_name || u?.username).filter(Boolean).join(', ');
+    const name = String(raw.thread_title || titleNames || partnerUsername || `Thread ${id.slice(-4)}`).trim();
+    const lastActivityAt = formatDmTimestampMs(raw.last_activity_at || raw.last_permanent_item?.timestamp || 0);
+    const preview = extractDmItemText(raw.last_permanent_item) || '';
+
+    let unread = Boolean(raw.read_state > 0 || raw.has_unread || raw.unread_count > 0);
+    if (!unread && vId && raw.last_seen_at && raw.last_permanent_item?.timestamp) {
+      const seenTs = Number(raw.last_seen_at[vId]?.timestamp || 0);
+      const lastTs = Number(raw.last_permanent_item.timestamp || 0);
+      const lastSender = String(raw.last_permanent_item.user_id || '');
+      if (seenTs > 0 && lastTs > seenTs && lastSender !== vId) unread = true;
+    }
+
+    const thread = TCO.Schema.createDmThread({
+      id,
+      name,
+      partnerUsername,
+      preview,
+      timeLabel: formatDmTimeLabel(lastActivityAt),
+      lastActivityAt,
+      unread,
+      isActive: Boolean(activeId && id === activeId),
+      avatarUrl: String(primaryPartner?.profile_pic_url || ''),
+      avatarLetter: (name[0] || 'M').toUpperCase(),
+      avatarColor: TCO.hashColor(name)
+    });
+
+    const rawItems = Array.isArray(raw.items)
+      ? raw.items
+      : (Array.isArray(raw.messages?.edges)
+        ? raw.messages.edges.map((e) => e?.node || e)
+        : (Array.isArray(raw.messages?.nodes) ? raw.messages.nodes : []));
+
+    const msgs = [];
+    for (let idx = 0; idx < rawItems.length; idx++) {
+      const item = rawItems[idx];
+      if (!item || typeof item !== 'object') continue;
+      const mid = String(item.item_id || item.client_context || item.id || `dm-${id}-${idx}`);
+      const timestamp = formatDmTimestampMs(item.timestamp || item.created_at || 0);
+      const senderId = String(item.user_id || item.sender_id || item.user?.pk || item.user?.id || '');
+      const isSelf = typeof item.is_sent_by_viewer === 'boolean'
+        ? item.is_sent_by_viewer
+        : Boolean(vId && senderId && senderId === vId);
+      const text = extractDmItemText(item);
+      const media = extractDmItemMedia(item);
+      const sharedPosts = extractDmItemSharedPosts(item);
+      if (!text && !media.length && !sharedPosts.length) continue;
+
+      msgs.push(TCO.Schema.createDmMessage({
+        id: mid,
+        kind: 'message',
+        isSelf,
+        text,
+        timestamp,
+        media,
+        sharedPosts,
+        hasMedia: media.length > 0
+      }));
+    }
+
+    if (msgs.length > 1) {
+      msgs.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+    }
+
+    return { thread, msgs };
+  }
+
+  function normalizeDmRelayPayload(payload, _meta = null) {
+    const empty = { threads: [], messagesByThreadId: Object.create(null), count: 0 };
+    if (!payload || typeof payload !== 'object') return empty;
+
+    const vId = detectViewerUserId(payload);
+    const activeId = getDmThreadId();
+    const stack = [payload];
+    const visited = new WeakSet();
+    const threadsById = new Map();
+    const messagesByThreadId = Object.create(null);
+    let steps = 0;
+    const MAX_NODES = 20000;
+
+    const ingestRawThread = (rawThread) => {
+      const parsed = normalizeDmThreadObject(rawThread, vId, activeId);
+      if (!parsed) return;
+      threadsById.set(parsed.thread.id, parsed.thread);
+      if (parsed.msgs.length) {
+        messagesByThreadId[parsed.thread.id] = parsed.msgs;
+      }
+    };
+
+    while (stack.length && steps < MAX_NODES) {
+      steps++;
+      const cur = stack.pop();
+      if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
+      visited.add(cur);
+
+      if (Array.isArray(cur)) {
+        for (let i = cur.length - 1; i >= 0; i--) {
+          if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
+        }
+        continue;
+      }
+
+      const inboxObj = cur.inbox || cur.direct_inbox || null;
+      if (inboxObj && Array.isArray(inboxObj.threads)) {
+        for (const rt of inboxObj.threads) ingestRawThread(rt);
+      }
+
+      if (cur.thread && typeof cur.thread === 'object' && (cur.thread.thread_id || cur.thread.thread_v2_id)) {
+        ingestRawThread(cur.thread);
+      } else if (cur.direct_thread && typeof cur.direct_thread === 'object') {
+        ingestRawThread(cur.direct_thread);
+      } else if ((cur.thread_id || cur.thread_v2_id) && (Array.isArray(cur.users) || Array.isArray(cur.items) || cur.last_permanent_item || cur.messages)) {
+        ingestRawThread(cur);
+      }
+
+      const vals = Object.values(cur);
+      for (let i = vals.length - 1; i >= 0; i--) {
+        const val = vals[i];
+        if (val && typeof val === 'object' && !visited.has(val)) {
+          stack.push(val);
+        }
+      }
+    }
+
+    const threads = Array.from(threadsById.values());
+    const msgThreadIds = Object.keys(messagesByThreadId);
+    const count = threads.length + msgThreadIds.length;
+    if (count > 0) {
+      if (threads.length) hasJsonDmThreads = true;
+      for (const tid of msgThreadIds) {
+        if (messagesByThreadId[tid].length > 0) jsonDmThreadIds.add(tid);
+      }
+      TCO.Store?.upsertDmData?.({
+        threads: threads.length ? threads : undefined,
+        messagesByThreadId: msgThreadIds.length ? messagesByThreadId : undefined
+      });
+    }
+
+    return { threads, messagesByThreadId, count };
+  }
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('message', (event) => {
+      if (event.source !== window || event.data?.source !== 'tco-net-tap') return;
+      if (event.data.payload) {
+        try {
+          normalizeDmRelayPayload(event.data.payload, event.data.meta || null);
+        } catch (err) {
+          console.warn('[TCO] normalizeDmRelayPayload error:', err);
+        }
+      }
+    });
+  }
+
   function measureTextRect(el) {
     try {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -370,8 +671,28 @@
 
   function readDmSnapshot() {
     const activeThreadId = getDmThreadId();
-    const threads = readDmThreads();
-    const activeChat = activeThreadId ? readDmConversation(activeThreadId, threads) : null;
+    const storeThreads = TCO.Store?.getDmThreads?.() || [];
+    const threads = (hasJsonDmThreads && storeThreads.length)
+      ? storeThreads.map((t) => ({ ...t, isActive: t.id === activeThreadId }))
+      : readDmThreads();
+
+    let activeChat = null;
+    if (activeThreadId) {
+      if (jsonDmThreadIds.has(activeThreadId)) {
+        const msgs = TCO.Store?.getDmMessages?.(activeThreadId) || [];
+        const matched = threads.find((t) => t.id === activeThreadId) || null;
+        activeChat = {
+          threadId: activeThreadId,
+          partnerName: matched?.name || matched?.partnerUsername || 'Direct Message',
+          partnerUsername: matched?.partnerUsername || '',
+          messages: msgs,
+          canReply: Boolean(findDmInput())
+        };
+      } else {
+        activeChat = readDmConversation(activeThreadId, threads);
+      }
+    }
+
     return {
       schemaVersion: TCO.Schema.SCHEMA_VERSION,
       pageType: 'dm',
@@ -586,7 +907,18 @@
   }
 
   function unsendDm(msgId) {
-    const row = dmRowIndex.get(msgId);
+    let row = dmRowIndex.get(msgId);
+    if (!row || !document.contains(row)) {
+      const grid = activeDmGrid();
+      const tid = getDmThreadId();
+      const targetMsg = tid ? (TCO.Store?.getDmMessages?.(tid) || []).find((m) => m.id === msgId) : null;
+      const needle = targetMsg?.text?.trim();
+      if (grid && needle) {
+        const host = grid.firstElementChild || grid;
+        row = Array.from(host.children).find((el) => (el.innerText || el.textContent || '').includes(needle)) || null;
+        if (row) dmRowIndex.set(msgId, row);
+      }
+    }
     if (!row || !document.contains(row)) return Promise.resolve({ ok: false, reason: 'detached' });
 
     const moreBtn = Array.from(row.querySelectorAll('button, [role="button"]'))
@@ -667,6 +999,7 @@
     readDmThreads,
     readDmConversation,
     readDmSnapshot,
+    normalizeDmRelayPayload,
     navigateMessages,
     openDmThread,
     loadOlderDm,

@@ -38,6 +38,29 @@
     } catch (_) {}
   }
 
+  function dmThreadChanged(prev, next) {
+    if (!prev || !next) return true;
+    return (
+      prev.name !== next.name ||
+      prev.partnerUsername !== next.partnerUsername ||
+      prev.preview !== next.preview ||
+      prev.timeLabel !== next.timeLabel ||
+      Boolean(prev.unread) !== Boolean(next.unread) ||
+      Boolean(prev.isActive) !== Boolean(next.isActive) ||
+      prev.avatarUrl !== next.avatarUrl ||
+      Number(prev.lastActivityAt || 0) !== Number(next.lastActivityAt || 0)
+    );
+  }
+
+  function dmMessageChanged(prev, next) {
+    if (!prev || !next) return true;
+    if (prev.id !== next.id || Number(prev.timestamp || 0) !== Number(next.timestamp || 0)) return true;
+    if (TCO.Schema?.dmMessageSignature) {
+      return TCO.Schema.dmMessageSignature(prev) !== TCO.Schema.dmMessageSignature(next);
+    }
+    return prev.text !== next.text || Boolean(prev.isSelf) !== Boolean(next.isSelf);
+  }
+
   function mergeMediaKeepingLiveKeys(prev, incoming) {
     const prevMedia = prev?.content?.media || [];
     const nextMedia = incoming?.content?.media || [];
@@ -72,12 +95,16 @@
 
       this.entities = {
         users: Object.create(null),
-        posts: Object.create(null)
+        posts: Object.create(null),
+        dmThreads: Object.create(null),
+        dmMessages: Object.create(null)
       };
       this.collections = {
         feedIds: [],
         repliesByPostId: Object.create(null),
-        replyPageInfoByPostId: Object.create(null)
+        replyPageInfoByPostId: Object.create(null),
+        dmThreadIds: [],
+        dmMessageIdsByThreadId: Object.create(null)
       };
       this.pending = {
         likes: Object.create(null),
@@ -363,6 +390,9 @@
           }
           const prevQ = this.entities.posts[qp.id] || null;
           let mergedQ = prevQ ? mergeMediaKeepingLiveKeys(prevQ, qp) : qp;
+          if (prevQ && !mergedQ.pk && prevQ.pk) {
+            mergedQ = { ...mergedQ, pk: prevQ.pk };
+          }
           if (prevQ && prevQ.timestamp > 0 && (!mergedQ.timestamp || mergedQ.timestamp <= 0)) {
             mergedQ = { ...mergedQ, timestamp: prevQ.timestamp, rawTime: mergedQ.rawTime || prevQ.rawTime };
           }
@@ -371,6 +401,9 @@
 
         const prev = this.entities.posts[id] || this.postsById.get(id) || null;
         let merged = prev ? mergeMediaKeepingLiveKeys(prev, rawPost) : rawPost;
+        if (prev && !merged.pk && prev.pk) {
+          merged = { ...merged, pk: prev.pk };
+        }
         if (qp && qp.id && !merged.quotedPostId) {
           merged = {
             ...merged,
@@ -421,6 +454,161 @@
       if (slices.length) this.notifySlices(slices);
 
       return { changed, readingChanged };
+    }
+
+    upsertDmData({ threads, messagesByThreadId, activeThreadId, preferPrepend = false } = {}) {
+      let changed = false;
+
+      if (threads !== undefined && threads !== null) {
+        const rawList = Array.isArray(threads) ? threads : Object.values(threads || {});
+        const nextIds = [];
+        const seenIds = new Set();
+
+        for (const rawThread of rawList) {
+          if (!rawThread || !rawThread.id) continue;
+          const norm = TCO.Schema?.createDmThread ? TCO.Schema.createDmThread(rawThread) : { ...rawThread, id: String(rawThread.id) };
+          if (!norm.id || seenIds.has(norm.id)) continue;
+          seenIds.add(norm.id);
+          nextIds.push(norm.id);
+
+          const prev = this.entities.dmThreads[norm.id] || null;
+          const merged = prev
+            ? {
+                ...prev,
+                ...norm,
+                partnerUsername: norm.partnerUsername || prev.partnerUsername || '',
+                avatarUrl: norm.avatarUrl || prev.avatarUrl || '',
+                preview: norm.preview || prev.preview || '',
+                timeLabel: norm.timeLabel || prev.timeLabel || '',
+                lastActivityAt: norm.lastActivityAt || prev.lastActivityAt || 0
+              }
+            : norm;
+
+          if (!prev || dmThreadChanged(prev, merged)) {
+            this.entities.dmThreads[norm.id] = merged;
+            changed = true;
+          }
+        }
+
+        if (nextIds.length) {
+          for (const existingId of this.collections.dmThreadIds) {
+            if (!seenIds.has(existingId) && this.entities.dmThreads[existingId]) {
+              seenIds.add(existingId);
+              nextIds.push(existingId);
+            }
+          }
+          const prevIds = this.collections.dmThreadIds;
+          if (nextIds.length !== prevIds.length || nextIds.some((id, i) => prevIds[i] !== id)) {
+            this.collections.dmThreadIds = nextIds;
+            changed = true;
+          }
+          this.dmThreads = this.getDmThreads();
+        }
+      }
+
+      if (messagesByThreadId && typeof messagesByThreadId === 'object') {
+        const curActive = activeThreadId ? String(activeThreadId) : (this.dmActiveThreadId || '');
+        for (const [rawTid, rawMsgs] of Object.entries(messagesByThreadId)) {
+          const tid = rawTid ? String(rawTid) : '';
+          if (!tid || !Array.isArray(rawMsgs)) continue;
+
+          const incomingMsgs = [];
+          for (let idx = 0; idx < rawMsgs.length; idx++) {
+            const rawMsg = rawMsgs[idx];
+            if (!rawMsg || typeof rawMsg !== 'object') continue;
+            const id = String(rawMsg.id || `dm-${tid}-${idx}`);
+            const norm = TCO.Schema?.createDmMessage
+              ? TCO.Schema.createDmMessage({ ...rawMsg, id })
+              : { ...rawMsg, id };
+            incomingMsgs.push(norm);
+          }
+
+          const prevMsgs = this.getDmMessages(tid);
+          const merged = TCO.Schema?.mergeDmHistory
+            ? TCO.Schema.mergeDmHistory(prevMsgs, incomingMsgs, Boolean(preferPrepend))
+            : incomingMsgs.slice();
+
+          let msgsChanged = merged.length !== prevMsgs.length;
+          if (!msgsChanged) {
+            for (let i = 0; i < merged.length; i++) {
+              if (dmMessageChanged(prevMsgs[i], merged[i])) {
+                msgsChanged = true;
+                break;
+              }
+            }
+          }
+
+          const nextMsgIds = [];
+          const seenMsgIds = new Set();
+          for (let i = 0; i < merged.length; i++) {
+            let msg = merged[i];
+            if (!msg || !msg.id) continue;
+            if (seenMsgIds.has(msg.id)) {
+              const uniqueId = `${msg.id}#${i}`;
+              msg = { ...msg, id: uniqueId };
+              merged[i] = msg;
+            }
+            seenMsgIds.add(msg.id);
+            nextMsgIds.push(msg.id);
+            const prevStored = this.entities.dmMessages[msg.id];
+            if (!prevStored || dmMessageChanged(prevStored, msg)) {
+              this.entities.dmMessages[msg.id] = msg;
+              msgsChanged = true;
+            }
+          }
+
+          const prevIds = this.collections.dmMessageIdsByThreadId[tid] || [];
+          if (!msgsChanged && (nextMsgIds.length !== prevIds.length || nextMsgIds.some((id, i) => prevIds[i] !== id))) {
+            msgsChanged = true;
+          }
+
+          if (msgsChanged) {
+            this.collections.dmMessageIdsByThreadId[tid] = nextMsgIds;
+            this.dmHistoryByThread.set(tid, merged);
+            if (tid === curActive) {
+              this.dmMessages = merged;
+              this.dmLastMsgCount = merged.length;
+              if (this.dmChat && this.dmChat.threadId === tid) {
+                this.dmChat = { ...this.dmChat, messages: merged };
+              }
+            }
+            changed = true;
+          }
+        }
+      }
+
+      if (activeThreadId !== undefined && activeThreadId !== null) {
+        const nextActive = activeThreadId ? String(activeThreadId) : null;
+        if (nextActive && nextActive !== this.dmActiveThreadId) {
+          this.dmActiveThreadId = nextActive;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        this.notifySlices(['dm']);
+      }
+      return { changed };
+    }
+
+    getDmThreads() {
+      const ids = this.collections.dmThreadIds || [];
+      if (ids.length) {
+        return ids.map((id) => this.entities.dmThreads[id]).filter(Boolean);
+      }
+      const vals = Object.values(this.entities.dmThreads || {});
+      if (vals.length) return vals;
+      return this.dmThreads || [];
+    }
+
+    getDmMessages(threadId) {
+      if (!threadId) return [];
+      const tid = String(threadId);
+      const ids = this.collections.dmMessageIdsByThreadId[tid];
+      if (Array.isArray(ids)) {
+        return ids.map((id) => this.entities.dmMessages[id]).filter(Boolean);
+      }
+      return this.dmHistoryByThread.get(tid) || [];
     }
 
     commitFeed(orderedIds, { append = false, feedKind = null } = {}) {
@@ -926,9 +1114,15 @@
   }
 
   Store.getActive = () => activeStore;
+  Store.getPost = (id) => (activeStore ? activeStore.getPost(id) : null);
   Store.upsertEntities = (payload) => (
     activeStore ? activeStore.upsertEntities(payload) : queueEarlyOp('upsertEntities', [payload])
   );
+  Store.upsertDmData = (payload) => (
+    activeStore ? activeStore.upsertDmData(payload) : queueEarlyOp('upsertDmData', [payload])
+  );
+  Store.getDmThreads = () => (activeStore ? activeStore.getDmThreads() : []);
+  Store.getDmMessages = (threadId) => (activeStore ? activeStore.getDmMessages(threadId) : []);
   Store.commitFeed = (orderedIds, opts) => (
     activeStore ? activeStore.commitFeed(orderedIds, opts) : queueEarlyOp('commitFeed', [orderedIds, opts])
   );

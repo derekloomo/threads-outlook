@@ -1360,6 +1360,7 @@
 
     return TCO.Schema.createPostRecord({
       id: code,
+      pk: rawPk,
       username,
       avatarUrl: rawPost.user?.profile_pic_url || '',
       topicTag: appInfo.related_tags?.tag_name || '',
@@ -1858,6 +1859,16 @@
       let targetId = String(vars.mediaID || vars.mediaId || vars.media_id || vars.postId || vars.post_id || vars.code || '');
       if (targetId && apiCodeByMediaPk.has(targetId)) {
         targetId = apiCodeByMediaPk.get(targetId);
+      } else if (targetId) {
+        const postsMap = TCO.Store?.getActive?.()?.entities?.posts;
+        if (postsMap) {
+          for (const rec of Object.values(postsMap)) {
+            if (rec && rec.pk === targetId && rec.id) {
+              targetId = rec.id;
+              break;
+            }
+          }
+        }
       }
       if (targetId && !/^[A-Za-z0-9_-]+$/.test(targetId)) targetId = '';
       if (!targetId) {
@@ -1949,8 +1960,13 @@
     ) {
       try {
         const nextVars = JSON.parse(JSON.stringify(q.variables || {}));
-        const idVal = apiMediaPkByCode.get(postId) || postId;
-        nextVars[q.idKey || 'mediaID'] = idVal;
+        const targetMediaId = TCO.Store?.getPost?.(postId)?.pk || apiMediaPkByCode.get(postId) || postId;
+        nextVars[q.idKey || 'mediaID'] = targetMediaId;
+        for (const k of ['media_id', 'post_id', 'mediaID', 'mediaId']) {
+          if (Object.prototype.hasOwnProperty.call(nextVars, k)) {
+            nextVars[k] = targetMediaId;
+          }
+        }
 
         const body = new URLSearchParams();
         if (relaySessionCache.lsd) body.set('lsd', relaySessionCache.lsd);

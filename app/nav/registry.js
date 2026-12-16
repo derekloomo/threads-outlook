@@ -109,7 +109,7 @@
           viewType: 'dm',
           route: '/messages/',
           getBadge: (store) => {
-            const threads = store.dmThreads || [];
+            const threads = typeof store.getDmThreads === 'function' ? store.getDmThreads() : (store.dmThreads || []);
             const unread = threads.filter((t) => t.unread).length;
             return unread || threads.length || '';
           }

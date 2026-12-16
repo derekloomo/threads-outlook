@@ -6,7 +6,20 @@
 
   const SOURCE_TAG = 'tco-net-tap';
   const GRAPHQL_RE = /\/(?:api\/graphql|graphql\/query)(?:\/|\?|$)/i;
+  const DIRECT_API_RE = /\/(?:api\/v1\/direct_v2|direct_v2)(?:\/|\?|$)/i;
   const seenScripts = new WeakSet();
+
+  function hasInterestingToken(text) {
+    return (
+      text.includes('"thread_items"') ||
+      text.includes('"taken_at"') ||
+      text.includes('"direct_v2"') ||
+      text.includes('"thread_v2_id"') ||
+      text.includes('"inbox"') ||
+      text.includes('"thread_title"') ||
+      text.includes('"viewer_id"')
+    );
+  }
 
   function emitPayload(payload, meta = null) {
     if (!payload || typeof payload !== 'object') return;
@@ -56,7 +69,7 @@
       }
       return;
     }
-    if (!meta && !rawText.includes('"thread_items"') && !rawText.includes('"taken_at"')) return;
+    if (!meta && !hasInterestingToken(rawText)) return;
     const cleaned = rawText.replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
     if (!cleaned) {
       if (meta && !meta.ok) {
@@ -74,7 +87,7 @@
     for (const line of lines) {
       const part = line.trim();
       if (!part) continue;
-      if (!meta && !part.includes('"thread_items"') && !part.includes('"taken_at"')) continue;
+      if (!meta && !hasInterestingToken(part)) continue;
       try {
         emitPayload(JSON.parse(part), meta);
         emitted = true;
@@ -100,11 +113,11 @@
     }
   }
 
-  function isSameOriginGraphql(rawUrl) {
+  function isSameOriginTapUrl(rawUrl) {
     if (!rawUrl || typeof rawUrl !== 'string') return false;
     try {
       const u = new URL(rawUrl, location.origin);
-      return u.origin === location.origin && GRAPHQL_RE.test(u.pathname);
+      return u.origin === location.origin && (GRAPHQL_RE.test(u.pathname) || DIRECT_API_RE.test(u.pathname));
     } catch (_) {
       return false;
     }
@@ -117,8 +130,8 @@
       let reqMeta = null;
       try {
         reqUrl = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : '');
-        if (isSameOriginGraphql(reqUrl)) {
-          reqMeta = extractGraphqlMeta(init?.body);
+        if (isSameOriginTapUrl(reqUrl)) {
+          reqMeta = { ...extractGraphqlMeta(init?.body), url: reqUrl };
         }
       } catch (_) {}
       const promise = origFetch.apply(this, arguments);
@@ -157,8 +170,8 @@
 
     XMLHttpRequest.prototype.send = function tcoWrappedSend(body) {
       try {
-        if (isSameOriginGraphql(this.__tcoUrl)) {
-          this.__tcoMeta = extractGraphqlMeta(body);
+        if (isSameOriginTapUrl(this.__tcoUrl)) {
+          this.__tcoMeta = { ...extractGraphqlMeta(body), url: this.__tcoUrl || '' };
           if (!this.__tcoHooked && typeof this.addEventListener === 'function') {
             this.__tcoHooked = true;
             this.addEventListener('load', () => {
