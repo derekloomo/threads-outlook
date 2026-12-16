@@ -36,6 +36,7 @@
       statusActive: 'Classic Outlook active on Threads',
       statusPaused: 'Overlay paused on Threads',
       statusNoTab: 'Open threads.com to use mailbox view',
+      statusNeedRefresh: 'Refresh the Threads tab (F5) to apply',
       badgeCount: (n) => `${n} items`
     },
     'zh-Hant': {
@@ -54,6 +55,7 @@
       statusActive: '傳統版 Outlook 已於 Threads 啟用',
       statusPaused: '已暫停套用信箱介面',
       statusNoTab: '請開啟 threads.com 以使用信箱介面',
+      statusNeedRefresh: '請重新整理 Threads 分頁（F5）以套用',
       badgeCount: (n) => `${n} 則項目`
     }
   };
@@ -74,8 +76,31 @@
   };
 
   let state = { ...DEFAULT_CONFIG };
-  let liveState = { connected: false, itemCount: 0 };
+  let liveState = { connected: false, needsRefresh: false, itemCount: 0 };
   let textTimer = null;
+
+  const THREADS_URL_RE = /^https:\/\/(www\.)?threads\.(com|net)(\/|$)/i;
+  const isThreadsTab = (tab) => Boolean(tab?.id && typeof tab.url === 'string' && THREADS_URL_RE.test(tab.url));
+  const isDisconnectedError = (err) =>
+    /Receiving end does not exist|Could not establish connection|message port closed/i.test(
+      String(err?.message || err || '')
+    );
+
+  async function safeSendTabMessage(tab, msg) {
+    if (!isThreadsTab(tab)) {
+      return { ok: false, disconnected: false, data: null };
+    }
+    try {
+      const data = await chrome.tabs.sendMessage(tab.id, msg);
+      return { ok: true, disconnected: false, data: data ?? null };
+    } catch (err) {
+      if (isDisconnectedError(err)) {
+        return { ok: false, disconnected: true, data: null };
+      }
+      console.warn('[TCO popup]', err);
+      return { ok: false, disconnected: false, data: null };
+    }
+  }
 
   const langPack = () => STRINGS[state.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en'];
 
@@ -99,6 +124,12 @@
   function renderStatus() {
     const t = langPack();
     els.statusStrip.classList.remove('is-active');
+
+    if (liveState.needsRefresh) {
+      els.statusText.textContent = t.statusNeedRefresh;
+      els.statusBadge.textContent = '';
+      return;
+    }
 
     if (!liveState.connected) {
       els.statusText.textContent = t.statusNoTab;
@@ -131,13 +162,13 @@
     state = { ...state, ...patch };
     try {
       await chrome.storage.sync.set(patch);
+    } catch (err) {
+      console.warn('[TCO popup]', err);
+    }
+    try {
       const tabs = await chrome.tabs.query({ url: THREADS_PATTERNS });
       await Promise.all(
-        tabs.map((tab) =>
-          tab.id
-            ? chrome.tabs.sendMessage(tab.id, { type: 'TCO_PATCH_CONFIG', patch }).catch(() => {})
-            : Promise.resolve()
-        )
+        tabs.map((tab) => safeSendTabMessage(tab, { type: 'TCO_PATCH_CONFIG', patch }))
       );
     } catch (err) {
       console.warn('[TCO popup]', err);
@@ -147,31 +178,31 @@
   async function probeActiveTab() {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      const isThreads =
-        tab?.id &&
-        typeof tab.url === 'string' &&
-        /^https:\/\/(www\.)?threads\.(com|net)\//i.test(tab.url);
-
-      if (!isThreads) {
-        liveState = { connected: false, itemCount: 0 };
+      if (!isThreadsTab(tab)) {
+        liveState = { connected: false, needsRefresh: false, itemCount: 0 };
         renderStatus();
         return;
       }
 
-      const res = await chrome.tabs.sendMessage(tab.id, { type: 'TCO_GET_STATE' });
-      if (res) {
-        if (typeof res.enabled === 'boolean') {
-          state.enabled = res.enabled;
-          els.enabled.checked = res.enabled;
+      const res = await safeSendTabMessage(tab, { type: 'TCO_GET_STATE' });
+      if (res.ok && res.data) {
+        if (typeof res.data.enabled === 'boolean') {
+          state.enabled = res.data.enabled;
+          els.enabled.checked = res.data.enabled;
         }
         liveState = {
           connected: true,
-          itemCount: Number(res.itemCount) || 0
+          needsRefresh: false,
+          itemCount: Number(res.data.itemCount) || 0
         };
+      } else if (res.disconnected) {
+        liveState = { connected: false, needsRefresh: true, itemCount: 0 };
+      } else {
+        liveState = { connected: false, needsRefresh: false, itemCount: 0 };
       }
     } catch (err) {
       console.warn('[TCO popup]', err);
-      liveState = { connected: false, itemCount: 0 };
+      liveState = { connected: false, needsRefresh: false, itemCount: 0 };
     }
     renderStatus();
   }
