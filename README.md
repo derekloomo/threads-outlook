@@ -7,7 +7,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D%2022.2-339933.svg)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-424242.svg)](package.json)
 
-**將 Threads 轉換為傳統版 Microsoft 365 桌面版 Outlook（Windows 11 Fluent 淺色單一主題）工作介面，原生支援 Threads 真實動態分頁（為你推薦／追蹤中／已讚好／已儲存）、私人訊息 (DM)、媒體隱私模糊及英文／繁體中文雙語介面。**
+**將 Threads 轉換為傳統版 Microsoft 365 桌面版 Outlook（Windows 11 Fluent 淺色單一主題）工作介面，原生支援 Threads 真實動態分頁（為你推薦／追蹤中／已讚好／已儲存）、直接回覆與發佈貼文、私人訊息 (DM) 與兩段式收回、媒體隱私模糊及英文／繁體中文雙語介面。**
 
 ---
 
@@ -31,30 +31,34 @@
   - 完整呈現標題列與快速存取工具列、全域搜尋列、可摺疊官方功能區（`檔案`、`常用`、`傳送/接收`、`資料夾`、`檢視`、`說明`）、左側導覽軌（`郵件`、`私訊`、`連絡人`、`待辦事項`、`更多應用程式`）、可摺疊分組資料夾樹、依日期分組的郵件清單（`今天`、`昨天`、`本週`、`更早`）、閱讀窗格與 Exchange 狀態列。
 - **真實功能性左側導覽列與 Threads 路由同步**：
   - **我的最愛（可摺疊）**：直接對應 Threads 真實頁面與獨立快取桶，彼此切換不互相覆蓋，並附 `navGen` 競態防護，杜絕舊頁面快照把使用者拉回錯誤資料夾：
-    - **為你推薦（For You）** → `/`（支援「重點／其他」分頁與未讀計數）
+    - **為你推薦（For You）** → `/`（支援「焦點／其他」分頁與未讀計數）
     - **追蹤中（Following）** → `/following`
     - **已讚好（Liked）** → `/liked`
     - **已儲存（Saved）** → `/saved`
     - **私訊（Direct Messages）** → `/messages/`
-  - **帳號信箱資料夾（可摺疊，零重複 ID）**：`含附件`、`重要追蹤`、`熱門趨勢`、`推薦追蹤`、`已傳送`、`草稿`（獨立撰寫疊層，不破壞左側導覽軌選取狀態）、`已刪除`。
+  - **帳號信箱資料夾（可摺疊，零重複 ID）**：`含附件`、`重要追蹤`、`熱門趨勢`、`推薦追蹤`、`已傳送`、`草稿`（獨立撰寫／回覆疊層，支援撰寫新貼文及直接回覆貼文，不破壞左側導覽軌選取狀態）、`已刪除`。
 - **雙語介面（`English` / `繁體中文`）**：
-  - 可於擴充功能彈出視窗即時切換英文（`en`）與繁體中文（`zh-Hant`），涵蓋功能區、資料夾、時間格式、選單、提示訊息與設定視窗。
+  - 可於擴充功能彈出視窗即時切換英文（`en`）與繁體中文（`zh-Hant`），涵蓋功能區、資料夾、時間格式、選單、提示訊息與設定視窗（並經自動化檢查確保雙語鍵值 100% 一致）。
+- **直接回覆及發佈 Threads 貼文（Outlook 撰寫窗格）**：
+  - 於快速存取工具列、常用功能區（「回應」群組）、貼文閱讀卡或回覆卡點擊「**回覆**」，即可開啟 Outlook 回覆窗格（自動帶入 `@username` 收件者、`Re:` 主旨、原貼文引文摘要與各目標獨立草稿保留）；於功能區點擊「**新增電子郵件**」或由「草稿」資料夾則可撰寫全新串文。
+  - 支援點擊「**傳送**」或按 `Ctrl+Enter`（macOS 為 `Cmd+Enter`）直接透過 Lexical 安全輸入與提交驅動發佈至 Threads，成功後自動清除草稿、關閉撰寫窗格並排程重同步以載入新回覆；若發佈失敗則完整保留已輸入內容並提示錯誤。
 - **動態牆、回覆串與側邊欄整合**：
-  - 自動偵測多欄主動態牆、捲動載入更多貼文、支援篩選（`全部`、`未讀取`、`含附件`）、排序（`依日期`、`依讚數`、`依回覆數`）、寄件者篩選與即時關鍵字搜尋。
-  - 閱讀窗格內直接展開討論串回覆、標示原作者徽章、展開子回覆、同步按讚與轉發、顯示引用貼文與外部連結預覽卡。
+  - 自動偵測多欄主動態牆、捲動載入更多貼文、支援篩選（`全部`、`未讀取`、`含附件`）、排序（`依日期`、`依讚數`、`依回覆數`）、寄件者／話題篩選與即時關鍵字搜尋。
+  - 貼文與回覆閱讀卡右上角採用 Threads 風格操作圖示（愛心讚好、留言回覆、轉發、書籤旗標、分享連結），並保留 `# First thread` 與話題 `#` 標籤顯示；內文擷取自動過濾外洩的互動統計數字、輪播計數與詳情頁介面控制項文字。
+  - 閱讀窗格採用 `WeakMap` 增量貼文解析與 `patchKeyedChildren` 鍵值增量回覆渲染，展開或載入更多回覆時維持捲動位置不跳動，並在 SPA 返回導覽及展開子回覆時嚴格隔離詳情頁回覆，避免污染動態牆清單。
   - 整合 Threads 側邊欄為「熱門趨勢」與「推薦追蹤」資料夾（支援一鍵追蹤及載入相關貼文），並於「連絡人」與「待辦事項」檢視中整理寄件者與已標記貼文。
 - **私人訊息 Direct Messages（`/messages` 與 `/messages/t/<ID>`）**：
-  - 透過導覽軌或「私訊」資料夾檢視對話清單、對話內容、分享的貼文卡片與圖片／影片附件；切換回其他資料夾時正確保留目標資料夾。
+  - 透過導覽軌或「私訊」資料夾檢視對話清單、對話內容（準確區分對方與自己傳送的訊息並以設定的 `displayName`／「`我`」標示）、分享的貼文卡片與圖片／影片附件；切換回其他資料夾時正確保留目標資料夾。
   - **虛擬化歷史合併**：將 Threads `[role="grid"]` 僅掛載約 20 列的虛擬化視窗切片無縫合併至各對話累積歷史，向上捲動載入舊訊息時保留底部最新訊息，同時即時反映新訊息與收回刪除。
   - **自動載入較早訊息**：捲動至對話頂部或點擊「**載入較早訊息**」即可自動觸發向上載入，並維持目前捲動位置不跳動。
   - **Lexical 安全快速回覆**：原地更新對話清單而不破壞輸入框焦點與草稿；支援 `Enter` 傳送／`Shift+Enter` 換行、輸入法組字（IME）防護、等待 Lexical 非同步狀態調和後才啟用剪貼簿備援、以及單次 Enter 送出機制。
   - **兩段式收回（Unsend）**：點擊「**收回**」→ 3.5 秒確認視窗「**確定收回？**」，自動操作原生選單與確認對話框，全程不派發虛擬 `Escape` 鍵。
 - **媒體隱私防護、燈箱與 MSE 串流影片鏡像**：
-  - **預設模糊與懸停預覽**：圖片、連結縮圖與影片預設套用模糊遮罩；支援滑鼠懸停微預覽，並可按 `Space` 或點擊「**下載圖片／顯示內容**」逐篇或逐對話切換顯示。
+  - **預設模糊與懸停預覽**：圖片、連結縮圖與影片預設套用模糊遮罩；支援滑鼠懸停微預覽，並可按 `Space` 或點擊「**顯示內容**」逐篇或逐對話切換顯示。
   - **圖片燈箱檢視**：點擊已顯示的圖片即可於燈箱中放大檢視，支援 `←` / `→` 切換與 `Esc` 關閉。
   - **MSE 影片即時鏡像**：由獨立 `VideoMirror` 模組透過 `captureStream()` / `mozCaptureStream()` 將 Threads 的 `blob:` MSE 串流影片即時鏡像至閱讀窗格播放器，提供播放／暫停、進度條拖曳、靜音切換（預設靜音）與全螢幕播放。
-- **分頁標題與圖示偽裝＋無閃爍啟動**：
-  - 自動將瀏覽器分頁標題替換為 Outlook 格式（預設 `收件匣 - <accountEmail> - Outlook` 或自訂標題）並換上 Outlook SVG 圖示；於 `document_start` 讀取 `localStorage` 快取先行遮罩，避免載入瞬間露出原生畫面（附 10 秒防卡死保護）。
+- **分頁標題與圖示偽裝＋Style B 品牌圖示＋無閃爍啟動**：
+  - 工具列與標題列採用全新設計的 Style B 圖示（Classic Outlook 藍信封 × Threads `@` 標誌）；當啟用分頁偽裝（`disguiseTab`）時，瀏覽器分頁標題仍替換為純 Outlook 格式（預設 `收件匣 - <accountEmail> - Outlook` 或自訂標題）並保持純 Outlook SVG 圖示。於 `document_start` 讀取 `localStorage` 快取先行遮罩，避免載入瞬間露出原生畫面（附 10 秒防卡死保護）。
 
 ### 功能區分頁與常用群組
 
@@ -79,6 +83,7 @@
 | `Space` | 閱讀窗格 | 顯示或隱藏目前貼文或私訊中的圖片與影片 |
 | `←` / `→` | 燈箱檢視 | 切換上一張或下一張圖片 |
 | `Enter` / `Shift+Enter` | 私訊回覆框 | 傳送私訊回覆／插入換行 |
+| `Ctrl+Enter`（macOS 為 `Cmd+Enter`） | 撰寫／回覆窗格 | 直接發佈貼文或回覆至 Threads |
 
 ---
 
@@ -126,7 +131,7 @@ threads-outlook/
 ├── package.json                      # 腳本與套件中繼資料（零外部依賴）
 ├── .gitignore
 ├── tools/
-│   ├── verify.mjs                    # manifest、檔案存在性與 `node --check` 驗證器
+│   ├── verify.mjs                    # manifest、版本、語法、孤兒 JS、設定／i18n 一致性與 vm 冒煙驗證器
 │   ├── pack.mjs                      # 純 JS CRC32 + node:zlib ZIP 封裝工具
 │   └── sync-version.mjs              # 同步 package.json 版本至 extension/manifest.json
 ├── dist/                             # 產生的發佈壓縮檔（git 忽略）
@@ -135,7 +140,7 @@ threads-outlook/
 └── extension/                        # Chrome / Edge 載入未封裝目標目錄（MV3）
     ├── README.md                     # 快速安裝說明
     ├── manifest.json                 # MV3 清單（嚴格 20 檔 DAG 載入順序）
-    ├── assets/
+    ├── assets/                       # Style B 擴充功能圖示（Outlook 藍信封 × Threads @）
     │   ├── icon-16.png
     │   ├── icon-48.png
     │   └── icon-128.png
@@ -143,24 +148,24 @@ threads-outlook/
     │   ├── styles.css                # 單一 Win11 Fluent 淺色傳統版 Outlook 樣式表
     │   ├── preload.js                # document_start 防閃爍遮罩與標題鎖定
     │   ├── config.js                 # DEFAULT_CONFIG、純工具函式、TCO.I18N（含 register）
-    │   ├── schema.js                 # 貼文資料結構、影片縮圖保留與 DM 歷史合併演算法
+    │   ├── schema.js                 # 貼文／側邊欄／私訊資料標準化、海報保留與 DM 歷史合併
     │   ├── core/
-    │   │   ├── icons.js              # TCO.Icons SVG 圖示庫
+    │   │   ├── icons.js              # TCO.Icons SVG 圖示庫（含 Style B 標題列與 Threads 操作圖示）
     │   │   ├── dom.js                # TCO.Dom（setHtml、patchKeyedChildren、preserveScroll）
-    │   │   ├── store.js              # TCO.Store 集中狀態（分路由快取桶、navGen、摺疊狀態）
+    │   │   ├── store.js              # TCO.Store 集中狀態（分路由快取桶、navGen、回覆隔離、草稿）
     │   │   └── view-registry.js      # TCO.ViewRegistry 檢視模組註冊與動作分派
     │   ├── extractors/
-    │   │   ├── dom-utils.js          # TCO.ExtractUtils DOM 輔助與快取清理
-    │   │   ├── feed-adapter.js       # TCO.FeedAdapter 動態牆／詳情／側邊欄／路由切換
+    │   │   ├── dom-utils.js          # TCO.ExtractUtils DOM 輔助、安全 URL 解析與快取清理
+    │   │   ├── feed-adapter.js       # TCO.FeedAdapter 動態牆／詳情／側邊欄、增量解析與發文／回覆驅動
     │   │   ├── dm-adapter.js         # TCO.DmAdapter 私訊擷取、Lexical 回覆與兩段式收回
-    │   │   └── index.js              # TCO.Extractor 統一門面（snapshotPage + 24 個 API）
+    │   │   └── index.js              # TCO.Extractor 統一門面（snapshotPage 與全部操作 API）
     │   ├── nav/
     │   │   └── registry.js           # TCO.Nav 宣告式導覽軌／資料夾註冊表與單一篩選來源
     │   ├── views/
     │   │   ├── video-mirror.js       # TCO.VideoMirror MSE 串流影片鏡像狀態機
     │   │   ├── chrome-view.js        # TCO.ChromeView 標題列、功能區、狀態列、燈箱、選單與提示
     │   │   ├── nav-view.js           # TCO.NavView 導覽軌與可摺疊資料夾樹渲染
-    │   │   ├── feed-view.js          # 'feed' 檢視模組（動態牆、回覆串與撰寫疊層）
+    │   │   ├── feed-view.js          # 'feed' 檢視模組（動態牆、鍵值增量回覆與撰寫／回覆疊層）
     │   │   ├── dm-view.js            # 'dm' 檢視模組（對話清單、原地更新、捲動錨點、收回）
     │   │   ├── sidebar-view.js       # 'sidebar' 檢視模組（熱門趨勢與推薦追蹤）
     │   │   ├── contacts-view.js      # 'contacts' 與 'todo' 檢視模組（連絡人與待辦事項）
@@ -176,8 +181,12 @@ threads-outlook/
 ### 驗證與打包指令
 
 ```bash
-# 1. 驗證 manifest.json、與 package.json 的版本一致性、
-#    所有引用檔案是否存在，以及對 extension/ 下全部 .js 執行 `node --check` 語法檢查
+# 1. 執行 tools/verify.mjs 完整自動化驗證：
+#    - manifest.json 與 package.json 版本一致性、所有引用檔案存在性與 `node --check` 語法檢查
+#    - 檢查 extension/app/ 下無未引用孤兒 .js 檔案
+#    - 檢查 worker.js / config.js / popup.js 的 DEFAULT_CONFIG 與 THREADS_PATTERNS 完全一致
+#    - 於 Node vm 沙盒依 manifest 順序執行全部 20 個 content scripts 冒煙測試
+#    - 檢查 TCO.I18N 的 en 與 zh-Hant 全部雙語鍵值 100% 一致
 npm run check
 
 # 2. 自動先執行驗證，再以純 JS CRC32 + node:zlib 打包至 dist/
@@ -228,7 +237,7 @@ npm run build
 - **DOM 轉接邊界**：
   - 所有針對 Threads 原生 DOM 的查詢與互動必須集中於 `app/extractors/`，並一律透過 `ExtractUtils.isForeign` 排除 `#tco-app-root`。
   - 嚴格維護 DM 核心不變量：`[role="grid"]` 虛擬化重疊合併、Lexical 非同步調和後才使用貼上備援、單次 `Enter` 送出，以及兩段式收回絕不派發虛擬 `Escape`。
-- **手動瀏覽器 QA**：每次行為異動後，請依 [`AGENTS.md`](AGENTS.md) 中的完整檢查清單逐項驗證。
+- **自動化閘門與手動 QA**：每次異動提交前必須執行 `npm run check`（通過 `tools/verify.mjs` 全部靜態檢查、`node:vm` 20 檔載入冒煙測試及雙語 i18n 一致性驗證），並依 [`AGENTS.md`](AGENTS.md) 中的完整檢查清單於瀏覽器逐項驗證。
 
 ---
 
