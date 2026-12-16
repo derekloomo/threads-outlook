@@ -29,6 +29,7 @@
   const relaySessionCache = {
     lsd: null,
     fbDtsg: null,
+    postDetailQuery: null,
     replyPageQuery: null,
     likeQuery: null,
     unlikeQuery: null
@@ -63,6 +64,14 @@
     return '';
   }
 
+  function findPostDetailIdKey(vars) {
+    if (!vars || typeof vars !== 'object') return '';
+    for (const k of ['postID', 'postId', 'post_id', 'mediaID', 'mediaId', 'media_id', 'code']) {
+      if (Object.prototype.hasOwnProperty.call(vars, k)) return k;
+    }
+    return '';
+  }
+
   function findLikeIdKey(vars) {
     if (!vars || typeof vars !== 'object') return 'mediaID';
     for (const k of ['mediaID', 'mediaId', 'media_id', 'post_id', 'postId']) {
@@ -77,19 +86,30 @@
     if (meta.fbDtsg) relaySessionCache.fbDtsg = String(meta.fbDtsg);
     if (
       meta.friendlyName &&
-      /PostPage.*Refetchable|Replies|Thread/i.test(meta.friendlyName) &&
+      /PostPage|Replies|Thread/i.test(meta.friendlyName) &&
       meta.docId &&
       meta.variables &&
       typeof meta.variables === 'object'
     ) {
-      const cursorKey = findCursorKey(meta.variables);
-      if (cursorKey) {
-        relaySessionCache.replyPageQuery = {
+      const detailIdKey = findPostDetailIdKey(meta.variables);
+      if (detailIdKey) {
+        relaySessionCache.postDetailQuery = {
           friendlyName: String(meta.friendlyName),
           docId: String(meta.docId),
           variables: meta.variables,
-          cursorKey
+          idKey: detailIdKey
         };
+      }
+      if (/PostPage.*Refetchable|Replies|Thread/i.test(meta.friendlyName)) {
+        const cursorKey = findCursorKey(meta.variables);
+        if (cursorKey) {
+          relaySessionCache.replyPageQuery = {
+            friendlyName: String(meta.friendlyName),
+            docId: String(meta.docId),
+            variables: meta.variables,
+            cursorKey
+          };
+        }
       }
     }
     if (meta.ok !== false && meta.friendlyName && meta.docId) {
@@ -259,7 +279,14 @@
 
     if (mainPost || replies.length > 0 || pageInfo) {
       const prev = apiDetailRepliesCache.get(detailId);
-      const mergedReplies = replies.length ? replies : (prev?.replies || []);
+      const mergedMap = new Map();
+      for (const r of prev?.replies || []) {
+        if (r?.id) mergedMap.set(r.id, r);
+      }
+      for (const r of replies) {
+        if (r?.id) mergedMap.set(r.id, r);
+      }
+      const mergedReplies = Array.from(mergedMap.values());
       const entry = {
         mainPost: mainPost || prev?.mainPost || null,
         replies: mergedReplies,
@@ -344,49 +371,131 @@
     }
 
     const pk = String(post?.pk || TCO.Store?.getPost?.(id)?.pk || '');
-    const task = fetch(postUrl, { credentials: 'include' })
+    const reqMeta = { source: 'permalink_sjs', targetPostId: id, targetPostPk: pk };
+
+    const tryDetailGraphqlFallback = () => {
+      const dq = relaySessionCache.postDetailQuery || relaySessionCache.replyPageQuery;
+      if (!dq || !dq.docId || !relaySessionCache.lsd || typeof fetch !== 'function' || typeof URLSearchParams !== 'function') {
+        return Promise.resolve(false);
+      }
+      try {
+        const nextVars = JSON.parse(JSON.stringify(dq.variables || {}));
+        const idKey = dq.idKey || findPostDetailIdKey(nextVars);
+        if (!idKey) return Promise.resolve(false);
+        nextVars[idKey] = pk || id;
+        for (const ck of ['after', 'cursor', 'end_cursor', 'paging_cursor']) {
+          if (Object.prototype.hasOwnProperty.call(nextVars, ck)) {
+            nextVars[ck] = null;
+          }
+        }
+        const body = new URLSearchParams();
+        body.set('lsd', relaySessionCache.lsd);
+        if (relaySessionCache.fbDtsg) body.set('fb_dtsg', relaySessionCache.fbDtsg);
+        body.set('doc_id', dq.docId);
+        body.set('fb_api_req_friendly_name', dq.friendlyName);
+        body.set('variables', JSON.stringify(nextVars));
+
+        return fetch(`${getBaseOrigin()}/api/graphql`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body.toString()
+        })
+          .then((resp) => {
+            const finalUrl = String(resp?.url || '');
+            if (/\/login(?:\/|\?|$)/i.test(finalUrl)) return { sessionExpired: true };
+            if (!resp || !resp.ok) return { ok: false };
+            return resp.text().then((raw) => {
+              const cleaned = String(raw || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
+              if (!cleaned) return { ok: false };
+              const json = JSON.parse(cleaned);
+              const batch = TCO.RelayParser?.normalizeRelayPayload?.(json, reqMeta, {
+                focalPostId: id,
+                targetPostId: id,
+                targetPostPk: pk,
+                detailOnly: true,
+                source: 'permalink_sjs'
+              });
+              if (batch) ingestParsedBatch(batch, { commitFeed: false, detailId: id });
+              return { ok: true };
+            });
+          })
+          .catch(() => ({ ok: false }));
+      } catch (_) {
+        return Promise.resolve({ ok: false });
+      }
+    };
+
+    const task = fetch(postUrl, {
+      credentials: 'include',
+      headers: { Accept: 'text/html,application/xhtml+xml' }
+    })
       .then((resp) => {
+        const status = Number(resp?.status || 0);
         const finalUrl = String(resp?.url || '');
         if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
           return { ok: false, reason: 'session_expired' };
         }
-        if (!resp || !resp.ok) return { ok: false, reason: 'no_replies_found' };
+        if (!resp || !resp.ok) {
+          console.debug('[TCO][replies]', { postId: id, status, matchedScripts: 0, extractedReplies: 0 });
+          return { ok: false, reason: 'no_replies_found' };
+        }
         return resp.text().then((html) => {
           const blocks = extractSjsScriptsFromHtml(html);
+          let matchedScripts = 0;
           for (const raw of blocks) {
             if (
               !raw ||
               (
-                !raw.includes(id) &&
-                !(pk && raw.includes(pk)) &&
+                !raw.includes('reply_threads') &&
+                !raw.includes('containing_thread') &&
                 !raw.includes('thread_items') &&
                 !raw.includes('reply_control') &&
-                !raw.includes('text_post_app_info')
+                !raw.includes('text_post_app_info') &&
+                !raw.includes(id) &&
+                !(pk && raw.includes(pk))
               )
             ) {
               continue;
             }
+            matchedScripts++;
             try {
               const json = JSON.parse(raw);
-              const batch = TCO.RelayParser?.normalizeRelayPayload?.(json, null, {
+              const batch = TCO.RelayParser?.normalizeRelayPayload?.(json, reqMeta, {
                 focalPostId: id,
+                targetPostId: id,
+                targetPostPk: pk,
                 detailOnly: true,
-                source: 'permalink'
+                source: 'permalink_sjs'
               });
               if (batch) {
                 ingestParsedBatch(batch, { commitFeed: false, detailId: id });
               }
             } catch (_) {}
           }
+
           const hit = apiDetailRepliesCache.get(id);
-          if (hit && (hit.mainPost || hit.replies.length > 0)) {
+          if (hit && hit.replies.length > 0) {
             return { ok: true, mainPost: hit.mainPost, replies: hit.replies };
           }
-          return { ok: false, reason: 'no_replies_found' };
+
+          return Promise.resolve(tryDetailGraphqlFallback()).then((fbRes) => {
+            if (fbRes?.sessionExpired) {
+              return { ok: false, reason: 'session_expired' };
+            }
+            const finalHit = apiDetailRepliesCache.get(id);
+            const extractedReplies = finalHit?.replies?.length || 0;
+            if (extractedReplies > 0) {
+              return { ok: true, mainPost: finalHit.mainPost, replies: finalHit.replies };
+            }
+            console.debug('[TCO][replies]', { postId: id, status, matchedScripts, extractedReplies: 0 });
+            return { ok: false, reason: 'no_replies_found' };
+          });
         });
       })
       .catch((err) => {
         console.warn('[TCO] fetchPostDetailReplies failed:', err);
+        console.debug('[TCO][replies]', { postId: id, status: 0, matchedScripts: 0, extractedReplies: 0 });
         return { ok: false, reason: 'no_replies_found' };
       })
       .finally(() => {

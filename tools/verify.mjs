@@ -735,6 +735,76 @@ function runOfflineFixtureTests(tco, errors) {
   assert(Array.isArray(roundTripped.collections?.feedsByKey?.following), 'exported feedsByKey.following missing');
   assert(Boolean(roundTripped.entities?.dmThreads?.T_DM_1), 'exported dmThreads.T_DM_1 missing');
 
+  // 7. Permalink reply_threads + containing_thread extraction bound to targetPostId
+  casesRun++;
+  const homeCountBefore = (store.collections.feedsByKey.home || []).length;
+  const folCountBefore = (store.collections.feedsByKey.following || []).length;
+  const permalinkFixture = {
+    require: [[
+      'RelayPrefetchedStreamCache',
+      'next',
+      [],
+      {
+        data: {
+          containing_thread: {
+            thread_items: [
+              {
+                post: {
+                  pk: '888111222',
+                  code: 'C_PERM_ROOT',
+                  taken_at: 1730002000,
+                  user: { pk: '50', username: 'root_op' },
+                  caption: { text: 'Root permalink post' }
+                }
+              }
+            ]
+          },
+          reply_threads: [
+            {
+              thread_items: [
+                {
+                  post: {
+                    pk: '888111223',
+                    code: 'C_PERM_R1',
+                    taken_at: 1730002010,
+                    user: { pk: '51', username: 'replier1' },
+                    caption: { text: 'First permalink reply' }
+                  }
+                }
+              ]
+            },
+            {
+              thread_items: [
+                {
+                  post: {
+                    pk: '888111224',
+                    code: 'C_PERM_R2',
+                    taken_at: 1730002020,
+                    user: { pk: '52', username: 'replier2' },
+                    caption: { text: 'Second permalink reply' }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]]
+  };
+  const permBatch = tco.RelayParser.normalizeRelayPayload(permalinkFixture, {
+    source: 'permalink_sjs',
+    targetPostId: 'C_PERM_ROOT',
+    targetPostPk: '888111222'
+  });
+  assert(Object.keys(permBatch.collections.feedsByKey || {}).length === 0, 'permalink batch must not populate feedsByKey');
+  store.ingestBatch(permBatch);
+  const permReplies = store.getReplies('C_PERM_ROOT');
+  assert(permReplies.length >= 2, `expected >= 2 replies for C_PERM_ROOT, got ${permReplies.length}`);
+  assert(permReplies.some((r) => r.id === 'C_PERM_R1') && permReplies.some((r) => r.id === 'C_PERM_R2'), 'permalink reply IDs missing');
+  assert(!permReplies.some((r) => r.id === 'C_PERM_ROOT'), 'root post leaked into repliesByPostId');
+  assert((store.collections.feedsByKey.home || []).length === homeCountBefore, 'permalink ingest mutated feedsByKey.home');
+  assert((store.collections.feedsByKey.following || []).length === folCountBefore, 'permalink ingest mutated feedsByKey.following');
+
   return casesRun;
 }
 

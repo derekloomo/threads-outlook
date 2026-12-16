@@ -166,10 +166,19 @@
       meta = metaOrOpts;
     }
 
-    const focalPostId = String(opts.focalPostId || '');
+    const targetPostId = String(meta?.targetPostId || opts.targetPostId || opts.focalPostId || '');
+    const targetPostPk = String(meta?.targetPostPk || opts.targetPostPk || '').split('_')[0];
+    const source = String(meta?.source || opts.source || 'relay');
+    const isPermalink = source === 'permalink_sjs' || Boolean(meta?.targetPostId || opts.targetPostId || opts.detailOnly);
+    const focalPostId = targetPostId;
     const feedKey = opts.feedKey || inferFeedKey(meta, opts.pathname || '');
-    const batch = TCO.Schema.createStandardBatch(opts.source || 'relay', feedKey);
+    const batch = TCO.Schema.createStandardBatch(source, feedKey);
     if (!rawPayload || typeof rawPayload !== 'object') return batch;
+
+    const isRootPost = (rec) => Boolean(
+      rec &&
+      ((targetPostId && rec.id === targetPostId) || (targetPostPk && rec.pk && rec.pk === targetPostPk))
+    );
 
     const stack = [rawPayload];
     const visited = new WeakSet();
@@ -314,21 +323,30 @@
       }
     }
 
-    const focalRec = (focalPostId && batch.entities.posts[focalPostId]) ||
-      (containingChain ? containingChain[containingChain.length - 1] : null);
-    const detailId = focalPostId || ((replyChains.length > 0 || containingChain) ? (focalRec?.id || '') : '');
+    const matchFocalInEntities = () => {
+      if (targetPostId && batch.entities.posts[targetPostId]) return batch.entities.posts[targetPostId];
+      if (targetPostPk) {
+        for (const p of Object.values(batch.entities.posts)) {
+          if (p && p.pk === targetPostPk) return p;
+        }
+      }
+      return null;
+    };
+    const focalRec = matchFocalInEntities() ||
+      (containingChain ? (containingChain.find(isRootPost) || containingChain[containingChain.length - 1]) : null);
+    const detailId = targetPostId || ((replyChains.length > 0 || containingChain) ? (focalRec?.id || '') : '');
     const replyIds = new Set();
 
-    if (detailId && (replyChains.length > 0 || containingChain || (focalPostId && chains.length > 0))) {
-      const mainPost = batch.entities.posts[detailId] || focalRec || null;
+    if (detailId && (isPermalink || replyChains.length > 0 || containingChain || (focalPostId && chains.length > 0))) {
+      const mainPost = matchFocalInEntities() || focalRec || null;
       const opAuthor = mainPost?.author?.username || '';
-      const targetChains = replyChains.length > 0
-        ? replyChains
-        : (focalPostId ? chains.filter((ch) => ch[0]?.id !== detailId && !ch.some((r) => r.id === detailId)) : []);
 
       const seenIds = new Set([detailId]);
-      const focalChain = containingChain || (focalPostId ? chains.find((ch) => ch.some((r) => r.id === detailId)) : null);
-      const focalIdx = focalChain ? focalChain.findIndex((c) => c?.id === detailId) : -1;
+      if (mainPost?.id) seenIds.add(mainPost.id);
+      const focalChain = containingChain || (detailId ? chains.find((ch) => ch.some((r) => isRootPost(r) || r?.id === detailId)) : null);
+      const focalIdx = focalChain
+        ? focalChain.findIndex((c) => isRootPost(c) || c?.id === detailId)
+        : -1;
       if (focalChain && focalIdx >= 0) {
         for (let i = 0; i <= focalIdx; i++) {
           if (focalChain[i]?.id) seenIds.add(focalChain[i].id);
@@ -339,39 +357,43 @@
         }
       }
 
+      const targetChains = [];
+      for (const ch of replyChains) {
+        targetChains.push(ch);
+      }
+      if (isPermalink || !replyChains.length) {
+        for (const ch of chains) {
+          if (!Array.isArray(ch) || !ch.length) continue;
+          if (focalChain && ch === focalChain) continue;
+          targetChains.push(ch);
+        }
+      }
+
       const replies = [];
+      const pushReply = (item, depth, parentAuthor) => {
+        if (!item?.id || isRootPost(item) || seenIds.has(item.id) || quotedIds.has(item.id)) return;
+        seenIds.add(item.id);
+        const isOp = Boolean(opAuthor && item.author?.username === opAuthor);
+        const replyRec = TCO.Schema.withThreadMeta(item, {
+          isOp,
+          depth,
+          parentAuthor
+        });
+        batch.entities.posts[replyRec.id] = replyRec;
+        replies.push(replyRec);
+        replyIds.add(replyRec.id);
+      };
+
       if (focalChain && focalIdx >= 0 && focalIdx + 1 < focalChain.length) {
         for (let i = focalIdx + 1; i < focalChain.length; i++) {
-          const item = focalChain[i];
-          if (!item?.id || seenIds.has(item.id)) continue;
-          seenIds.add(item.id);
-          const isOp = Boolean(opAuthor && item.author?.username === opAuthor);
-          const replyRec = TCO.Schema.withThreadMeta(item, {
-            isOp,
-            depth: 0,
-            parentAuthor: ''
-          });
-          batch.entities.posts[replyRec.id] = replyRec;
-          replies.push(replyRec);
-          replyIds.add(replyRec.id);
+          pushReply(focalChain[i], 0, '');
         }
       }
 
       for (const chain of targetChains) {
         const rootAuthor = chain[0]?.author?.username || '';
         for (let i = 0; i < chain.length; i++) {
-          const item = chain[i];
-          if (!item?.id || seenIds.has(item.id)) continue;
-          seenIds.add(item.id);
-          const isOp = Boolean(opAuthor && item.author?.username === opAuthor);
-          const replyRec = TCO.Schema.withThreadMeta(item, {
-            isOp,
-            depth: i === 0 ? 0 : 1,
-            parentAuthor: i === 0 ? '' : rootAuthor
-          });
-          batch.entities.posts[replyRec.id] = replyRec;
-          replies.push(replyRec);
-          replyIds.add(replyRec.id);
+          pushReply(chain[i], i === 0 ? 0 : 1, i === 0 ? '' : rootAuthor);
         }
       }
 
@@ -387,7 +409,7 @@
       }
     }
 
-    const isDetailPayload = Boolean(opts.detailOnly || focalPostId || containingChain || replyChains.length > 0);
+    const isDetailPayload = Boolean(isPermalink || targetPostId || containingChain || replyChains.length > 0);
     if (!isDetailPayload) {
       const seenFeed = new Set();
       const feedIds = [];
