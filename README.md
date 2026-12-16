@@ -25,44 +25,30 @@
 
 **Threads Classic Outlook** 是一款以潔淨室方式原創開發、零外部依賴的 Manifest V3 瀏覽器擴充功能（支援 Google Chrome 與 Microsoft Edge）。它運作於 `threads.com` 及 `threads.net`，將 Threads 的動態牆、追蹤動態、已讚好／已儲存貼文、回覆串、側邊欄與私人訊息即時映射為**傳統版 Microsoft 365 桌面版 Outlook（Win11 Fluent 淺色單一主題）**三欄式介面，全程僅在瀏覽器本機操作 DOM，不存取或傳送任何帳號憑證。
 
-### 核心功能
+### 穩定核心功能（Stable Core）
 
-- **傳統版 Microsoft 365 桌面版 Outlook（Win11 Fluent 淺色單一主題）與乾淨主旨**：
-  - 完整呈現標題列與快速存取工具列、全域搜尋列、可摺疊官方功能區（`檔案`、`常用`、`傳送/接收`、`資料夾`、`檢視`、`說明`）、左側導覽軌（`郵件`、`私訊`、`連絡人`、`待辦事項`、`更多應用程式`）、可摺疊分組資料夾樹、依嚴格本機日曆午夜分組的郵件清單（`今天`、`昨天`、`本週`、`更早`）、閱讀窗格與靜態 Exchange 狀態列。
-  - **啟動安全著陸（Safe-Landing Blank Reading Pane）**：預設啟動時保持右側閱讀窗格空白（`blankReadingOnStart`），直至使用者親自點選貼文才展開內容，避免一開啟即露出圖片或敏感文字。
-  - **未讀藍色指示條與即時按鈕回饋**：新同步項目預設顯示經典 Outlook 左側藍條（`Mark as unread` 支援隨時手動標回未讀）；所有操作按鈕（同步、傳送、複製連結、標記已讀／未讀、旗標、顯示／隱藏媒體）透過 `flashButtonState` 直接在按鈕上顯示 `傳送中…`／`已傳送 ✓` 等即時回饋並配合浮動 Toast 提示，不再靜默吞入底部狀態列。
-  - 郵件主旨保持乾淨 Outlook 風格顯示，不加上 `[EXT]` 外部前綴標籤。
-- **真實功能性左側導覽列與 Threads 路由同步**：
-  - **我的最愛（可摺疊）**：直接對應 Threads 真實頁面與獨立快取桶，彼此切換不互相覆蓋，並附 `navGen` 競態防護，杜絕舊頁面快照把使用者拉回錯誤資料夾：
-    - **為你推薦（For You）** → `/`（支援「焦點／其他」分頁與未讀計數）
-    - **追蹤中（Following）** → `/following`
-    - **已讚好（Liked）** → `/liked`
-    - **已儲存（Saved）** → `/saved`
-    - **私訊（Direct Messages）** → `/messages/`
-  - **帳號信箱資料夾（可摺疊，零重複 ID）**：`含附件`、`重要追蹤`、`熱門趨勢`、`推薦追蹤`、`已傳送`、`草稿`（獨立撰寫／回覆疊層，支援撰寫新貼文及直接回覆貼文，不破壞左側導覽軌選取狀態）、`已刪除`。
-- **雙語介面（`English` / `繁體中文`）**：
-  - 可於擴充功能彈出視窗即時切換英文（`en`）與繁體中文（`zh-Hant`），涵蓋功能區、資料夾、時間格式、選單、提示訊息與設定視窗（並經自動化檢查確保雙語鍵值 100% 一致）。
-- **直接回覆及發佈 Threads 貼文（支援多圖附件）**：
-  - 於快速存取工具列、常用功能區（「回應」群組）、貼文閱讀卡或回覆卡點擊「**回覆**」（或按快速鍵 `R`），即可開啟 Outlook 回覆窗格（自動帶入 `@username` 收件者、`Re:` 主旨、原貼文引文摘要與各目標獨立草稿保留）；按 `N`、於功能區點擊「**新增電子郵件**」或由「草稿」資料夾則可撰寫全新串文。
-  - 新貼文與回覆均支援**最多 10 張圖片附件**（附即時縮圖預覽列與單張移除按鈕，亦支援純圖片無文字發佈）；按下「**傳送**」或 `Ctrl+Enter`（macOS 為 `Cmd+Enter`）即透過 Lexical 安全輸入與提交驅動發佈至 Threads，成功後在按鈕顯示 `已傳送 ✓`、清除草稿／圖片並排程重同步；若發佈失敗則完整保留文字與已選圖片。
-- **Relay JSON 攔截、標準化 Store 與背景即時詳情擷取**：
-  - **四層標準化 JSON 資料管線**：透過 `MAIN` world 的被動網絡攔截器（`app/net-tap.js`）監聽初始 `<script data-sjs>` 及同源 GraphQL（`/api/graphql`、`/graphql/query`）回應，解析並寫入標準化 `TCO.Store`（`entities` / `collections` / `pending` / `ui` + `'feed'` / `'reading'` / `'chrome'` / `'dm'` 切片訂閱），DOM 擷取保留作為後備方案。
-  - **免跳轉背景載入回覆（`fetchPostDetailReplies`）**：點擊「**載入回覆**」時優先直接背景抓取該貼文永久連結的 Relay JSON 並合併至 `repliesByPostId`，原地展開巢狀回覆串且完全不切換 SPA 頁面或造成捲動跳位（僅於無 JSON 資料時才退回 SPA 導覽）；配合 4.5 秒樂觀讚好鎖與等寬數字（`tabular-nums`），按讚數字零抖動、零回彈。
-  - **動態牆與貼文過濾防護**：支援捲動載入更多貼文、篩選（`全部`、`未讀取`、`含附件`）、排序（`依日期`、`依讚數`、`依回覆數`）、寄件者／話題篩選與即時搜尋；嚴格排除 `[role="dialog"]`（例如 Post activity 按讚名單）、懸浮用戶卡與底部「更多／推薦串文」區塊，防止非貼文內容或回覆污染動態牆。
-  - 整合 Threads 側邊欄為「熱門趨勢」與「推薦追蹤」資料夾（支援一鍵追蹤及載入相關貼文），並於「連絡人」與「待辦事項」檢視中整理寄件者與已標記貼文。
+- **標準化 JSON Store 與被動 Relay 攔截（`app/net-tap.js`）**：
+  - 透過 `MAIN` world 的被動網絡攔截器（`app/net-tap.js`）解析初始 `<script data-sjs>` 及同源 GraphQL（`/api/graphql`、`/graphql/query`）回應，將貼文與用戶正規化寫入 `TCO.Store`（`entities` / `collections` / `pending` / `ui` + `'feed'` / `'reading'` / `'chrome'` / `'dm'` 切片訂閱），涵蓋**為你推薦**（`/`）、**追蹤中**（`/following`）、**搜尋**與**引用貼文**，DOM 擷取保留為後備方案。
+- **免跳轉背景詳情擷取與 Cursor 分頁回覆**：
+  - 點擊「**載入回覆**」時直接背景抓取同源永久連結 Relay JSON 並合併至 `repliesByPostId` 原地展開（完全不切換 SPA 頁面或造成捲動跳位），配合預先文字過濾的高速解析、即時按鈕載入提示，以及針對長串文支援 Relay `cursor` 分頁（「**載入更多回覆**」）。
+- **樂觀讚好協調、Mutation 回滾與安全交互**：
+  - 按讚／取消讚優先以保留的數值媒體 `pk`（`media_id`）發送同源 GraphQL 請求，配合 4.5 秒樂觀讚好鎖與等寬數字（`tabular-nums`）避免數字回彈，失敗時自動回滾並自動偵測／關閉未登入提示窗。
+  - **背景焦點陷阱防護**：攔截隱藏 Threads 原生對話框與 Portal 搶奪焦點，確保鍵盤快速鍵穩定運作。
+- **傳統版 Classic Outlook 偽裝與操作體驗**：
+  - 完整呈現標題列、快速存取工具列、搜尋列、可摺疊官方功能區（`檔案`、`常用`、`傳送/接收`、`資料夾`、`檢視`、`說明`）、左側導覽軌（`郵件`、`私訊 [BETA]`、`連絡人`、`待辦事項`、`更多應用程式`）、可摺疊分組資料夾樹、嚴格依本機日曆午夜分組清單（`今天`、`昨天`、`本週`、`更早`）、乾淨無 `[EXT]` 主旨與靜態 Exchange 狀態列。
+  - **Style B 品牌圖示與分頁偽裝**：工具列／標題列採用 Classic Outlook 藍信封 × Threads `@` 融合圖示；啟用 `disguiseTab` 時分頁標題（預設 `收件匣 - <accountEmail> - Outlook`）與 SVG 圖示保持純 Outlook 樣式，配合 `document_start` 預載遮罩杜絕載入閃爍。
+  - **啟動安全著陸空白頁（`blankReadingOnStart`）**：預設啟動時保持右側閱讀窗格空白，點選項目後才展開；支援未讀藍條、`Mark as unread`（標示為未讀）、按鈕即時回饋（`flashButtonState`）與 **雙擊 `Esc × 2` 老闆鍵（Boss Key）** 瞬間清空閱讀窗並重新模糊媒體。
+  - **媒體隱私與單擊暫時解鎖**：圖片、連結縮圖與影片預設模糊；支援懸停微預覽、**單擊個別媒體暫時解鎖**（切換貼文或按 `Esc` 自動重新模糊）、燈箱（`←` / `→`）及 MSE `captureStream` 影片即時鏡像。
+  - **雙語介面（`English` / `繁體中文`）**：擴充功能彈出視窗即時切換語言，經自動化驗證 100% 鍵值一致。
+
+### Beta 實驗功能（需於設定手動開啟，預設關閉 `enableBetaFeatures: false`）
+
+> 下列兩項互動功能預設為關閉（介面標示 `BETA` 徽章），可隨時於瀏覽器工具列彈出視窗或「說明／設定」視窗勾選 **「啟用 Beta 實驗功能（發文／回覆與 DM 私訊）」** 開啟：
+
+- **直接發佈新貼文與回覆（支援多圖附件）**：
+  - 啟用 Beta 後解鎖常用功能區「**新增電子郵件**」／快速鍵 `N`、快速存取與閱讀卡「**回覆**」／快速鍵 `R`，支援附加**最多 10 張圖片**（含縮圖預覽與移除）及 `Ctrl+Enter`／`Cmd+Enter` 送出；失敗時保留草稿與已選圖片。
 - **私人訊息 Direct Messages（`/messages` 與 `/messages/t/<ID>`）**：
-  - 透過導覽軌或「私訊」資料夾檢視對話清單、對話內容（準確區分對方與自己傳送的訊息並以設定的 `displayName`／「`我`」標示）、分享的貼文卡片與圖片／影片附件；切換回其他資料夾時正確保留目標資料夾。
-  - **虛擬化歷史合併**：將 Threads `[role="grid"]` 僅掛載約 20 列的虛擬化視窗切片無縫合併至各對話累積歷史，向上捲動載入舊訊息時保留底部最新訊息，同時即時反映新訊息與收回刪除。
-  - **自動載入較早訊息**：捲動至對話頂部或點擊「**載入較早訊息**」即可自動觸發向上載入，並維持目前捲動位置不跳動。
-  - **Lexical 安全快速回覆**：原地更新對話清單而不破壞輸入框焦點與草稿；支援 `Enter` 傳送／`Shift+Enter` 換行、輸入法組字（IME）防護、等待 Lexical 非同步狀態調和後才啟用剪貼簿備援、以及單次 Enter 送出機制。
-  - **兩段式收回（Unsend）**：點擊「**收回**」→ 3.5 秒確認視窗「**確定收回？**」，自動操作原生選單與確認對話框，全程不派發虛擬 `Escape` 鍵。
-- **媒體隱私防護、單擊暫時解鎖與 MSE 串流影片鏡像**：
-  - **預設模糊與懸停微預覽**：圖片、連結縮圖與影片預設套用模糊遮罩；支援滑鼠懸停微預覽，亦可直接**單擊個別模糊媒體**暫時檢視原圖（切換貼文、按下 `Esc` 或 Boss Key 時自動重新模糊），或按 `Space`／點擊「**顯示內容**」切換整篇顯示狀態。
-  - **圖片燈箱檢視**：點擊已顯示的圖片即可於燈箱中放大檢視，支援 `←` / `→` 切換與 `Esc` 關閉。
-  - **MSE 影片即時鏡像**：由獨立 `VideoMirror` 模組透過 `captureStream()` / `mozCaptureStream()` 將 Threads 的 `blob:` MSE 串流影片即時鏡像至閱讀窗格播放器，提供播放／暫停、進度條拖曳、靜音切換（預設靜音）與全螢幕播放。
-- **分頁偽裝、雙擊 Esc 老闆鍵、Style B 品牌圖示與無閃爍啟動**：
-  - 工具列與標題列採用 Style B 融合圖示（Classic Outlook 藍信封 × Threads `@` 標誌）；啟用分頁偽裝（`disguiseTab`）時，瀏覽器分頁標題維持純 Outlook 格式（預設 `收件匣 - <accountEmail> - Outlook`）並套用純 Outlook SVG 圖示。
-  - 連續按兩下 **`Esc × 2`（Boss Key）** 可瞬間清空閱讀窗格、還原空白著陸畫面並重新模糊所有已暫時解鎖媒體；`document_start` 配合 `localStorage` 預載遮罩與 10 秒保險，確保載入瞬間絕不露出原生 Threads 畫面。
+  - 啟用 Beta 後由標準化 `TCO.Store`（`dmThreads` / `dmMessages` / `dmMessageIdsByThreadId` + `'dm'` 切片訂閱）結合 `app/net-tap.js` 同源 `direct_v2`／GraphQL 攔截驅動（保留 DOM 擷取為後備），支援虛擬化歷史合併、自動載入較早訊息、Lexical 安全回覆及 3.5 秒兩段式收回（不派發虛擬 `Escape`）。
 
 ### 功能區分頁與常用群組
 
@@ -85,12 +71,12 @@
 | `Esc` | 介面內 | 關閉燈箱、說明視窗或已開啟的下拉選單 |
 | `Esc × 2` | 全域（介面內） | **老闆鍵（Boss Key）**：清空閱讀窗格、隱藏所有暫時解鎖媒體並回到空白著陸頁 |
 | `↑` / `↓` 或 `k` / `j` | 清單窗格 | 切換上一封或下一封項目（郵件／私訊／連絡人／待辦事項） |
-| `R` | 介面內 | 回覆目前選取的貼文 |
-| `N` | 介面內 | 開啟撰寫窗格發佈新串文 |
+| `R` *(Beta)* | 介面內 | 回覆目前選取的貼文（需啟用 Beta 功能） |
+| `N` *(Beta)* | 介面內 | 開啟撰寫窗格發佈新串文（需啟用 Beta 功能） |
 | `Space` | 閱讀窗格 | 顯示或隱藏目前貼文或私訊中的圖片與影片 |
 | `←` / `→` | 燈箱檢視 | 切換上一張或下一張圖片 |
-| `Enter` / `Shift+Enter` | 私訊回覆框 | 傳送私訊回覆／插入換行 |
-| `Ctrl+Enter`（macOS 為 `Cmd+Enter`） | 撰寫／回覆窗格 | 直接發佈貼文或回覆至 Threads |
+| `Enter` / `Shift+Enter` *(Beta)* | 私訊回覆框 | 傳送私訊回覆／插入換行（需啟用 Beta 功能） |
+| `Ctrl+Enter`（macOS 為 `Cmd+Enter`）*(Beta)* | 撰寫／回覆窗格 | 直接發佈貼文或回覆至 Threads（需啟用 Beta 功能） |
 
 ---
 
@@ -119,8 +105,7 @@
 - **工具列開關與即時設定**：點擊工具列擴充功能圖示（或按全域快速鍵 `Alt+Shift+O`／macOS `MacCtrl+Shift+O`）即可一鍵開關 Outlook 介面、即時切換語言（`English` / `繁體中文`），以及自訂信箱電郵、顯示名稱與分頁標題。
 - **媒體模糊、單擊暫時檢視與老闆鍵**：圖片、連結縮圖及影片預設套用模糊遮罩；滑鼠懸停可微預覽，單擊單張模糊圖片可暫時檢視（切換貼文或按 `Esc × 2` 老闆鍵即自動清空並重新模糊），或按 `Space`／點擊「**顯示內容**」整篇切換。
 - **分頁偽裝（`disguiseTab`）與安全著陸空白頁**：預設啟動時保持右側閱讀窗格空白，且自動將分頁標題與圖示偽裝為純 Outlook 樣式，配合啟動前預載遮罩，避免打開分頁瞬間露出 Threads 原生畫面。
-- **直接回覆與發佈貼文（含多圖附件）**：按 `R` 或點擊「**回覆**」開啟 Outlook 回覆窗格，按 `N` 或「**新增電子郵件**」開啟新串文窗格；支援附加最多 10 張圖片並以 `Ctrl+Enter`／`Cmd+Enter` 直接送出，按鈕即時顯示發佈進度。
-- **私訊（DM）與兩段式收回**：於「私訊」資料夾直接閱讀與回覆對話；點擊「**收回**」後設有 3.5 秒兩段式確認防止誤觸。
+- **發文與 DM 私訊（Beta 實驗功能，預設關閉）**：於彈出設定視窗或「說明／設定」視窗勾選「**啟用 Beta 實驗功能**」即可解鎖直接發文／回覆（支援最多 10 張圖片附件與 `Ctrl+Enter`／`Cmd+Enter` 送出）及「私訊」資料夾對話與 3.5 秒兩段式收回。
 - **更新與自訂快速鍵**：更新時以新版 Release 壓縮檔覆蓋原固定資料夾（或拉取最新原始碼），回到 `chrome://extensions/` 或 `edge://extensions/` 點擊「**重新載入**」，再重新整理已開啟的 Threads 分頁即可；如需修改快速鍵，請前往 `chrome://extensions/shortcuts` 或 `edge://extensions/shortcuts`。
 
 ### 私隱與安全
@@ -256,7 +241,7 @@ npm run build
     `app/config.js` → `app/schema.js` → `app/core/icons.js` → `app/core/dom.js` → `app/core/store.js` → `app/core/view-registry.js` → `app/extractors/dom-utils.js` → `app/extractors/feed-adapter.js` → `app/extractors/dm-adapter.js` → `app/extractors/index.js` → `app/nav/registry.js` → `app/views/video-mirror.js` → `app/views/chrome-view.js` → `app/views/nav-view.js` → `app/views/feed-view.js` → `app/views/dm-view.js` → `app/views/sidebar-view.js` → `app/views/contacts-view.js` → `app/views/shell.js` → `app/runtime.js`
   - 背景 Service Worker：`app/worker.js`
   - 彈出設定視窗：`popup/popup.html`、`popup.css`、`popup.js`
-- **標準化 JSON Store 與切片訂閱（`TCO.Store`）**：以 `entities`（`users`、`posts`）、`collections`（`feedIds`、`repliesByPostId`）、`pending`（4.5 秒樂觀讚好鎖 `likes`、`replies`）及 `ui` 管理狀態，並支援 `'feed'`／`'reading'`／`'chrome'`／`'dm'` 切片訂閱與 rAF 合併重繪。
+- **標準化 JSON Store 與切片訂閱（`TCO.Store`）**：以 `entities`（`users`、`posts`、`dmThreads`、`dmMessages`）、`collections`（`feedIds`、`repliesByPostId`、`dmThreadIds`、`dmMessageIdsByThreadId`）、`pending`（4.5 秒樂觀讚好鎖 `likes`、`replies`）及 `ui` 管理狀態，並支援 `'feed'`／`'reading'`／`'chrome'`／`'dm'` 切片訂閱與 rAF 合併重繪。
 - **宣告式導覽與單一篩選來源（`TCO.Nav`）**：所有導覽軌與資料夾均定義於 `app/nav/registry.js`；資料夾未讀徽章與清單篩選共用 `TCO.Nav.getVisiblePosts()`，保證零重複 ID 且計數完全一致。
 - **訊息契約**：
   - `TCO_PATCH_CONFIG`：由 `worker.js` 或 `popup.js` 廣播設定更新至所有 Threads 分頁。

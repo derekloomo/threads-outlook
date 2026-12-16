@@ -82,6 +82,10 @@
 
   function pullOlderDm(ctx, silent = false) {
     const store = ctx.store;
+    if (!store.config.enableBetaFeatures) {
+      if (!silent) ctx.toast?.(store.t().betaDisabledNotice);
+      return;
+    }
     const now = Date.now();
     if (silent && now - lastOlderPull < 1300) return;
     lastOlderPull = now;
@@ -100,6 +104,10 @@
 
   function sendActiveDm(ctx, btnEl) {
     const store = ctx.store;
+    if (!store.config.enableBetaFeatures) {
+      ctx.toast?.(store.t().betaDisabledNotice);
+      return;
+    }
     const tr = store.t();
     const input = ctx.root?.querySelector('#tco-dm-input');
     if (!input) return;
@@ -145,6 +153,10 @@
 
   function openDmThread(ctx, tid) {
     const store = ctx.store;
+    if (!store.config.enableBetaFeatures) {
+      ctx.toast?.(store.t().betaDisabledNotice);
+      return;
+    }
     if (!tid) return;
     store.rail = 'mail';
     store.folder = 'dm';
@@ -161,6 +173,10 @@
 
   function armUnsend(ctx, mid) {
     const store = ctx.store;
+    if (!store.config.enableBetaFeatures) {
+      ctx.toast?.(store.t().betaDisabledNotice);
+      return;
+    }
     if (!mid) return;
     store.dmUnsendingId = mid;
     clearTimeout(unsendTimer);
@@ -184,6 +200,10 @@
 
   function confirmUnsend(ctx, mid) {
     const store = ctx.store;
+    if (!store.config.enableBetaFeatures) {
+      ctx.toast?.(store.t().betaDisabledNotice);
+      return;
+    }
     const tr = store.t();
     if (!mid) return;
     clearTimeout(unsendTimer);
@@ -215,6 +235,10 @@
 
   function refreshDm(ctx, btnEl) {
     const store = ctx.store;
+    if (!store.config.enableBetaFeatures) {
+      ctx.toast?.(store.t().betaDisabledNotice);
+      return;
+    }
     const tr = store.t();
     const btn = btnEl || ctx.root?.querySelector('[data-act="dm-refresh"]');
     TCO.Dom?.flashButtonState?.(btn, tr.feedback.syncing, { sticky: true, variant: 'pending' });
@@ -318,6 +342,9 @@
     },
 
     getStatusSummary(ctx) {
+      if (!ctx.store.config.enableBetaFeatures) {
+        return { items: 0, unread: 0, updating: false };
+      }
       const threads = getStoreThreads(ctx.store);
       return {
         items: threads.length,
@@ -333,19 +360,30 @@
       const tr = store.t();
       const ls = tr.list;
       const esc = TCO.escapeHtml;
+      const betaEnabled = Boolean(store.config.enableBetaFeatures);
 
       if (head) {
         TCO.Dom.setHtml(head, `
           <div class="tco-list-title-row">
             <span class="tco-list-title">${esc(tr.folders.dm)}</span>
+            <span class="tco-beta-badge">${esc(tr.betaBadge)}</span>
           </div>
           <div class="tco-list-tools">
-            <button type="button" class="tco-icon-btn" data-act="dm-refresh" title="${esc(ls.syncBtn)}">${TCO.Icons.get('refresh')}</button>
+            ${betaEnabled ? `<button type="button" class="tco-icon-btn" data-act="dm-refresh" title="${esc(ls.syncBtn)}">${TCO.Icons.get('refresh')}</button>` : ''}
           </div>
         `);
       }
 
       if (!scroll) return;
+      if (!betaEnabled) {
+        TCO.Dom.setHtml(scroll, `
+          <div class="tco-empty">
+            <div>${esc(tr.betaDisabledNotice)}</div>
+            <div style="margin-top:12px"><button type="button" class="tco-btn tco-btn-primary" data-act="enable-beta">${esc(tr.betaEnableBtn)}</button></div>
+          </div>
+        `);
+        return;
+      }
       const list = filteredThreads(store);
       if (!list.length) {
         TCO.Dom.setHtml(scroll, `
@@ -380,6 +418,26 @@
       if (!pane) return;
       ensureDmSliceSubscription(ctx);
       const store = ctx.store;
+      const tr = store.t();
+      const esc = TCO.escapeHtml;
+      const lang = store.lang();
+
+      if (!store.config.enableBetaFeatures) {
+        const betaFp = `dm:beta-disabled:${lang}`;
+        if (lastReadingFp === betaFp && pane.classList.contains('empty') && pane.querySelector('.tco-beta-placeholder')) return;
+        lastReadingFp = betaFp;
+        ctx.videoMirror?.stop?.();
+        pane.classList.add('empty');
+        pane.innerHTML = `
+          <div class="tco-blank-state tco-beta-placeholder">
+            <div class="tco-blank-icon">${TCO.Icons.get('railDm')}</div>
+            <div class="tco-blank-title">${esc(tr.folders.dm)} <span class="tco-beta-badge">${esc(tr.betaBadge)}</span></div>
+            <div class="tco-blank-sub">${esc(tr.betaDisabledNotice)}</div>
+            <button type="button" class="tco-btn tco-btn-primary" data-act="enable-beta">${esc(tr.betaEnableBtn)}</button>
+          </div>
+        `;
+        return;
+      }
 
       if (store.readingOverlay === 'compose' && TCO.FeedView?.renderCompose) {
         lastReadingFp = '';
@@ -387,9 +445,7 @@
         return;
       }
 
-      const rd = store.t().reading;
-      const esc = TCO.escapeHtml;
-      const lang = store.lang();
+      const rd = tr.reading;
       const tid = store.dmActiveThreadId || store.dmChat?.threadId || '';
 
       if (!tid) {

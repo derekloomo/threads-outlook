@@ -11,6 +11,7 @@
     hoverPeek: true,
     disguiseTab: true,
     blankReadingOnStart: true,
+    enableBetaFeatures: false,
     accountEmail: 'work@company.com',
     displayName: 'Current User',
     tabTitle: 'Inbox - Outlook',
@@ -154,6 +155,10 @@
 
   TCO.I18N = {
     en: {
+      enableBetaFeatures: 'Enable Beta features (Posting & Direct Messages)',
+      betaBadge: 'BETA',
+      betaDisabledNotice: 'Posting and Direct Messages are currently in Beta. Enable Beta features in Settings to use them.',
+      betaEnableBtn: 'Enable Beta Features',
       searchPlaceholder: 'Search',
       clearSearch: 'Clear search',
       tabs: { file: 'File', home: 'Home', sendReceive: 'Send / Receive', folder: 'Folder', view: 'View', help: 'Help' },
@@ -340,6 +345,7 @@
         optBlur: 'Blur Images & Videos by Default',
         optPeek: 'Hover to Peek Blurred Media',
         optBlankStart: 'Start with Blank Reading Pane',
+        optBeta: 'Enable Beta Features (Posting & DM)',
         optFolders: 'Show Folder Pane',
         newDraft: 'New E-mail Message (Draft)',
         nativeCompose: 'Switch to Original Threads Composer',
@@ -420,6 +426,10 @@
       }
     },
     'zh-Hant': {
+      enableBetaFeatures: '啟用 Beta 實驗功能（發文／回覆與 DM 私訊）',
+      betaBadge: 'BETA',
+      betaDisabledNotice: '發文／回覆與 DM 私訊目前為 Beta 實驗功能，請先於「設定」開啟 Beta 功能後使用。',
+      betaEnableBtn: '啟用 Beta 功能',
       searchPlaceholder: '搜尋',
       clearSearch: '清除搜尋',
       tabs: { file: '檔案', home: '常用', sendReceive: '傳送/接收', folder: '資料夾', view: '檢視', help: '說明' },
@@ -606,6 +616,7 @@
         optBlur: '預設模糊圖片與影片',
         optPeek: '滑鼠懸停微預覽圖片',
         optBlankStart: '啟動時保持閱讀窗空白',
+        optBeta: '啟用 Beta 實驗功能（發文與私訊）',
         optFolders: '顯示左側資料夾窗格',
         newDraft: '開啟偽裝撰寫草稿（工作筆記）',
         nativeCompose: '切換至原版 Threads 發文',

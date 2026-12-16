@@ -128,6 +128,9 @@
 
     applyConfig(next) {
       this.store.applyConfig(next);
+      if (!this.store.config.enableBetaFeatures && this.store.readingOverlay === 'compose') {
+        this.store.readingOverlay = null;
+      }
       TCO.FeedView?.resetReadingCache?.();
       TCO.DmView?.resetReadingCache?.();
       if (this.root) this.renderAll();
@@ -254,6 +257,12 @@
       }
 
       if (e.key === 'r' || e.key === 'R') {
+        if (!this.store.config.enableBetaFeatures) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.toast(this.store.t().betaDisabledNotice);
+          return;
+        }
         if (this.store.getSelectedPost()) {
           e.preventDefault();
           e.stopPropagation();
@@ -265,6 +274,10 @@
       if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
         e.stopPropagation();
+        if (!this.store.config.enableBetaFeatures) {
+          this.toast(this.store.t().betaDisabledNotice);
+          return;
+        }
         this.dispatchAction('new-mail', { dataset: {} }, e);
         return;
       }
@@ -308,6 +321,10 @@
 
       const store = this.store;
       if (desc.isOverlay === 'compose') {
+        if (!store.config.enableBetaFeatures) {
+          this.toast(store.t().betaDisabledNotice);
+          return;
+        }
         this.videoMirror.stop();
         store.composeMode = 'new';
         store.composeTargetId = null;
@@ -330,6 +347,12 @@
       const gen = store.nextNavGen();
 
       if (desc.id === 'dm') {
+        if (!store.config.enableBetaFeatures) {
+          this._pendingNav = null;
+          store.dmBusy = false;
+          this.renderAll();
+          return;
+        }
         this._pendingNav = { targetKind: 'dm', navGen: gen, until: Date.now() + 4000 };
         if (!TCO.Extractor?.isOnMessagesPage?.()) {
           store.dmBusy = true;
@@ -540,6 +563,10 @@
           return;
 
         case 'compose-reply': {
+          if (!store.config.enableBetaFeatures) {
+            this.toast(tr.betaDisabledNotice);
+            return;
+          }
           const targetId = el.dataset.id || store.selectedId || store.detailPost?.id || '';
           const target = store.findPostById?.(targetId) || store.getSelectedPost();
           if (!target) {
@@ -555,6 +582,10 @@
         }
 
         case 'new-mail':
+          if (!store.config.enableBetaFeatures) {
+            this.toast(tr.betaDisabledNotice);
+            return;
+          }
           this.videoMirror.stop();
           store.composeMode = 'new';
           store.composeTargetId = null;
@@ -584,6 +615,10 @@
           return;
 
         case 'send-compose':
+          if (!store.config.enableBetaFeatures) {
+            this.toast(tr.betaDisabledNotice);
+            return;
+          }
           TCO.FeedView?.submitCompose?.(ctx);
           return;
 
@@ -596,6 +631,10 @@
           return;
 
         case 'new-mail-menu':
+          if (!store.config.enableBetaFeatures) {
+            this.toast(tr.betaDisabledNotice);
+            return;
+          }
           this.openMenu(el, [
             {
               label: tr.menus.newDraft,
@@ -689,6 +728,10 @@
               run: () => TCO.Runtime?.setOption?.('blankReadingOnStart', !(store.config.blankReadingOnStart !== false))
             },
             {
+              label: `${store.config.enableBetaFeatures ? '✓ ' : ''}${tr.menus.optBeta} [${tr.betaBadge}]`,
+              run: () => TCO.Runtime?.setOption?.('enableBetaFeatures', !store.config.enableBetaFeatures)
+            },
+            {
               label: `${store.folderCollapsed ? '' : '✓ '}${tr.menus.optFolders}`,
               run: () => {
                 store.folderCollapsed = !store.folderCollapsed;
@@ -696,6 +739,22 @@
               }
             }
           ]);
+          return;
+
+        case 'toggle-beta': {
+          const nextBeta = !store.config.enableBetaFeatures;
+          if (!nextBeta && store.readingOverlay === 'compose') {
+            store.readingOverlay = null;
+          }
+          TCO.Runtime?.setOption?.('enableBetaFeatures', nextBeta);
+          return;
+        }
+
+        case 'enable-beta':
+          TCO.Runtime?.setOption?.('enableBetaFeatures', true);
+          if (store.folder === 'dm') {
+            this.navigateToFolder('dm');
+          }
           return;
 
         case 'quick-steps':

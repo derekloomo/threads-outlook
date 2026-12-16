@@ -310,7 +310,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:6px">
             <button type="button" class="tco-pill-btn ${r.viewerState.isLiked ? 'liked' : ''}" data-act="like" data-id="${esc(r.id)}">${r.viewerState.isLiked ? TCO.Icons.get('threadsHeartOn') : TCO.Icons.get('threadsHeart')}${r.metrics.likesLabel ? `<span>${esc(r.metrics.likesLabel)}</span>` : ''}</button>
-            <button type="button" class="tco-pill-btn" data-act="compose-reply" data-id="${esc(r.id)}" title="${rd.replyAction}">${TCO.Icons.get('threadsComment')}</button>
+            ${store.config.enableBetaFeatures ? `<button type="button" class="tco-pill-btn" data-act="compose-reply" data-id="${esc(r.id)}" title="${rd.replyAction}">${TCO.Icons.get('threadsComment')}</button>` : ''}
             <span class="tco-date-text">${esc(ts.full)}</span>
           </div>
         </div>
@@ -502,6 +502,11 @@
 
   function renderCompose(ctx, pane) {
     const store = ctx.store;
+    if (!store.config.enableBetaFeatures) {
+      store.readingOverlay = null;
+      renderPostReading(ctx, pane);
+      return;
+    }
     const lang = store.lang();
     const rd = store.t().reading;
     const esc = TCO.escapeHtml;
@@ -758,6 +763,7 @@
       r.thread.expandRepliesLabel,
       revealed,
       store.config.hoverPeek,
+      Boolean(store.config.enableBetaFeatures),
       Array.from(store.unlockedMediaKeys || []).join(',')
     ].join('§');
   }
@@ -815,7 +821,7 @@
       post.content.media.length, post.content.linkCards.length, Boolean(post.content.quotedPost),
       post.metrics.likesLabel, post.metrics.repliesLabel, post.metrics.repostsLabel,
       post.viewerState.isLiked, revealed, store.config.hoverPeek,
-      summaryOpen, flagged, showInfo,
+      summaryOpen, flagged, showInfo, Boolean(store.config.enableBetaFeatures),
       Array.from(store.unlockedMediaKeys || []).join(',')
     ].join('§');
 
@@ -937,10 +943,12 @@
                 ${TCO.Icons.get('reply')}
                 <span class="tco-thread-btn-label">${threadLabel}</span>
               </button>
-              <button type="button" class="tco-btn" data-act="compose-reply" data-id="${esc(post.id)}">
-                ${TCO.Icons.get('threadsComment')}
-                <span>${rd.replyAction}</span>
-              </button>
+              ${store.config.enableBetaFeatures ? `
+                <button type="button" class="tco-btn" data-act="compose-reply" data-id="${esc(post.id)}">
+                  ${TCO.Icons.get('threadsComment')}
+                  <span>${rd.replyAction}</span>
+                </button>
+              ` : ''}
               <a href="${esc(post.url)}" target="_blank" rel="noopener noreferrer" style="font-size:12px">${rd.openOriginal}</a>
             </div>
           </div>
