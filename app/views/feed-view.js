@@ -1527,19 +1527,37 @@
         const id = el.dataset.id || store.selectedId;
         if (!id) return;
         const target = store.getPost(id) || store.findPostById?.(id);
-        const res = TCO.Extractor?.triggerPostAction?.(id, 'like');
-        if (res?.ok) {
-          const nextLiked = !Boolean(target?.viewerState?.isLiked);
-          const opt = computeOptimisticLikes(target, nextLiked);
-          store.applyOptimisticLike(id, opt.liked, opt.likes, 4500, opt.likesLabel);
-          preserveReadingScroll(ctx, store.selectedId, () => {
-            renderParts(ctx, ['reading']);
+        const nextLiked = !Boolean(target?.viewerState?.isLiked);
+        const opt = computeOptimisticLikes(target, nextLiked);
+        store.applyOptimisticLike(id, opt.liked, opt.likes, 4500, opt.likesLabel);
+        preserveReadingScroll(ctx, store.selectedId, () => {
+          renderParts(ctx, ['reading']);
+        });
+
+        Promise.resolve(
+          typeof TCO.Extractor?.toggleLike === 'function'
+            ? TCO.Extractor.toggleLike(id, nextLiked)
+            : TCO.Extractor?.triggerPostAction?.(id, 'like')
+        )
+          .then((res) => {
+            if (res?.ok) {
+              ctx.toast?.(tr.toasts.liked);
+              setTimeout(() => TCO.Runtime?.resync?.(), 500);
+            } else {
+              store.reconcileLikeMutation?.(id, { ok: false });
+              preserveReadingScroll(ctx, store.selectedId, () => {
+                renderParts(ctx, ['reading']);
+              });
+              ctx.toast?.(res?.reason === 'session_expired' ? tr.toasts.sessionExpired : tr.toasts.likeFail);
+            }
+          })
+          .catch(() => {
+            store.reconcileLikeMutation?.(id, { ok: false });
+            preserveReadingScroll(ctx, store.selectedId, () => {
+              renderParts(ctx, ['reading']);
+            });
+            ctx.toast?.(tr.toasts.likeFail);
           });
-          ctx.toast?.(tr.toasts.liked);
-          setTimeout(() => TCO.Runtime?.resync?.(), 500);
-        } else {
-          ctx.toast?.(tr.toasts.likeFail);
-        }
       },
 
       repost(ctx, el) {
@@ -1648,6 +1666,13 @@
         };
 
         if (typeof TCO.Extractor?.fetchPostDetailReplies === 'function') {
+          const tr = store.t();
+          let handedOffToSpa = false;
+          TCO.Dom?.flashButtonState?.(el, tr.feedback.loadingReplies, {
+            sticky: true,
+            disabled: true,
+            variant: 'pending'
+          });
           store.loadingReplyId = id;
           store.loadingReplyStartedAt = Date.now();
           keepScroll(() => {
@@ -1673,11 +1698,23 @@
                 });
                 return;
               }
+              handedOffToSpa = true;
               fallbackToSpaDetail();
             })
             .catch(() => {
               if (store.repliesOpenIds.has(id) && (!store.selectedId || store.selectedId === id)) {
+                handedOffToSpa = true;
                 fallbackToSpaDetail();
+              }
+            })
+            .finally(() => {
+              TCO.Dom?.restoreButtonState?.(el);
+              if (!handedOffToSpa && store.loadingReplyId === id) {
+                store.loadingReplyId = null;
+                store.loadingReplyStartedAt = 0;
+                keepScroll(() => {
+                  renderParts(ctx, ['reading']);
+                });
               }
             });
           return;
@@ -1723,10 +1760,16 @@
           disabled: true,
           variant: 'pending'
         });
+        store.loadingReplyId = postId;
+        store.loadingReplyStartedAt = Date.now();
         Promise.resolve(TCO.Extractor?.fetchMorePostReplies?.(postId))
           .finally(() => {
             if (el?.isConnected) {
               TCO.Dom?.restoreButtonState?.(el);
+            }
+            if (store.loadingReplyId === postId) {
+              store.loadingReplyId = null;
+              store.loadingReplyStartedAt = 0;
             }
             if (scroller && scroller.isConnected && store.selectedId === postId) {
               scroller.scrollTop = savedTop;

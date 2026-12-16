@@ -379,6 +379,7 @@
         unflagged: 'Flag cleared',
         liked: 'Like synced to Threads',
         likeFail: 'Sign in to Threads to interact',
+        sessionExpired: 'Threads session expired — refresh tab (F5)',
         reposted: 'Repost triggered on Threads',
         repostFail: 'Open original post or sign in to Threads',
         copied: 'Post link copied',
@@ -414,7 +415,8 @@
         flagged: 'Flagged ✓',
         unflagged: 'Unflagged ✓',
         reblurred: 'Hidden ✓',
-        revealed: 'Shown ✓'
+        revealed: 'Shown ✓',
+        loadingReplies: 'Loading replies…'
       }
     },
     'zh-Hant': {
@@ -643,6 +645,7 @@
         unflagged: '已取消旗標',
         liked: '已同步讚狀態至 Threads',
         likeFail: '請確認已在 Threads 登入後再互動',
+        sessionExpired: 'Threads 登入狀態已過期，請按 F5 重新整理分頁',
         reposted: '已觸發 Threads 轉發',
         repostFail: '請先開啟原始貼文或登入 Threads',
         copied: '已複製貼文連結',
@@ -678,7 +681,8 @@
         flagged: '已加上旗標 ✓',
         unflagged: '已取消旗標 ✓',
         reblurred: '已隱藏 ✓',
-        revealed: '已顯示 ✓'
+        revealed: '已顯示 ✓',
+        loadingReplies: '載入回覆中…'
       }
     }
   };
