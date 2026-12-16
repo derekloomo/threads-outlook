@@ -1148,6 +1148,141 @@ function runOfflineFixtureTests(tco, errors) {
   assert(slideMsgs[1].isSelf === false, 'SLIDE_M_2 from partner FBID must be isSelf=false');
   assert(slideMsgs[2].text === '[Attachment]', `expected [Attachment] fallback placeholder, got ${slideMsgs[2].text}`);
 
+  // 12. Zero-reload navigateFeed static guard + offline node:vm SPA dropdown simulation test
+  casesRun++;
+  const feedAdapterSrc = fs.readFileSync(path.resolve(EXTENSION_DIR, 'app/extractors/feed-adapter.js'), 'utf8');
+  const navStart = feedAdapterSrc.indexOf('async function navigateFeed(');
+  const navEnd = feedAdapterSrc.indexOf('function navigateHome(', navStart);
+  assert(navStart !== -1 && navEnd !== -1, 'navigateFeed/navigateHome markers missing in feed-adapter.js');
+  const navBody = feedAdapterSrc.slice(navStart, navEnd);
+  assert(!/location\.href/.test(navBody), 'navigateFeed must NEVER use location.href full-page reload');
+  assert(!/['"]Escape['"]/.test(navBody), 'navigateFeed must NEVER dispatch synthetic Escape events');
+
+  let triggerClicked = false;
+  let menuItemClicked = false;
+  let menuMounted = false;
+  const makeMockDomEl = (opts = {}) => {
+    const attrs = { ...(opts.attrs || {}) };
+    return {
+      tagName: String(opts.tagName || 'DIV').toUpperCase(),
+      innerText: opts.text || '',
+      textContent: opts.text || '',
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      closest() { return null; },
+      querySelector() { return null; },
+      querySelectorAll: opts.querySelectorAll || (() => []),
+      getBoundingClientRect() { return opts.rect || { top: 10, left: 10, right: 110, bottom: 40, width: 100, height: 30 }; },
+      click: opts.onClick || (() => {})
+    };
+  };
+  const likedMenuItemEl = makeMockDomEl({
+    tagName: 'DIV',
+    text: 'Liked',
+    attrs: { role: 'menuitem' },
+    onClick() { menuItemClicked = true; }
+  });
+  const menuBoxEl = makeMockDomEl({
+    tagName: 'DIV',
+    attrs: { role: 'menu' },
+    querySelectorAll(sel) {
+      return sel.includes('menuitem') ? [likedMenuItemEl] : [];
+    }
+  });
+  let triggerBtnEl;
+  triggerBtnEl = makeMockDomEl({
+    tagName: 'BUTTON',
+    text: 'For you',
+    attrs: { 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
+    onClick() {
+      triggerClicked = true;
+      triggerBtnEl.setAttribute('aria-expanded', 'true');
+      menuMounted = true;
+    }
+  });
+  const simSandbox = {
+    console,
+    URL,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    RegExp,
+    JSON,
+    Promise,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Error,
+    TypeError,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-verify' },
+    scrollX: 0,
+    scrollY: 0,
+    scrollTo() {},
+    setTimeout: (fn) => { try { fn?.(); } catch (_) {} return 0; },
+    clearTimeout() {},
+    requestAnimationFrame() { return 0; },
+    document: {
+      activeElement: null,
+      body: makeMockDomEl({ tagName: 'BODY' }),
+      documentElement: makeMockDomEl({ tagName: 'HTML' }),
+      contains() { return true; },
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        if (sel.includes('button, [role="button"]')) return [triggerBtnEl];
+        if (menuMounted && sel.includes('[role="menu"]')) return [menuBoxEl];
+        if (menuMounted && sel.includes('[role="menuitem"]')) return [likedMenuItemEl];
+        return [];
+      }
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {}
+  };
+  simSandbox.window = simSandbox;
+  simSandbox.self = simSandbox;
+  simSandbox.globalThis = simSandbox;
+  const simCtx = vm.createContext(simSandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/feed-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, simCtx, { filename: rel });
+  }
+  const vmTco = simCtx.window.TCO;
+  const vmStore = new vmTco.Store(vmTco.DEFAULT_CONFIG);
+  vmStore.ingestBatch(vmTco.RelayParser.normalizeRelayPayload({
+    data: { feedData: { edges: [{ node: { thread_items: [{ post: { pk: '101', code: 'SIM_FY_1', taken_at: 1730007000, user: { pk: '1', username: 'u1' }, caption: { text: 'For You Sim' } } }] } }] } }
+  }, { friendlyName: 'HomeTimelineQuery' }));
+  vmStore.ingestBatch(vmTco.RelayParser.normalizeRelayPayload({
+    data: { feedData: { edges: [{ node: { thread_items: [{ post: { pk: '102', code: 'SIM_LK_1', taken_at: 1730007010, user: { pk: '2', username: 'u2' }, caption: { text: 'Liked Sim' } } }] } }] } }
+  }, { friendlyName: 'BarcelonaProfileLikedTimelineQuery' }));
+  const navPromise = vmTco.FeedAdapter.navigateFeed('liked');
+  assert(navPromise && typeof navPromise.then === 'function', 'navigateFeed must return a Promise');
+  assert(vmStore.getActiveFeedKey() === 'liked', `expected activeFeedKey=liked, got ${vmStore.getActiveFeedKey()}`);
+  assert(triggerClicked === true, 'expected navigateFeed to click dropdown trigger');
+  assert(menuItemClicked === true, 'expected navigateFeed to click dynamic [role="menuitem"] for Liked');
+  assert(
+    JSON.stringify(vmStore.getFeedPosts('for_you').map((p) => p.id)) === '["SIM_FY_1"]',
+    'for_you bucket leaked after navigateFeed simulation'
+  );
+  assert(
+    JSON.stringify(vmStore.getFeedPosts('liked').map((p) => p.id)) === '["SIM_LK_1"]',
+    'liked bucket mismatch after navigateFeed simulation'
+  );
+
   return casesRun;
 }
 

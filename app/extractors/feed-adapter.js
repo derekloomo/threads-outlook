@@ -19,7 +19,7 @@
   const FEED_KINDS = new Set(['for_you', 'following', 'liked', 'saved']);
   const MAX_API_DETAIL_CACHE = 100;
   const API_DETAIL_TTL_MS = 60000;
-  const PENDING_FEED_TTL_MS = 4000;
+  const PENDING_FEED_TTL_MS = 5000;
   const escapeRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   function normalizeFeedKey(key) {
@@ -32,6 +32,7 @@
   }
 
   let pendingFeedTarget = null;
+  let navSeq = 0;
   const apiDetailRepliesCache = new Map();
   const apiMediaPkByCode = new Map();
   const apiCodeByMediaPk = new Map();
@@ -957,10 +958,17 @@
   }
 
   function clickWithoutWindowScroll(el) {
-    const sx = window.scrollX, sy = window.scrollY;
+    if (!el || typeof el.click !== 'function') return;
+    const sx = window.scrollX || 0, sy = window.scrollY || 0;
     el.click();
-    window.scrollTo(sx, sy);
-    requestAnimationFrame(() => window.scrollTo(sx, sy));
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo(sx, sy);
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (typeof window.scrollTo === 'function') window.scrollTo(sx, sy);
+      });
+    }
   }
 
   function toggleLike(postId, shouldLike) {
@@ -1093,12 +1101,25 @@
     return clean || '/';
   }
 
-  function navigateFeed(kind) {
-    const targetKind = normalizeFeedKey(kind);
-    const route = FEED_ROUTES[targetKind];
-    if (!route) return false;
+  async function navigateFeed(kind) {
+    const canonicalKind = normalizeFeedKey(kind);
+    const route = FEED_ROUTES[canonicalKind];
+    if (!route) return { ok: false, reason: 'unknown_kind' };
 
-    pendingFeedTarget = { key: targetKind, ts: Date.now() };
+    const seq = ++navSeq;
+    pendingFeedTarget = { key: canonicalKind, ts: Date.now() };
+    TCO.Store?.setActiveFeedKey?.(canonicalKind);
+
+    const prevActive = (
+      document.activeElement &&
+      document.activeElement !== document.body &&
+      document.activeElement.closest?.('#tco-app-root')
+    ) ? document.activeElement : null;
+    const restoreQuietFocus = () => {
+      if (prevActive && (!document.contains || document.contains(prevActive)) && typeof prevActive.focus === 'function') {
+        try { prevActive.focus({ preventScroll: true }); } catch (_) {}
+      }
+    };
 
     const visibleAnchors = Array.from(document.querySelectorAll('a[href]')).filter((a) => {
       if (!isVisibleControl(a)) return false;
@@ -1116,11 +1137,12 @@
       null;
 
     if (bestAnchor) {
-      bestAnchor.click();
-      return true;
+      clickWithoutWindowScroll(bestAnchor);
+      restoreQuietFocus();
+      return { ok: true, via: 'direct' };
     }
 
-    const tabPick = Array.from(document.querySelectorAll('[role="tab"], [role="link"], [role="menuitem"]'))
+    const tabPick = Array.from(document.querySelectorAll('[role="tab"], [role="link"], [role="menuitem"], [role="menuitemradio"]'))
       .find((el) => {
         if (!isVisibleControl(el)) return false;
         if (el.closest('[data-pressable-container="true"], [role="dialog"], [aria-hidden="true"]')) return false;
@@ -1128,18 +1150,81 @@
       }) || null;
 
     if (tabPick) {
-      tabPick.click();
-      return true;
+      clickWithoutWindowScroll(tabPick);
+      restoreQuietFocus();
+      return { ok: true, via: 'direct' };
     }
 
-    if (/^https?:$/i.test(location.protocol)) {
-      if (normalizePath(location.pathname) !== normalizePath(route.path) && getPageFeedKind() !== targetKind) {
-        location.href = route.path;
-        return true;
+    const feedTriggerPat = /^(For you|Following|Liked|Saved|Feeds|Switch|為你推薦|追蹤中|已讚好|已儲存|動態|切換)/i;
+    const moreTriggerPat = /^(More|Menu|更多|功能表|選單)$/i;
+    const collectMenuTriggers = () => {
+      const feedTriggers = [];
+      const moreTriggersNav = [];
+      const moreTriggersOther = [];
+      const seenTriggers = new Set();
+      for (const el of document.querySelectorAll('button, [role="button"]')) {
+        if (!isVisibleControl(el) || el.closest('[data-pressable-container="true"]')) continue;
+        if (seenTriggers.has(el)) continue;
+        seenTriggers.add(el);
+        if (matchesLabel(el, moreTriggerPat)) {
+          if (el.closest('nav, [role="navigation"], aside, header')) moreTriggersNav.push(el);
+          else moreTriggersOther.push(el);
+          continue;
+        }
+        const hasPopup = el.getAttribute('aria-haspopup') === 'menu' || el.getAttribute('aria-expanded') !== null;
+        if (hasPopup || matchesLabel(el, feedTriggerPat)) {
+          feedTriggers.push(el);
+        }
       }
-      return true;
+      return [...feedTriggers, ...moreTriggersNav, ...moreTriggersOther];
+    };
+
+    const findTargetMenuItem = (excludeTrigger) => {
+      const matchEl = (el) => {
+        if (!isVisibleControl(el) || el === excludeTrigger) return false;
+        if (el.tagName === 'A' || el.getAttribute?.('href')) {
+          const p = extractAnchorPath(el);
+          if (p && route.pathPat.test(p)) return true;
+        }
+        return matchesLabel(el, route.labelPat);
+      };
+      for (const box of document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"]')) {
+        if (isForeign(box) || box.closest('[hidden]')) continue;
+        for (const el of box.querySelectorAll('a[href], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="link"], button')) {
+          if (matchEl(el)) return el;
+        }
+      }
+      for (const el of document.querySelectorAll('a[href], [role="menuitem"], [role="menuitemradio"], [role="option"]')) {
+        if (el.closest('[data-pressable-container="true"]')) continue;
+        if (matchEl(el)) return el;
+      }
+      return null;
+    };
+
+    let triggersTried = 0;
+    const candidates = collectMenuTriggers();
+    for (const trigger of candidates) {
+      if (seq !== navSeq) return { ok: false, reason: 'cancelled' };
+      triggersTried++;
+      clickWithoutWindowScroll(trigger);
+      for (let attempt = 0; attempt <= 12; attempt++) {
+        if (seq !== navSeq) return { ok: false, reason: 'cancelled' };
+        const hit = findTargetMenuItem(trigger);
+        if (hit) {
+          clickWithoutWindowScroll(hit);
+          restoreQuietFocus();
+          return { ok: true, via: 'menu-sim' };
+        }
+        if (attempt < 12) await waitMs(50);
+      }
+      if (trigger.getAttribute?.('aria-expanded') === 'true' && (!document.contains || document.contains(trigger))) {
+        clickWithoutWindowScroll(trigger);
+      }
     }
-    return false;
+
+    console.debug('[TCO][nav]', { kind: canonicalKind, ok: false, triggersTried });
+    restoreQuietFocus();
+    return { ok: false, reason: 'not_found', triggersTried };
   }
 
   function navigateHome() {

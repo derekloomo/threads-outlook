@@ -20,6 +20,7 @@
   let origTitle = document.title;
   let origIcons = [];
   let lastHref = location.href;
+  let lastPathname = location.pathname;
 
   const hasSyncStorage = () => typeof chrome !== 'undefined' && Boolean(chrome.storage?.sync);
 
@@ -172,19 +173,25 @@
   function startHrefWatch() {
     if (hrefTimer) return;
     lastHref = location.href;
+    lastPathname = location.pathname;
     hrefTimer = setInterval(() => {
       if (!config.enabled) return;
       if (location.href !== lastHref) {
+        const nextPath = location.pathname;
+        const pathnameChanged = nextPath !== lastPathname;
         lastHref = location.href;
-        const pageKind = TCO.Extractor?.getPageFeedKind?.() || '';
-        if (['for_you', 'following', 'liked', 'saved'].includes(pageKind) && view?.store) {
-          if (
-            view.store.rail === 'mail' &&
-            (['for_you', 'following', 'liked', 'saved'].includes(view.store.folder) || view.store.folder === 'dm')
-          ) {
-            view.store.folder = pageKind;
+        lastPathname = nextPath;
+        if (pathnameChanged) {
+          const pageKind = TCO.Extractor?.getPageFeedKind?.() || '';
+          if (['for_you', 'following', 'liked', 'saved'].includes(pageKind) && view?.store) {
+            if (
+              view.store.rail === 'mail' &&
+              (['for_you', 'following', 'liked', 'saved'].includes(view.store.folder) || view.store.folder === 'dm')
+            ) {
+              view.store.folder = pageKind;
+            }
+            view.store.setActiveFeedKey?.(pageKind);
           }
-          view.store.setActiveFeedKey?.(pageKind);
         }
         scheduleSync(420);
         scheduleDelayedSync(1400);
