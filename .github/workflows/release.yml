@@ -47,17 +47,75 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
+      - name: Extract release notes from CHANGELOG.md
+        id: changelog
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const tag = process.env.TAG || '';
+          const version = tag.replace(/^v/, '');
+          const outFile = process.env.GITHUB_OUTPUT;
+          const tempDir = process.env.RUNNER_TEMP || '/tmp';
+          const notesPath = path.join(tempDir, 'release_notes.md');
+          let hasNotes = false;
+
+          if (version && fs.existsSync('CHANGELOG.md')) {
+            const lines = fs.readFileSync('CHANGELOG.md', 'utf8').split(/\r?\n/);
+            const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const startRe = new RegExp(`^##\\s+\\[?${escaped}\\]?(?:\\s|$)`);
+            const nextRe = /^##\s+/;
+            const collected = [];
+            let capturing = false;
+            for (const line of lines) {
+              if (!capturing) {
+                if (startRe.test(line)) capturing = true;
+                continue;
+              }
+              if (nextRe.test(line)) break;
+              collected.push(line);
+            }
+            const body = collected.join('\n').trim();
+            if (body) {
+              fs.writeFileSync(notesPath, `${body}\n`, 'utf8');
+              hasNotes = true;
+            }
+          }
+
+          if (outFile) {
+            fs.appendFileSync(outFile, `has_notes=${hasNotes}\n`, 'utf8');
+            if (hasNotes) {
+              fs.appendFileSync(outFile, `notes_file=${notesPath}\n`, 'utf8');
+            }
+          }
+          console.log(`Changelog notes extracted for v${version}: ${hasNotes}`);
+          EOF
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
+          HAS_NOTES: ${{ steps.changelog.outputs.has_notes }}
+          NOTES_FILE: ${{ steps.changelog.outputs.notes_file }}
         run: |
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/threads-outlook-v*.zip dist/threads-outlook.zip --clobber
+            if [ "${HAS_NOTES:-false}" = "true" ] && [ -n "${NOTES_FILE:-}" ] && [ -s "$NOTES_FILE" ]; then
+              gh release edit "$TAG" --notes-file "$NOTES_FILE"
+            fi
           else
-            gh release create "$TAG" dist/threads-outlook-v*.zip dist/threads-outlook.zip \
-              --title "Threads Classic Outlook $TAG" \
-              --generate-notes
+            if [ "${HAS_NOTES:-false}" = "true" ] && [ -n "${NOTES_FILE:-}" ] && [ -s "$NOTES_FILE" ]; then
+              gh release create "$TAG" dist/threads-outlook-v*.zip dist/threads-outlook.zip \
+                --title "Threads Classic Outlook $TAG" \
+                --notes-file "$NOTES_FILE"
+            else
+              gh release create "$TAG" dist/threads-outlook-v*.zip dist/threads-outlook.zip \
+                --title "Threads Classic Outlook $TAG" \
+                --generate-notes
+            fi
           fi
