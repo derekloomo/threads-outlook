@@ -50,21 +50,36 @@
     }, 2000);
   }
 
-  function sendActiveDm(ctx) {
+  function sendActiveDm(ctx, btnEl) {
     const store = ctx.store;
+    const tr = store.t();
     const input = ctx.root?.querySelector('#tco-dm-input');
     if (!input) return;
     const text = input.value.trim();
     if (!text) return;
 
+    const sendBtn = btnEl || ctx.root?.querySelector('.tco-dm-send');
     store.dmSending = true;
+    TCO.Dom?.flashButtonState?.(sendBtn, tr.feedback.sending, {
+      sticky: true,
+      disabled: true,
+      variant: 'pending'
+    });
     const res = TCO.Extractor?.sendDm?.(text);
     store.dmSending = false;
 
     if (res?.ok) {
       input.value = '';
       if (store.dmActiveThreadId) store.dmDraftByThread.delete(store.dmActiveThreadId);
-      ctx.toast?.(store.t().toasts.dmSent);
+      setTimeout(() => {
+        const liveBtn = sendBtn?.isConnected ? sendBtn : ctx.root?.querySelector('.tco-dm-send');
+        TCO.Dom?.flashButtonState?.(liveBtn, tr.feedback.sent, {
+          variant: 'success',
+          duration: 1600,
+          disabled: false
+        });
+      }, 160);
+      ctx.toast?.(tr.toasts.dmSent);
       setTimeout(() => {
         const box = ctx.root?.querySelector('#tco-dm-input');
         if (box && document.contains(box)) box.focus();
@@ -72,8 +87,11 @@
       setTimeout(() => TCO.Runtime?.resync?.(), 380);
       setTimeout(() => TCO.Runtime?.resync?.(), 1000);
       setTimeout(() => TCO.Runtime?.resync?.(), 1900);
-    } else if (res?.reason !== 'busy') {
-      ctx.toast?.(store.t().toasts.dmSendFail);
+    } else {
+      TCO.Dom?.restoreButtonState?.(sendBtn);
+      if (res?.reason !== 'busy') {
+        ctx.toast?.(tr.toasts.dmSendFail);
+      }
     }
   }
 
@@ -147,15 +165,22 @@
       });
   }
 
-  function refreshDm(ctx) {
+  function refreshDm(ctx, btnEl) {
     const store = ctx.store;
+    const tr = store.t();
+    const btn = btnEl || ctx.root?.querySelector('[data-act="dm-refresh"]');
+    TCO.Dom?.flashButtonState?.(btn, tr.feedback.syncing, { sticky: true, variant: 'pending' });
     if (!TCO.Extractor?.isOnMessagesPage?.()) {
       store.dmBusy = true;
       TCO.Extractor?.navigateMessages?.();
     }
     TCO.Runtime?.resync?.();
-    setTimeout(() => TCO.Runtime?.resync?.(), 700);
-    ctx.toast?.(store.t().toasts.synced);
+    setTimeout(() => {
+      TCO.Runtime?.resync?.();
+      const liveBtn = btn?.isConnected ? btn : ctx.root?.querySelector('[data-act="dm-refresh"]');
+      TCO.Dom?.flashButtonState?.(liveBtn, tr.feedback.synced, { variant: 'success', duration: 1600 });
+      ctx.toast?.(tr.toasts.synced);
+    }, 700);
   }
 
   function filteredThreads(store) {
@@ -511,8 +536,8 @@
         pullOlderDm(ctx, false);
       },
 
-      'dm-send'(ctx) {
-        sendActiveDm(ctx);
+      'dm-send'(ctx, el) {
+        sendActiveDm(ctx, el);
       },
 
       'dm-unsend-arm'(ctx, el) {
@@ -534,8 +559,8 @@
         else confirmUnsend(ctx, mid);
       },
 
-      'dm-refresh'(ctx) {
-        refreshDm(ctx);
+      'dm-refresh'(ctx, el) {
+        refreshDm(ctx, el);
       },
 
       'close-reading'(ctx) {

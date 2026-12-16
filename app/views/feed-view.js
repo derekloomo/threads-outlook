@@ -391,16 +391,28 @@
     store.composeDraftByKey?.set(draftKey, raw);
     store.composeSending = true;
 
-    const syncSendBtn = (sending) => {
-      const btn = ctx.root?.querySelector('#tco-compose-send');
-      if (btn) {
-        btn.disabled = sending;
-        btn.textContent = sending ? rd.sending : rd.send;
-      }
+    const sendBtn = ctx.root?.querySelector('#tco-compose-send');
+    const syncAttachBtn = (sending) => {
       const attachBtn = ctx.root?.querySelector('#tco-compose-attach');
       if (attachBtn) {
         attachBtn.disabled = sending || composeFiles.length >= MAX_COMPOSE_IMAGES;
       }
+    };
+    const syncSendBtn = (sending) => {
+      if (sending) {
+        TCO.Dom?.flashButtonState?.(sendBtn, tr.feedback.sending, {
+          sticky: true,
+          disabled: true,
+          variant: 'pending'
+        });
+      } else {
+        TCO.Dom?.restoreButtonState?.(sendBtn);
+        if (sendBtn) {
+          sendBtn.disabled = false;
+          sendBtn.textContent = rd.send;
+        }
+      }
+      syncAttachBtn(sending);
     };
     syncSendBtn(true);
 
@@ -409,20 +421,28 @@
         ? TCO.Extractor?.replyToPost?.(targetId, clean, files)
         : TCO.Extractor?.createNewPost?.(clean, files)))
       .then((res) => {
-        store.composeSending = false;
         if (res && res.ok) {
           clearComposeFiles();
           store.composeDraftByKey?.delete(draftKey);
-          store.composeMode = 'new';
-          store.composeTargetId = null;
-          store.readingOverlay = null;
-          clearDetailCache(true);
-          (ctx.notifyStatus || ctx.toast)?.(isReply ? tr.toasts.replySent : tr.toasts.postSent);
-          renderParts(ctx, ['folders', 'reading', 'status']);
+          TCO.Dom?.flashButtonState?.(sendBtn, tr.feedback.sent, {
+            variant: 'success',
+            duration: 600,
+            disabled: true
+          });
+          ctx.toast?.(isReply ? tr.toasts.replySent : tr.toasts.postSent);
           TCO.Runtime?.resync?.();
+          setTimeout(() => {
+            store.composeSending = false;
+            store.composeMode = 'new';
+            store.composeTargetId = null;
+            store.readingOverlay = null;
+            clearDetailCache(true);
+            renderParts(ctx, ['folders', 'reading', 'status']);
+          }, 420);
           setTimeout(() => TCO.Runtime?.resync?.(), 800);
           setTimeout(() => TCO.Runtime?.resync?.(), 2000);
         } else {
+          store.composeSending = false;
           syncSendBtn(false);
           ctx.toast?.(isReply ? tr.toasts.replyFail : tr.toasts.postFail);
         }
@@ -1236,47 +1256,63 @@
         renderParts(ctx, ['ribbon', 'list', 'reading', 'status']);
       },
 
-      'mark-read'(ctx) {
+      'mark-read'(ctx, el) {
         const store = ctx.store;
         const tr = store.t();
         cancelReadTimer();
         const sel = store.getSelectedPost();
+        let fbLabel = '';
         if (sel) {
           if (store.readIds.has(sel.id)) {
             store.markUnread?.(sel.id);
-            (ctx.notifyStatus || ctx.toast)?.(tr.toasts.markedUnread);
+            fbLabel = tr.feedback.markedUnread;
+            ctx.toast?.(tr.toasts.markedUnread);
           } else {
             store.markRead?.(sel.id);
-            (ctx.notifyStatus || ctx.toast)?.(tr.toasts.markedRead);
+            fbLabel = tr.feedback.markedRead;
+            ctx.toast?.(tr.toasts.markedRead);
           }
         } else {
           const targetId = store.rail === 'todo' ? 'todo' : store.folder;
           TCO.Nav.getVisiblePosts(store, targetId).forEach((p) => store.markRead?.(p.id));
-          (ctx.notifyStatus || ctx.toast)?.(tr.toasts.allRead);
+          fbLabel = tr.feedback.markedRead;
+          ctx.toast?.(tr.toasts.allRead);
         }
         renderParts(ctx, ['folders', 'list', 'status']);
+        if (el?.isConnected && fbLabel) {
+          TCO.Dom?.flashButtonState?.(el, fbLabel, { variant: 'success' });
+        }
       },
 
       'mark-unread'(ctx, el, e) {
         e?.stopPropagation?.();
         const store = ctx.store;
+        const tr = store.t();
         const id = el.dataset.id || store.selectedId;
         if (!id) return;
         cancelReadTimer();
         store.markUnread?.(id);
         renderParts(ctx, ['folders', 'list', 'reading', 'status']);
-        (ctx.notifyStatus || ctx.toast)?.(store.t().toasts.markedUnread);
+        const btn = el?.isConnected ? el : ctx.root?.querySelector('[data-act="mark-unread"]');
+        TCO.Dom?.flashButtonState?.(btn, tr.feedback.markedUnread, { variant: 'success' });
+        ctx.toast?.(tr.toasts.markedUnread);
       },
 
       'toggle-unread-row'(ctx, el, e) {
         e?.stopPropagation?.();
         const store = ctx.store;
+        const tr = store.t();
         const id = el.dataset.id;
         if (!id) return;
         cancelReadTimer();
         store.markUnread?.(id);
         renderParts(ctx, ['folders', 'list', 'status']);
-        (ctx.notifyStatus || ctx.toast)?.(store.t().toasts.markedUnread);
+        const btn = el?.isConnected
+          ? el
+          : Array.from(ctx.root?.querySelectorAll('[data-act="toggle-unread-row"]') || [])
+            .find((b) => b.dataset.id === id);
+        TCO.Dom?.flashButtonState?.(btn, tr.feedback.markedUnread, { variant: 'success' });
+        ctx.toast?.(tr.toasts.markedUnread);
       },
 
       'unlock-media'(ctx, el, e) {
@@ -1292,7 +1328,7 @@
           unlocked = true;
         }
         renderParts(ctx, ['reading']);
-        (ctx.notifyStatus || ctx.toast)?.(unlocked ? store.t().status.mediaUnlocked : store.t().status.mediaReblurred);
+        ctx.toast?.(unlocked ? store.t().status.mediaUnlocked : store.t().status.mediaReblurred);
       },
 
       'delete-sel'(ctx) {
@@ -1303,12 +1339,12 @@
         cancelReadTimer();
         if (store.folder === 'deleted') {
           store.deletedIds.delete(sel.id);
-          (ctx.notifyStatus || ctx.toast)?.(tr.toasts.restored);
+          ctx.toast?.(tr.toasts.restored);
         } else {
           store.deletedIds.add(sel.id);
           store.selectedId = null;
           store.clearUnlockedMedia?.();
-          (ctx.notifyStatus || ctx.toast)?.(tr.toasts.deleted);
+          ctx.toast?.(tr.toasts.deleted);
         }
         clearDetailCache(true);
         renderParts(ctx, 'all');
@@ -1319,7 +1355,7 @@
         const id = el.dataset.id || store.selectedId;
         if (!id) return;
         store.deletedIds.delete(id);
-        (ctx.notifyStatus || ctx.toast)?.(store.t().toasts.restored);
+        ctx.toast?.(store.t().toasts.restored);
         clearDetailCache(true);
         renderParts(ctx, 'all');
       },
@@ -1329,14 +1365,27 @@
         const tr = store.t();
         const id = el.dataset.id || store.selectedId;
         if (!id) return;
+        const wasInRibbon = Boolean(el?.closest?.('#tco-ribbon'));
+        let nowFlagged = false;
         if (store.flaggedIds.has(id)) {
           store.flaggedIds.delete(id);
-          (ctx.notifyStatus || ctx.toast)?.(tr.toasts.unflagged);
+          ctx.toast?.(tr.toasts.unflagged);
         } else {
           store.flaggedIds.add(id);
-          (ctx.notifyStatus || ctx.toast)?.(tr.toasts.flagged);
+          nowFlagged = true;
+          ctx.toast?.(tr.toasts.flagged);
         }
         renderParts(ctx, ['folders', 'ribbon', 'list', 'reading', 'status']);
+        const btn = el?.isConnected
+          ? el
+          : (wasInRibbon
+            ? ctx.root?.querySelector('#tco-ribbon [data-act="flag"]')
+            : ctx.root?.querySelector('#tco-reading [data-act="flag"]'));
+        TCO.Dom?.flashButtonState?.(
+          btn,
+          nowFlagged ? tr.feedback.flagged : tr.feedback.unflagged,
+          { variant: 'success' }
+        );
       },
 
       summary(ctx, el) {
@@ -1350,11 +1399,22 @@
 
       reveal(ctx, el) {
         const store = ctx.store;
+        const tr = store.t();
         const key = el.dataset.key;
         if (!key) return;
+        let isRevealed = false;
         if (store.revealedIds.has(key)) store.revealedIds.delete(key);
-        else store.revealedIds.add(key);
+        else {
+          store.revealedIds.add(key);
+          isRevealed = true;
+        }
         renderParts(ctx, ['reading']);
+        const btn = el?.isConnected ? el : ctx.root?.querySelector('[data-act="reveal"]');
+        TCO.Dom?.flashButtonState?.(
+          btn,
+          isRevealed ? tr.feedback.revealed : tr.feedback.reblurred,
+          { variant: 'success' }
+        );
       },
 
       lightbox(ctx, el) {
@@ -1378,7 +1438,8 @@
         if (!id) return;
         const res = TCO.Extractor?.triggerPostAction?.(id, 'like');
         if (res?.ok) {
-          (ctx.notifyStatus || ctx.toast)?.(tr.toasts.liked);
+          TCO.Dom?.flashButtonState?.(el, tr.feedback.liked, { variant: 'success' });
+          ctx.toast?.(tr.toasts.liked);
           setTimeout(() => TCO.Runtime?.resync?.(), 350);
         } else {
           ctx.toast?.(tr.toasts.likeFail);
@@ -1392,7 +1453,8 @@
         if (!id) return;
         const res = TCO.Extractor?.triggerPostAction?.(id, 'repost');
         if (res?.ok) {
-          (ctx.notifyStatus || ctx.toast)?.(tr.toasts.reposted);
+          TCO.Dom?.flashButtonState?.(el, tr.feedback.reposted, { variant: 'success' });
+          ctx.toast?.(tr.toasts.reposted);
           store.sentIds.add(id);
           renderParts(ctx, ['folders']);
           setTimeout(() => TCO.Runtime?.resync?.(), 400);
@@ -1403,10 +1465,14 @@
 
       'copy-link'(ctx, el) {
         const store = ctx.store;
+        const tr = store.t();
         const url = el.dataset.url || store.getSelectedPost()?.url;
         if (url && navigator.clipboard) {
           navigator.clipboard.writeText(url)
-            .then(() => (ctx.notifyStatus || ctx.toast)?.(store.t().toasts.copied))
+            .then(() => {
+              TCO.Dom?.flashButtonState?.(el, tr.feedback.copied, { variant: 'success' });
+              ctx.toast?.(tr.toasts.copied);
+            })
             .catch(() => {});
         }
       },
@@ -1510,7 +1576,7 @@
         const store = ctx.store;
         const postId = store.selectedId;
         preserveReadingScroll(ctx, postId, () => { TCO.Extractor?.loadMoreReplies?.(); });
-        (ctx.notifyStatus || ctx.toast)?.(store.t().toasts.loadingReplies);
+        ctx.toast?.(store.t().toasts.loadingReplies);
         setTimeout(() => TCO.Runtime?.resync?.(), 700);
         setTimeout(() => TCO.Runtime?.resync?.(), 1700);
       },
@@ -1543,7 +1609,7 @@
       },
 
       'save-draft'(ctx) {
-        (ctx.notifyStatus || ctx.toast)?.(ctx.store.t().toasts.draftSaved);
+        ctx.toast?.(ctx.store.t().toasts.draftSaved);
       },
 
       'send-compose'(ctx) {

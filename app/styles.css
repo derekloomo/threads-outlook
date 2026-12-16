@@ -1922,9 +1922,35 @@ html.tco-ready::before {
   white-space: nowrap;
 }
 
-.tco-status-msg.is-notice {
-  color: var(--tco-accent);
-  font-weight: 500;
+.tco-fb-text {
+  margin-left: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.is-feedback {
+  transition: background-color 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.is-feedback.is-success {
+  background: #dff6dd !important;
+  border-color: #107c10 !important;
+  color: #0e6a0e !important;
+}
+
+.is-feedback.is-pending {
+  background: #eff6fc !important;
+  border-color: var(--tco-accent) !important;
+  color: var(--tco-accent) !important;
+}
+
+.tco-qat-btn.is-feedback,
+.tco-mini-btn.is-feedback,
+.tco-pill-btn.is-feedback {
+  width: auto !important;
+  padding: 0 8px !important;
+  gap: 4px;
 }
 
 .tco-zoom {
@@ -2063,8 +2089,10 @@ html.tco-ready::before {
   border-radius: 4px;
   background: var(--tco-surface);
   border: 1px solid var(--tco-border-strong);
+  border-left: 3px solid var(--tco-accent);
   color: var(--tco-ink);
   font-size: 12.5px;
+  font-weight: 500;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
   pointer-events: none;
   opacity: 0;

@@ -399,6 +399,21 @@
         loadingReplies: 'Loading more replies…',
         videoMissing: 'Original video is no longer mounted — open original link',
         videoNoCapture: 'Browser does not support live stream mirroring'
+      },
+      feedback: {
+        sending: 'Sending…',
+        sent: 'Sent ✓',
+        syncing: 'Syncing…',
+        synced: 'Synced ✓',
+        copied: 'Copied ✓',
+        markedUnread: 'Marked unread ✓',
+        markedRead: 'Marked read ✓',
+        liked: 'Liked ✓',
+        reposted: 'Reposted ✓',
+        flagged: 'Flagged ✓',
+        unflagged: 'Unflagged ✓',
+        reblurred: 'Hidden ✓',
+        revealed: 'Shown ✓'
       }
     },
     'zh-Hant': {
@@ -647,6 +662,21 @@
         loadingReplies: '正在載入更多回覆…',
         videoMissing: '原始影片已不在目前頁面，請點擊原文觀看',
         videoNoCapture: '瀏覽器不支援串流鏡像播放'
+      },
+      feedback: {
+        sending: '傳送中…',
+        sent: '已傳送 ✓',
+        syncing: '同步中…',
+        synced: '已同步 ✓',
+        copied: '已複製 ✓',
+        markedUnread: '已標示未讀 ✓',
+        markedRead: '已標示已讀 ✓',
+        liked: '已讚好 ✓',
+        reposted: '已轉發 ✓',
+        flagged: '已加上旗標 ✓',
+        unflagged: '已取消旗標 ✓',
+        reblurred: '已隱藏 ✓',
+        revealed: '已顯示 ✓'
       }
     }
   };

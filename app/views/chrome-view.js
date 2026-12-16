@@ -9,22 +9,6 @@
       this.lightbox = null;
       this.helpOpen = false;
       this.toastTimer = null;
-      this.statusNotice = '';
-      this.statusNoticeTimer = null;
-    }
-
-    notifyStatus(msg, renderFn) {
-      this.statusNotice = String(msg || '');
-      clearTimeout(this.statusNoticeTimer);
-      this.statusNoticeTimer = null;
-      if (typeof renderFn === 'function') renderFn();
-      if (this.statusNotice) {
-        this.statusNoticeTimer = setTimeout(() => {
-          this.statusNoticeTimer = null;
-          this.statusNotice = '';
-          if (typeof renderFn === 'function') renderFn();
-        }, 3500);
-      }
     }
 
     titlebarMarkup() {
@@ -249,11 +233,11 @@
       const esc = TCO.escapeHtml;
       const folderDesc = TCO.Nav.getFolder(store.folder);
       const folderLabel = TCO.Nav.getFolderLabel(folderDesc, store);
-      const statusMsg = this.statusNotice || (isUpdating ? tr.updating : tr.upToDate);
+      const statusMsg = isUpdating ? tr.updating : tr.upToDate;
 
       TCO.Dom.setHtml(bar, `
         <div class="tco-status-group">
-          <span class="tco-status-msg ${this.statusNotice ? 'is-notice' : ''}">${esc(statusMsg)}</span>
+          <span class="tco-status-msg">${esc(statusMsg)}</span>
           <span>${tr.items(itemCount)}</span>
           <span>${tr.unread(unreadCount)}</span>
         </div>
@@ -393,10 +377,7 @@
 
     dispose() {
       clearTimeout(this.toastTimer);
-      clearTimeout(this.statusNoticeTimer);
       this.toastTimer = null;
-      this.statusNoticeTimer = null;
-      this.statusNotice = '';
       this.menu = null;
       this.lightbox = null;
       this.helpOpen = false;

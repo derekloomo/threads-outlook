@@ -44,7 +44,9 @@
         videoMirror: this.videoMirror,
         listHead: this.root?.querySelector('#tco-list-head') || null,
         toast: (msg) => this.toast(msg),
-        notifyStatus: (msg) => this.notifyStatus(msg),
+        notifyStatus: (msg) => this.toast(msg),
+        flashButton: (btn, label, opts) => TCO.Dom?.flashButtonState?.(btn, label, opts),
+        restoreButton: (btn) => TCO.Dom?.restoreButtonState?.(btn),
         openMenu: (anchorEl, items) => this.openMenu(anchorEl, items),
         openLightbox: (images, idx) => this.openLightbox(images, idx),
         render: (parts) => this.render(parts),
@@ -179,7 +181,7 @@
           try { document.activeElement?.blur?.(); } catch (_) {}
           TCO.FeedView?.resetReadingCache?.();
           this.renderAll();
-          this.notifyStatus(this.store.t().status.bossCleared);
+          this.toast(this.store.t().status.bossCleared);
           return;
         }
 
@@ -240,7 +242,7 @@
     }
 
     notifyStatus(msg) {
-      this.chromeView.notifyStatus(msg, () => this.render(['status']));
+      this.toast(msg);
     }
 
     openMenu(anchor, items) {
@@ -590,15 +592,23 @@
           }
           return;
 
-        case 'sync':
+        case 'sync': {
           if (this.activeViewId() === 'dm') {
             TCO.ViewRegistry.findActionHandler('dm-refresh', 'dm')?.(ctx, el, e);
             return;
           }
+          const btn = el?.isConnected ? el : null;
+          TCO.Dom?.flashButtonState?.(btn, tr.feedback.syncing, { sticky: true, variant: 'pending' });
           TCO.FeedView?.pullMoreFeed?.(ctx);
           TCO.Runtime?.resync?.();
-          this.notifyStatus(tr.status.updating);
+          setTimeout(() => {
+            if (btn?.isConnected) {
+              TCO.Dom?.flashButtonState?.(btn, tr.feedback.synced, { variant: 'success', duration: 1600 });
+            }
+            this.toast(tr.toasts.synced);
+          }, 700);
           return;
+        }
 
         case 'disable-mode':
           TCO.Runtime?.setEnabled?.(false);
@@ -621,7 +631,7 @@
 
         case 'menu-file':
           this.openMenu(el, [
-            { label: tr.menus.syncAll, run: () => { TCO.Runtime?.resync?.(); this.notifyStatus(tr.toasts.synced); } },
+            { label: tr.menus.syncAll, run: () => { TCO.Runtime?.resync?.(); this.toast(tr.toasts.synced); } },
             { label: tr.menus.loadMore, run: () => TCO.FeedView?.pullMoreFeed?.(ctx) },
             { label: tr.menus.switchNative, run: () => TCO.Runtime?.setEnabled?.(false) }
           ]);
