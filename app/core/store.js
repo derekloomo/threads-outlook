@@ -209,9 +209,16 @@
           changed = true;
           addedCount += 1;
         } else {
-          const merged = TCO.Schema?.preserveVideoPosters
+          let merged = TCO.Schema?.preserveVideoPosters
             ? TCO.Schema.preserveVideoPosters(prev, post)
             : post;
+          if (prev.timestamp > 0 && (!merged.timestamp || merged.timestamp <= 0)) {
+            merged = {
+              ...merged,
+              timestamp: prev.timestamp,
+              rawTime: merged.rawTime || prev.rawTime
+            };
+          }
           const postChanged = TCO.Schema?.hasPostChanged
             ? TCO.Schema.hasPostChanged(prev, merged)
             : prev !== merged;

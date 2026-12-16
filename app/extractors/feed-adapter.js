@@ -436,6 +436,103 @@
     return `${nested ? 1 : 0}|${detailKey}|${len}|${head}|${tail}|${imgs}|${vids.length}|${links}|${btnParts.join(';')}|${vidParts.join(';')}`;
   }
 
+  const EN_MONTHS = {
+    jan: 0, january: 0,
+    feb: 1, february: 1,
+    mar: 2, march: 2,
+    apr: 3, april: 3,
+    may: 4,
+    jun: 5, june: 5,
+    jul: 6, july: 6,
+    aug: 7, august: 7,
+    sep: 8, sept: 8, september: 8,
+    oct: 9, october: 9,
+    nov: 10, november: 10,
+    dec: 11, december: 11
+  };
+
+  function buildYearInferredDate(monthIdx, day, explicitYear = null) {
+    if (!Number.isInteger(monthIdx) || monthIdx < 0 || monthIdx > 11) return 0;
+    if (!Number.isInteger(day) || day < 1 || day > 31) return 0;
+    const now = new Date();
+    const tryYear = (yr) => {
+      const d = new Date(yr, monthIdx, day, 12, 0, 0);
+      if (d.getFullYear() !== yr || d.getMonth() !== monthIdx || d.getDate() !== day) return 0;
+      return d.getTime();
+    };
+    if (explicitYear !== null) return tryYear(explicitYear);
+    const curYear = now.getFullYear();
+    const candidate = tryYear(curYear);
+    if (!candidate) return 0;
+    if (candidate > Date.now() + 86400000) {
+      return tryYear(curYear - 1);
+    }
+    return candidate;
+  }
+
+  function parsePostTimestamp(timeEl, rawTime) {
+    const dt = timeEl?.getAttribute('datetime');
+    if (dt) {
+      const isoMs = Date.parse(dt);
+      if (Number.isFinite(isoMs) && isoMs > 0) return isoMs;
+    }
+
+    const txt = String(rawTime || timeEl?.getAttribute('title') || '').trim().replace(/\s+/g, ' ');
+    if (!txt) return 0;
+
+    const nowMs = Date.now();
+    if (/^(?:just now|now|剛剛)$/i.test(txt)) return nowMs;
+    if (/^(?:yesterday|昨天|昨日)$/i.test(txt)) {
+      const now = new Date();
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12, 0, 0).getTime();
+    }
+
+    let m = txt.match(/^(\d+)\s*(?:s|sec|secs|second|seconds|秒)(?:\s*(?:ago|前))?$/i);
+    if (m) return Math.max(1, nowMs - Number(m[1]) * 1000);
+
+    m = txt.match(/^(\d+)\s*(?:m|min|mins|minute|minutes|分|分鐘)(?:\s*(?:ago|前))?$/i);
+    if (m) return Math.max(1, nowMs - Number(m[1]) * 60000);
+
+    m = txt.match(/^(\d+)\s*(?:h|hr|hrs|hour|hours|時|小時)(?:\s*(?:ago|前))?$/i);
+    if (m) return Math.max(1, nowMs - Number(m[1]) * 3600000);
+
+    m = txt.match(/^(\d+)\s*(?:d|day|days|天|日)(?:\s*(?:ago|前))?$/i);
+    if (m) return Math.max(1, nowMs - Number(m[1]) * 86400000);
+
+    m = txt.match(/^(\d+)\s*(?:w|wk|wks|week|weeks|週|周)(?:\s*(?:ago|前))?$/i);
+    if (m) return Math.max(1, nowMs - Number(m[1]) * 7 * 86400000);
+
+    m = txt.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\b.*)?$/);
+    if (m) return buildYearInferredDate(Number(m[2]) - 1, Number(m[3]), Number(m[1]));
+
+    m = txt.match(/^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?$/);
+    if (m) return buildYearInferredDate(Number(m[2]) - 1, Number(m[3]), Number(m[1]));
+
+    m = txt.match(/^([A-Za-z]+)\s+(\d{1,2})(?:,\s*(\d{4}))?$/);
+    if (m) {
+      const mo = EN_MONTHS[m[1].toLowerCase()];
+      if (mo !== undefined) {
+        return buildYearInferredDate(mo, Number(m[2]), m[3] ? Number(m[3]) : null);
+      }
+    }
+
+    m = txt.match(/^(\d{1,2})\s+([A-Za-z]+)(?:,?\s+(\d{4}))?$/);
+    if (m) {
+      const mo = EN_MONTHS[m[2].toLowerCase()];
+      if (mo !== undefined) {
+        return buildYearInferredDate(mo, Number(m[1]), m[3] ? Number(m[3]) : null);
+      }
+    }
+
+    m = txt.match(/^(\d{1,2})\s*月\s*(\d{1,2})\s*日?$/);
+    if (m) return buildYearInferredDate(Number(m[1]) - 1, Number(m[2]), null);
+
+    m = txt.match(/^(\d{1,2})[/-](\d{1,2})$/);
+    if (m) return buildYearInferredDate(Number(m[1]) - 1, Number(m[2]), null);
+
+    return 0;
+  }
+
   function parsePostNode(container, nested = false, detailHint = null) {
     if (!container) return null;
     const detailKey = !nested && detailHint?.detailId
@@ -451,9 +548,14 @@
     }
 
     const links = Array.from(container.querySelectorAll('a[href]')).filter((a) => ownedBy(a, container));
-    const timeAnchor = links.find((a) => a.querySelector('time'));
-    const timeEl = timeAnchor?.querySelector('time') ||
-      Array.from(container.querySelectorAll('time')).find((t) => ownedBy(t, container));
+    const timeAnchor = links.find((a) => {
+      const t = a.querySelector('time');
+      return t && ownedBy(t, container);
+    });
+    const anchorTime = timeAnchor ? timeAnchor.querySelector('time') : null;
+    const timeEl = (anchorTime && ownedBy(anchorTime, container))
+      ? anchorTime
+      : Array.from(container.querySelectorAll('time')).find((t) => ownedBy(t, container)) || null;
 
     const timeHref = timeAnchor?.getAttribute('href') || '';
     const postLinkAnchor = /\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(timeHref)
@@ -500,10 +602,8 @@
     const topicTag = (topicAnchor?.innerText || '').trim();
     const firstThread = readFirstThread(container);
 
-    const dt = timeEl?.getAttribute('datetime');
-    const parsedMs = dt ? Date.parse(dt) : NaN;
-    const timestamp = Number.isNaN(parsedMs) ? Date.now() : parsedMs;
-    const rawTime = (timeEl?.innerText || '').trim();
+    const rawTime = (timeEl?.innerText || timeEl?.textContent || '').trim();
+    const timestamp = parsePostTimestamp(timeEl, rawTime);
 
     const topLines = (container.innerText || '').split('\n').slice(0, 6).map((s) => s.trim());
     const isOp = topLines.some((l) => /^(Author|作者)$/i.test(l));

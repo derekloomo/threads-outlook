@@ -89,7 +89,7 @@
       id: String(src.id ?? ''),
       url: asStr(src.url),
       postHref: asStr(src.postHref),
-      timestamp: asFiniteNum(src.timestamp, Date.now()),
+      timestamp: Math.max(0, asFiniteNum(src.timestamp, 0)),
       rawTime: asStr(src.rawTime),
       author: {
         username,
@@ -205,6 +205,7 @@
   function hasPostChanged(prev, next) {
     if (!prev || !next) return true;
     return (
+      prev.timestamp !== next.timestamp ||
       prev.content.text !== next.content.text ||
       prev.content.firstThread !== next.content.firstThread ||
       prev.content.media.length !== next.content.media.length ||

@@ -66,12 +66,14 @@
   };
 
   TCO.computeBucket = (timestampMs) => {
-    if (!timestampMs || Number.isNaN(timestampMs)) return 'today';
+    if (!timestampMs || Number.isNaN(timestampMs) || timestampMs <= 0) return 'older';
     const now = new Date();
-    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    if (timestampMs >= startToday) return 'today';
-    if (timestampMs >= startToday - 86400000) return 'yesterday';
-    if (timestampMs >= startToday - 6 * 86400000) return 'week';
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfYesterday = startOfToday - 86400000;
+    const startOfWeek = startOfToday - 6 * 86400000;
+    if (timestampMs >= startOfToday) return 'today';
+    if (timestampMs >= startOfYesterday) return 'yesterday';
+    if (timestampMs >= startOfWeek) return 'week';
     return 'older';
   };
 

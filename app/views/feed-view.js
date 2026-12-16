@@ -569,19 +569,14 @@
     }
 
     const order = ['today', 'yesterday', 'week', 'older'];
-    let groups = [];
-    if (store.sortOrder === 'default') {
-      for (const p of posts) {
-        const b = TCO.computeBucket(p.timestamp);
-        const last = groups[groups.length - 1];
-        if (last && last.bucket === b) last.items.push(p);
-        else groups.push({ bucket: b, items: [p] });
-      }
-    } else {
-      const map = new Map(order.map((b) => [b, []]));
-      for (const p of posts) map.get(TCO.computeBucket(p.timestamp)).push(p);
-      groups = order.map((b) => ({ bucket: b, items: map.get(b) })).filter((g) => g.items.length);
+    const bucketMap = new Map(order.map((b) => [b, []]));
+    for (const p of posts) {
+      const b = TCO.computeBucket(p.timestamp);
+      (bucketMap.get(b) || bucketMap.get('older')).push(p);
     }
+    const groups = order
+      .map((b) => ({ bucket: b, items: bucketMap.get(b) }))
+      .filter((g) => g.items.length > 0);
 
     const selId = store.selectedId;
     const offFeed = allowLoadMore && isOffActiveFeed(store);
@@ -601,7 +596,7 @@
 
     for (const { bucket, items } of groups) {
       blocks.push({
-        key: `h:${bucket}:${items[0].id}`,
+        key: `grp:${bucket}`,
         html: `<div class="tco-bucket">${TCO.Icons.get('chevDown')}<span>${tr.buckets[bucket] || bucket}</span></div>`
       });
       for (const p of items) {
