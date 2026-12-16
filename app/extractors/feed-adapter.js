@@ -1297,8 +1297,18 @@
     });
   }
 
-  function ingestRelayJson(payload, focalPostId = '') {
-    if (!payload || typeof payload !== 'object') return 0;
+  function normalizeRelayPayload(payload, focalPostId = '') {
+    const empty = {
+      users: Object.create(null),
+      posts: Object.create(null),
+      feedIds: [],
+      repliesByPostId: Object.create(null),
+      mainPost: null,
+      replies: [],
+      count: 0
+    };
+    if (!payload || typeof payload !== 'object') return empty;
+
     const stack = [payload];
     const visited = new WeakSet();
     const chains = [];
@@ -1308,15 +1318,39 @@
     let steps = 0;
     const MAX_NODES = 40000;
 
+    const addUser = (rawUser) => {
+      if (!rawUser || typeof rawUser !== 'object') return;
+      const uname = typeof rawUser.username === 'string' ? rawUser.username.trim() : '';
+      if (!uname) return;
+      const prev = empty.users[uname];
+      empty.users[uname] = TCO.Schema?.createUserRecord
+        ? TCO.Schema.createUserRecord({
+          ...(prev || {}),
+          username: uname,
+          fullName: rawUser.full_name || prev?.fullName || '',
+          avatarUrl: rawUser.profile_pic_url || prev?.avatarUrl || ''
+        })
+        : { username: uname, fullName: rawUser.full_name || '', avatarUrl: rawUser.profile_pic_url || '' };
+    };
+
+    const recordPost = (rawPost) => {
+      const rec = relayPostToRecord(rawPost);
+      if (!rec) return null;
+      addUser(rawPost?.user);
+      if (rawPost?.text_post_app_info?.share_info?.quoted_post?.user) {
+        addUser(rawPost.text_post_app_info.share_info.quoted_post.user);
+      }
+      setBoundedMap(apiPostCache, rec.id, rec, MAX_API_POST_CACHE);
+      empty.posts[rec.id] = rec;
+      totalCached++;
+      return rec;
+    };
+
     const parseThreadItems = (arr) => {
       const recs = [];
       for (const item of arr) {
-        const rec = relayPostToRecord(item?.post || item);
-        if (rec) {
-          setBoundedMap(apiPostCache, rec.id, rec, MAX_API_POST_CACHE);
-          recs.push(rec);
-          totalCached++;
-        }
+        const rec = recordPost(item?.post || item);
+        if (rec) recs.push(rec);
       }
       return recs;
     };
@@ -1354,17 +1388,9 @@
       }
 
       if (cur.post && typeof cur.post === 'object') {
-        const rec = relayPostToRecord(cur.post);
-        if (rec) {
-          setBoundedMap(apiPostCache, rec.id, rec, MAX_API_POST_CACHE);
-          totalCached++;
-        }
+        recordPost(cur.post);
       } else if (typeof cur.code === 'string' && typeof cur.taken_at === 'number' && cur.user) {
-        const rec = relayPostToRecord(cur);
-        if (rec) {
-          setBoundedMap(apiPostCache, rec.id, rec, MAX_API_POST_CACHE);
-          totalCached++;
-        }
+        recordPost(cur);
       }
 
       for (const val of Object.values(cur)) {
@@ -1374,12 +1400,12 @@
       }
     }
 
-    const focalRec = (focalPostId && apiPostCache.get(focalPostId)) ||
+    const focalRec = (focalPostId && (empty.posts[focalPostId] || apiPostCache.get(focalPostId))) ||
       (containingChain ? containingChain[containingChain.length - 1] : null);
-    const detailId = focalPostId || focalRec?.id || '';
+    const detailId = focalPostId || ((replyChains.length > 0 || containingChain) ? (focalRec?.id || '') : '');
 
     if (detailId && (replyChains.length > 0 || containingChain || (focalPostId && chains.length > 0))) {
-      const mainPost = apiPostCache.get(detailId) || focalRec || null;
+      const mainPost = empty.posts[detailId] || apiPostCache.get(detailId) || focalRec || null;
       const opAuthor = mainPost?.author?.username || '';
       const targetChains = replyChains.length > 0
         ? replyChains
@@ -1398,13 +1424,19 @@
           if (!item?.id || seenIds.has(item.id)) continue;
           seenIds.add(item.id);
           const isOp = Boolean(opAuthor && item.author?.username === opAuthor);
-          replies.push(TCO.Schema.withThreadMeta(item, {
+          const replyRec = TCO.Schema.withThreadMeta(item, {
             isOp,
             depth: i === 0 ? 0 : 1,
             parentAuthor: i === 0 ? '' : rootAuthor
-          }));
+          });
+          empty.posts[replyRec.id] = replyRec;
+          replies.push(replyRec);
         }
       }
+
+      empty.mainPost = mainPost;
+      empty.replies = replies;
+      empty.repliesByPostId[detailId] = replies.map((r) => r.id);
 
       if (mainPost || replies.length > 0) {
         const prev = apiDetailRepliesCache.get(detailId);
@@ -1416,9 +1448,32 @@
           }, MAX_API_DETAIL_CACHE);
         }
       }
+    } else if (!detailId && !focalPostId && chains.length > 0) {
+      const seenFeed = new Set();
+      for (const chain of chains) {
+        const root = chain[0];
+        if (root?.id && !seenFeed.has(root.id)) {
+          seenFeed.add(root.id);
+          empty.feedIds.push(root.id);
+        }
+      }
     }
 
-    return totalCached;
+    empty.count = totalCached;
+    return empty;
+  }
+
+  function commitNormalizedToStore(norm, { commitFeed = true } = {}) {
+    if (!norm || !norm.count || !TCO.Store) return;
+    TCO.Store.upsertEntities?.({ users: norm.users, posts: norm.posts });
+    for (const [parentId, replyIds] of Object.entries(norm.repliesByPostId || {})) {
+      if (parentId && Array.isArray(replyIds)) {
+        TCO.Store.commitReplies?.(parentId, replyIds, { merge: true });
+      }
+    }
+    if (commitFeed && Array.isArray(norm.feedIds) && norm.feedIds.length && isOnHomeFeed()) {
+      TCO.Store.commitFeed?.(norm.feedIds, { append: true, feedKind: getPageFeedKind() });
+    }
   }
 
   function mergeApiPostMeta(post) {
@@ -1489,6 +1544,18 @@
 
     const cached = apiDetailRepliesCache.get(id);
     if (!opts.refresh && cached && cached.replies.length > 0 && (Date.now() - cached.fetchedAt) < API_DETAIL_TTL_MS) {
+      const cachedPosts = {};
+      if (cached.mainPost?.id) cachedPosts[cached.mainPost.id] = cached.mainPost;
+      for (const r of cached.replies) {
+        if (r?.id) cachedPosts[r.id] = r;
+      }
+      commitNormalizedToStore({
+        users: {},
+        posts: cachedPosts,
+        feedIds: [],
+        repliesByPostId: { [id]: cached.replies.map((r) => r.id) },
+        count: Object.keys(cachedPosts).length
+      }, { commitFeed: false });
       return Promise.resolve({ ok: true, mainPost: cached.mainPost, replies: cached.replies, fromCache: true });
     }
 
@@ -1511,7 +1578,11 @@
             if (!raw || (!raw.includes('"thread_items"') && !raw.includes('"taken_at"'))) continue;
             try {
               const json = JSON.parse(raw);
-              parsedCount += ingestRelayJson(json, id);
+              const norm = normalizeRelayPayload(json, id);
+              parsedCount += norm.count;
+              if (norm.count) {
+                commitNormalizedToStore(norm, { commitFeed: false });
+              }
             } catch (_) {}
           }
           const hit = apiDetailRepliesCache.get(id);
@@ -1538,9 +1609,10 @@
       if (event.source !== window || event.data?.source !== 'tco-net-tap') return;
       if (event.data.payload) {
         try {
-          ingestRelayJson(event.data.payload);
+          const norm = normalizeRelayPayload(event.data.payload);
+          if (norm.count) commitNormalizedToStore(norm);
         } catch (err) {
-          console.warn('[TCO] ingestRelayJson error:', err);
+          console.warn('[TCO] normalizeRelayPayload error:', err);
         }
       }
     });
@@ -2151,6 +2223,7 @@
     topLevelPostNodes,
     readFeedOrDetailSnapshot,
     triggerPostAction,
+    normalizeRelayPayload,
     fetchPostDetailReplies,
     openPostDetail,
     navigateFeed,

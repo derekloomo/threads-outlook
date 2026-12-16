@@ -10,8 +10,6 @@
   let lastRepliesFp = '';
   let lastRenderedReadingSig = '';
   const replyRenderCache = new Map();
-  const optimisticLikesById = new Map();
-  const OPTIMISTIC_LIKE_TTL_MS = 4500;
   let lastRenderedId = null;
   let lastScrollPull = 0;
   let readDelayTimer = null;
@@ -49,40 +47,11 @@
     };
   }
 
-  function applyOptimisticLike(post) {
-    if (!post?.id) return post;
-    const lock = optimisticLikesById.get(post.id);
-    if (!lock) return post;
-    if (lock.expiresAt <= Date.now()) {
-      optimisticLikesById.delete(post.id);
-      return post;
-    }
-    if (
-      post.viewerState?.isLiked === lock.liked &&
-      post.metrics?.likesLabel === lock.likesLabel &&
-      post.metrics?.likes === lock.likes
-    ) {
-      return post;
-    }
-    return {
-      ...post,
-      viewerState: {
-        ...post.viewerState,
-        isLiked: lock.liked
-      },
-      metrics: {
-        ...post.metrics,
-        likes: lock.likes,
-        likesLabel: lock.likesLabel
-      }
-    };
-  }
-
   function computeReadingSnapSig(store) {
     if (!store?.selectedId || store.readingOverlay === 'compose') return '';
-    const post = store.getSelectedPost();
+    const post = store.getPost(store.selectedId);
     if (!post) return '';
-    const replies = store.repliesById.get(post.id) || [];
+    const replies = store.getReplies(post.id);
     const replySig = replies
       .map((r) => [r.id, r.content?.text || '', r.metrics?.likesLabel || '', r.viewerState?.isLiked ? '1' : '0'].join(':'))
       .join('|');
@@ -801,7 +770,7 @@
     const rd = store.t().reading;
     const esc = TCO.escapeHtml;
     const lang = store.lang();
-    const post = store.getSelectedPost();
+    const post = store.getPost(store.selectedId);
     const forceBlank = store.config.blankReadingOnStart !== false && !store.hasUserSelectedPost && !store.selectedId;
     if (!post || forceBlank) {
       const emptyFp = `empty:${lang}`;
@@ -827,7 +796,7 @@
     const revealed = !store.config.blurMedia || store.revealedIds.has(post.id);
     const summaryOpen = store.summaryIds.has(post.id);
     const flagged = store.flaggedIds.has(post.id);
-    const replies = (store.selectedId && post.id === store.selectedId) ? (store.repliesById.get(post.id) || []) : [];
+    const replies = (store.selectedId && post.id === store.selectedId) ? store.getReplies(post.id) : [];
     const repliesOpen = store.repliesOpenIds.has(post.id);
     const loadingRep = store.loadingReplyId === post.id;
 
@@ -1121,24 +1090,23 @@
         const isKnownReply = Boolean(store.knownReplyIds?.has(snap.mainPost.id));
         const prev = isKnownReply
           ? (store.detailPost?.id === snap.mainPost.id ? store.detailPost : null)
-          : store.postsById.get(snap.mainPost.id);
+          : store.getPost(snap.mainPost.id);
         const authorMismatch = Boolean(
           prev && prev.author?.username && snap.mainPost.author?.username &&
           prev.author.username.toLowerCase() !== snap.mainPost.author.username.toLowerCase()
         );
-        const main = applyOptimisticLike(
-          authorMismatch ? prev : TCO.Schema.preserveVideoPosters(prev, snap.mainPost)
-        );
+        const candidateMain = authorMismatch ? prev : TCO.Schema.preserveVideoPosters(prev, snap.mainPost);
+        if (!authorMismatch && candidateMain) {
+          store.upsertEntities({ posts: [candidateMain] });
+        }
+        const main = store.resolvePost(candidateMain) || candidateMain;
         store.detailPost = main;
         if (isKnownReply) {
           if ((!prev || TCO.Schema.hasPostChanged(prev, main)) && store.selectedId === main.id) {
             readingDirty = true;
           }
         } else if (!authorMismatch && (!prev || TCO.Schema.hasPostChanged(prev, main))) {
-          store.postsById.set(main.id, main);
-          const bucketKind = FEED_KINDS.has(store.activeFeedKind) ? store.activeFeedKind : 'for_you';
-          const bucket = store.feeds[bucketKind];
-          if (bucket && !bucket.includes(main.id)) bucket.unshift(main.id);
+          store.commitFeed([main.id], { append: false, feedKind: store.activeFeedKind });
           listDirty = true;
           if (store.selectedId === main.id) readingDirty = true;
         }
@@ -1147,14 +1115,11 @@
           store.selectedId = main.id;
           if (store.hasUserSelectedPost) store.markRead?.(main.id);
         }
-        const optimisticIncoming = (snap.replies || []).map((r) => applyOptimisticLike(r));
-        const merged = store.mergeDetailReplies(main.id, optimisticIncoming);
+        const merged = store.mergeDetailReplies(main.id, snap.replies || []);
         const nextReplies = merged.replies;
         const changed = merged.changed;
         if (changed || store.loadingReplyId === main.id) {
           if (!store.selectedId || main.id === store.selectedId) {
-            store.repliesById.set(main.id, nextReplies);
-            store.detailReplies = nextReplies;
             store.repliesOpenIds.add(main.id);
             readingDirty = true;
           }
@@ -1170,8 +1135,7 @@
         const targetKind = FEED_KINDS.has(snap.feedKind)
           ? snap.feedKind
           : (FEED_KINDS.has(store.activeFeedKind) ? store.activeFeedKind : 'for_you');
-        const incomingPosts = (snap.posts || []).map((p) => applyOptimisticLike(p));
-        const res = store.ingestFeed(targetKind, incomingPosts);
+        const res = store.ingestFeed(targetKind, snap.posts || []);
         if (res.changed) listDirty = true;
         if (res.readingChanged) readingDirty = true;
         if (store.loadingMore && (listDirty || (snap.posts || []).length > 0)) {
@@ -1238,7 +1202,7 @@
       if (e.key === ' ') {
         const post = store.getSelectedPost();
         if (!post) return false;
-        const replies = (store.selectedId && post.id === store.selectedId) ? (store.repliesById.get(post.id) || []) : [];
+        const replies = (store.selectedId && post.id === store.selectedId) ? store.getReplies(post.id) : [];
         const hasVisual =
           post.hasMedia ||
           post.content.linkCards.some((c) => c.thumb) ||
@@ -1536,30 +1500,12 @@
         const tr = store.t();
         const id = el.dataset.id || store.selectedId;
         if (!id) return;
-        const target = store.findPostById?.(id);
+        const target = store.getPost(id) || store.findPostById?.(id);
         const res = TCO.Extractor?.triggerPostAction?.(id, 'like');
         if (res?.ok) {
           const nextLiked = !Boolean(target?.viewerState?.isLiked);
           const opt = computeOptimisticLikes(target, nextLiked);
-          optimisticLikesById.set(id, {
-            ...opt,
-            expiresAt: Date.now() + OPTIMISTIC_LIKE_TTL_MS
-          });
-          if (store.postsById.has(id)) {
-            store.postsById.set(id, applyOptimisticLike(store.postsById.get(id)));
-          }
-          if (store.detailPost?.id === id) {
-            store.detailPost = applyOptimisticLike(store.detailPost);
-          }
-          for (const [k, list] of store.repliesById.entries()) {
-            if (!Array.isArray(list) || !list.some((r) => r?.id === id)) continue;
-            const patched = list.map((r) => (r?.id === id ? applyOptimisticLike(r) : r));
-            store.repliesById.set(k, patched);
-            if (k === store.selectedId) store.detailReplies = patched;
-          }
-          if (Array.isArray(store.detailReplies) && store.detailReplies.some((r) => r?.id === id)) {
-            store.detailReplies = store.detailReplies.map((r) => (r?.id === id ? applyOptimisticLike(r) : r));
-          }
+          store.applyOptimisticLike(id, opt.liked, opt.likes, 4500, opt.likesLabel);
           preserveReadingScroll(ctx, store.selectedId, () => {
             renderParts(ctx, ['reading']);
           });
@@ -1685,17 +1631,12 @@
             .then((res) => {
               if (!store.repliesOpenIds.has(id) || (store.selectedId && store.selectedId !== id)) return;
               if (res && res.ok) {
-                const rawReplies = (res.replies || []).map((r) => applyOptimisticLike(r));
+                const rawReplies = res.replies || [];
                 store.registerReplyIds?.(rawReplies.map((r) => r.id));
                 if (res.mainPost && !store.knownReplyIds?.has(id)) {
-                  const prev = store.postsById.get(id);
-                  if (prev) {
-                    const mergedMain = applyOptimisticLike(TCO.Schema.preserveVideoPosters(prev, res.mainPost));
-                    store.postsById.set(id, mergedMain);
-                  }
+                  store.upsertEntities({ posts: [res.mainPost] });
                 }
                 const merged = store.mergeDetailReplies(id, rawReplies);
-                store.repliesById.set(id, merged.replies);
                 store.detailReplies = merged.replies;
                 if (store.loadingReplyId === id) {
                   store.loadingReplyId = null;
