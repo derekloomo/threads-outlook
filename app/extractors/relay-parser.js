@@ -689,29 +689,119 @@
     return cards;
   }
 
+  const loggedDmShapes = new Set();
+  const DM_SHAPE_LOG_MAX = 5;
+  const DM_TEXT_KEYS = new Set(['text', 'body', 'plaintext', 'plain_text', 'message', 'snippet', 'caption', 'title_text']);
+  const DM_HTTP_URL_RE = /^https?:\/\/\S+$/i;
+
+  function collectSlideContentObjects(rawContent) {
+    if (!rawContent || typeof rawContent !== 'object' || Array.isArray(rawContent)) return [];
+    const objs = [];
+    const seen = new Set();
+    const addObj = (o) => {
+      if (!o || typeof o !== 'object' || Array.isArray(o) || seen.has(o)) return;
+      seen.add(o);
+      objs.push(o);
+    };
+    addObj(rawContent);
+    addObj(rawContent.as_micg_interface);
+    for (const [k, v] of Object.entries(rawContent)) {
+      if (!k.startsWith('as_') || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+      addObj(v);
+      addObj(v.as_micg_interface);
+    }
+    return objs;
+  }
+
+  function findNestedSlideText(roots, maxDepth = 4) {
+    const visited = new WeakSet();
+    const walk = (node, depth) => {
+      if (!node || typeof node !== 'object' || depth > maxDepth || visited.has(node)) return '';
+      visited.add(node);
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          const hit = walk(item, depth + 1);
+          if (hit) return hit;
+        }
+        return '';
+      }
+      const entries = Object.entries(node);
+      for (const [k, v] of entries) {
+        if (k === '__typename' || !DM_TEXT_KEYS.has(k) || typeof v !== 'string') continue;
+        const trimmed = v.trim();
+        if (trimmed && !DM_HTTP_URL_RE.test(trimmed)) return trimmed;
+      }
+      if (depth >= maxDepth) return '';
+      for (const [k, v] of entries) {
+        if (k === '__typename' || !v || typeof v !== 'object') continue;
+        const hit = walk(v, depth + 1);
+        if (hit) return hit;
+      }
+      return '';
+    };
+    for (const root of roots) {
+      const hit = walk(root, 0);
+      if (hit) return hit;
+    }
+    return '';
+  }
+
+  function redactDmShape(val, depth = 0, maxDepth = 4, visited = new WeakSet()) {
+    if (val === null || val === undefined) return val;
+    if (typeof val === 'string') return `<str:${val.length}>`;
+    if (typeof val !== 'object') return typeof val;
+    if (visited.has(val)) return '<circular>';
+    if (depth >= maxDepth) return Array.isArray(val) ? '[Array]' : '{Object}';
+    visited.add(val);
+    if (Array.isArray(val)) {
+      return val.slice(0, 5).map((item) => redactDmShape(item, depth + 1, maxDepth, visited));
+    }
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (k === '__typename' && typeof v === 'string') {
+        out[k] = v;
+      } else {
+        out[k] = redactDmShape(v, depth + 1, maxDepth, visited);
+      }
+    }
+    return out;
+  }
+
   function extractSlideMessageContent(mi, rawMsg) {
     const origin = getBaseOrigin();
-    const content = mi?.content !== undefined ? mi.content : rawMsg?.content;
+    const rawContent = mi?.content !== undefined ? mi.content : rawMsg?.content;
+    const contentObjs = collectSlideContentObjects(rawContent);
 
     let text = '';
-    if (typeof content === 'string') {
-      text = content.trim();
-    } else if (content && typeof content === 'object') {
-      const candidates = [
-        content.text,
-        content.body,
-        content.plaintext,
-        content.plain_text,
-        content.message,
-        content.snippet,
-        content.caption?.text,
-        content.title_text
-      ];
-      for (const c of candidates) {
-        if (typeof c === 'string' && c.trim()) {
-          text = c.trim();
-          break;
+    if (typeof rawContent === 'string') {
+      text = rawContent.trim();
+    } else if (contentObjs.length) {
+      for (const cObj of contentObjs) {
+        const candidates = [
+          cObj.text,
+          cObj.body,
+          cObj.plaintext,
+          cObj.plain_text,
+          cObj.message,
+          cObj.snippet,
+          cObj.caption?.text,
+          cObj.title_text,
+          cObj.text?.text,
+          cObj.text?.body,
+          cObj.text_with_entities?.text,
+          cObj.body?.text,
+          cObj.message?.text,
+          cObj.snippet?.text,
+          cObj.rich_text?.text,
+          cObj.formatted_text?.text
+        ];
+        for (const c of candidates) {
+          if (typeof c === 'string' && c.trim()) {
+            text = c.trim();
+            break;
+          }
         }
+        if (text) break;
       }
     }
     if (!text) {
@@ -722,6 +812,9 @@
           break;
         }
       }
+    }
+    if (!text && contentObjs.length) {
+      text = findNestedSlideText(contentObjs, 4);
     }
 
     const media = [];
@@ -734,8 +827,8 @@
       media.push(m);
     };
     for (const m of extractDmItemMedia(mi)) pushMediaItem(m);
-    if (content && typeof content === 'object') {
-      for (const m of extractDmItemMedia(content)) pushMediaItem(m);
+    for (const cObj of contentObjs) {
+      for (const m of extractDmItemMedia(cObj)) pushMediaItem(m);
     }
 
     const pushSlideAttachment = (att) => {
@@ -768,12 +861,10 @@
       }
     };
 
-    const attSources = [
-      content?.attachments,
-      mi?.attachments,
-      content?.media,
-      mi?.media
-    ];
+    const attSources = [mi?.attachments, mi?.media];
+    for (const cObj of contentObjs) {
+      attSources.push(cObj.attachments, cObj.media);
+    }
     for (const src of attSources) {
       if (Array.isArray(src)) {
         for (const a of src) pushSlideAttachment(a);
@@ -794,16 +885,14 @@
       sharedPosts.push(sp);
     };
     for (const sp of extractDmItemSharedPosts(mi)) pushSharedCard(sp);
-    if (content && typeof content === 'object') {
-      for (const sp of extractDmItemSharedPosts(content)) pushSharedCard(sp);
+    for (const cObj of contentObjs) {
+      for (const sp of extractDmItemSharedPosts(cObj)) pushSharedCard(sp);
     }
 
-    const xmaSources = [
-      content?.xma_attachment,
-      content?.shared_post,
-      mi?.xma_attachment,
-      mi?.shared_post
-    ];
+    const xmaSources = [mi?.xma_attachment, mi?.shared_post];
+    for (const cObj of contentObjs) {
+      xmaSources.push(cObj.xma_attachment, cObj.shared_post);
+    }
     for (const src of xmaSources) {
       const list = Array.isArray(src) ? src : (src && typeof src === 'object' ? [src] : []);
       for (const item of list) {
@@ -824,8 +913,16 @@
       }
     }
 
-    if (!text && !media.length && !sharedPosts.length && content && typeof content === 'object' && Object.keys(content).length > 0) {
-      const typeStr = String(content.__typename || '');
+    if (!text && !media.length && !sharedPosts.length && rawContent && typeof rawContent === 'object' && Object.keys(rawContent).length > 0) {
+      if (TCO.isDevBuild?.() && loggedDmShapes.size < DM_SHAPE_LOG_MAX) {
+        const sig = `${rawContent.__typename || ''}|${Object.keys(rawContent).sort().join(',')}`;
+        if (!loggedDmShapes.has(sig)) {
+          loggedDmShapes.add(sig);
+          const contentShape = redactDmShape(rawContent, 0, 4);
+          console.warn('[TCO-DM-SHAPE]', { msgKeys: Object.keys(mi || {}), contentShape });
+        }
+      }
+      const typeStr = contentObjs.map((o) => String(o.__typename || '')).join(' ') || String(rawContent.__typename || '');
       text = /video|photo|image|media|gif|sticker|audio|voice/i.test(typeStr) ? '[Media]' : '[Attachment]';
     }
 
