@@ -21,6 +21,7 @@
 
       this._onKeydown = this.handleKeydown.bind(this);
       this._onDocClick = this.handleDocClick.bind(this);
+      this._onFocusIn = this.handleFocusIn.bind(this);
     }
 
     get feedOrder() {
@@ -101,10 +102,12 @@
       this.root = el;
 
       this.wireEvents();
-      document.removeEventListener('keydown', this._onKeydown, true);
-      document.removeEventListener('click', this._onDocClick, true);
-      document.addEventListener('keydown', this._onKeydown, true);
-      document.addEventListener('click', this._onDocClick, true);
+      document.removeEventListener('keydown', this._onKeydown, { capture: true });
+      document.removeEventListener('click', this._onDocClick, { capture: true });
+      document.removeEventListener('focusin', this._onFocusIn, { capture: true });
+      document.addEventListener('keydown', this._onKeydown, { capture: true });
+      document.addEventListener('click', this._onDocClick, { capture: true });
+      document.addEventListener('focusin', this._onFocusIn, { capture: true });
       this.renderAll();
     }
 
@@ -114,8 +117,9 @@
       this.videoMirror.stop();
       this.chromeView.dispose();
       TCO.FeedView?.clearComposeFiles?.();
-      document.removeEventListener('keydown', this._onKeydown, true);
-      document.removeEventListener('click', this._onDocClick, true);
+      document.removeEventListener('keydown', this._onKeydown, { capture: true });
+      document.removeEventListener('click', this._onDocClick, { capture: true });
+      document.removeEventListener('focusin', this._onFocusIn, { capture: true });
       if (this.root) {
         this.root.remove();
         this.root = null;
@@ -152,6 +156,26 @@
       if (this.chromeView.menu && !e.target.closest('#tco-menu-slot') && !e.target.closest('[data-dd]')) {
         this.chromeView.closeMenu(this.root?.querySelector('#tco-menu-slot'));
       }
+    }
+
+    handleFocusIn(e) {
+      if (!this.root || !document.contains(this.root)) return;
+      if (!document.documentElement.classList.contains('tco-ready')) return;
+      const target = e?.target;
+      if (!target || target === document || target === window || target === document.body || target === document.documentElement) {
+        return;
+      }
+      if (this.root.contains(target)) return;
+      const isSending = Boolean(this.store?.composeSending || this.store?.dmSending);
+      const isNativeEditor = Boolean(
+        target.isContentEditable ||
+        target.getAttribute?.('contenteditable') === 'true' ||
+        target.getAttribute?.('role') === 'textbox'
+      );
+      if (isSending && isNativeEditor) return;
+      try {
+        target.blur?.();
+      } catch (_) {}
     }
 
     handleKeydown(e) {
@@ -212,17 +236,27 @@
       }
 
       const activeEl = document.activeElement;
-      const tag = activeEl?.tagName;
-      const inField =
+      const insideRoot = Boolean(activeEl && this.root.contains(activeEl));
+      const tag = insideRoot ? activeEl?.tagName : '';
+      const inField = insideRoot && (
         tag === 'INPUT' ||
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
-        Boolean(activeEl?.isContentEditable || activeEl?.getAttribute?.('contenteditable') === 'true');
+        Boolean(activeEl?.isContentEditable || activeEl?.getAttribute?.('contenteditable') === 'true')
+      );
       if (inField || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (activeEl && !insideRoot && activeEl !== document.body && activeEl !== document.documentElement) {
+        const isSending = Boolean(this.store?.composeSending || this.store?.dmSending);
+        if (!isSending) {
+          try { activeEl.blur?.(); } catch (_) {}
+        }
+      }
 
       if (e.key === 'r' || e.key === 'R') {
         if (this.store.getSelectedPost()) {
           e.preventDefault();
+          e.stopPropagation();
           this.dispatchAction('compose-reply', { dataset: { id: this.store.selectedId || '' } }, e);
           return;
         }
@@ -230,11 +264,14 @@
 
       if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
+        e.stopPropagation();
         this.dispatchAction('new-mail', { dataset: {} }, e);
         return;
       }
 
-      this.activeView()?.onKeydown?.(e, this.buildCtx());
+      if (this.activeView()?.onKeydown?.(e, this.buildCtx())) {
+        e.stopPropagation();
+      }
     }
 
     toast(msg) {

@@ -286,6 +286,25 @@
           }
         };
       }
+      const qid = post.quotedPostId || post.content?.quotedPostId || '';
+      if (qid && qid !== post.id && this.entities.posts[qid]) {
+        let qPost = this.entities.posts[qid];
+        const qUser = qPost.author?.username ? this.entities.users[qPost.author.username] : null;
+        if (qUser && qUser.avatarUrl && !qPost.author?.avatarUrl) {
+          qPost = { ...qPost, author: { ...qPost.author, avatarUrl: qUser.avatarUrl } };
+        }
+        if (!post.content?.quotedPost || post.content.quotedPost !== qPost) {
+          post = {
+            ...post,
+            quotedPostId: qid,
+            content: {
+              ...post.content,
+              quotedPostId: qid,
+              quotedPost: qPost
+            }
+          };
+        }
+      }
       return this.applyPendingLikeToPost(post);
     }
 
@@ -330,8 +349,34 @@
           }
         }
 
+        const qp = rawPost.content?.quotedPost;
+        if (qp && qp.id && qp.id !== id) {
+          if (qp.author?.username) {
+            const qUname = qp.author.username;
+            const prevQUser = this.entities.users[qUname];
+            if (!prevQUser || (qp.author.avatarUrl && !prevQUser.avatarUrl)) {
+              this.entities.users[qUname] = TCO.Schema?.createUserRecord
+                ? TCO.Schema.createUserRecord({ ...(prevQUser || {}), ...qp.author })
+                : { ...(prevQUser || {}), ...qp.author };
+            }
+          }
+          const prevQ = this.entities.posts[qp.id] || null;
+          let mergedQ = prevQ ? mergeMediaKeepingLiveKeys(prevQ, qp) : qp;
+          if (prevQ && prevQ.timestamp > 0 && (!mergedQ.timestamp || mergedQ.timestamp <= 0)) {
+            mergedQ = { ...mergedQ, timestamp: prevQ.timestamp, rawTime: mergedQ.rawTime || prevQ.rawTime };
+          }
+          this.entities.posts[qp.id] = this.applyPendingLikeToPost(mergedQ);
+        }
+
         const prev = this.entities.posts[id] || this.postsById.get(id) || null;
         let merged = prev ? mergeMediaKeepingLiveKeys(prev, rawPost) : rawPost;
+        if (qp && qp.id && !merged.quotedPostId) {
+          merged = {
+            ...merged,
+            quotedPostId: qp.id,
+            content: { ...merged.content, quotedPostId: qp.id }
+          };
+        }
         if (prev && prev.timestamp > 0 && (!merged.timestamp || merged.timestamp <= 0)) {
           merged = {
             ...merged,

@@ -82,6 +82,7 @@
       depth < 1 && rawQuoted && typeof rawQuoted === 'object'
         ? createPostRecord({ ...rawQuoted, quotedPost: null }, depth + 1)
         : null;
+    const quotedPostId = asStr(src.quotedPostId ?? contentSrc?.quotedPostId ?? quotedPost?.id ?? '');
 
     const likesLabel = asStr(src.likesLabel ?? metricsSrc?.likesLabel);
     const repliesLabel = asStr(src.repliesLabel ?? metricsSrc?.repliesLabel);
@@ -117,8 +118,10 @@
         firstThread: String(src.firstThread ?? contentSrc?.firstThread ?? ''),
         media,
         linkCards,
+        quotedPostId,
         quotedPost
       },
+      quotedPostId,
       metrics: {
         likesLabel,
         repliesLabel,

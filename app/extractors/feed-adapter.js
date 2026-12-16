@@ -1289,6 +1289,7 @@
       text: extractTextFromRelayPost(rawPost),
       media: extractMediaFromRelayPost(rawPost),
       linkCards: extractLinkCardsFromRelayPost(rawPost),
+      quotedPostId: quotedPost?.id || '',
       quotedPost,
       likesLabel: formatApiCount(rawPost.like_count),
       repliesLabel: formatApiCount(appInfo.direct_reply_count),
@@ -1313,6 +1314,8 @@
     const visited = new WeakSet();
     const chains = [];
     const replyChains = [];
+    const orderedFeedIds = [];
+    const quotedIds = new Set();
     let containingChain = null;
     let totalCached = 0;
     let steps = 0;
@@ -1337,8 +1340,13 @@
       const rec = relayPostToRecord(rawPost);
       if (!rec) return null;
       addUser(rawPost?.user);
-      if (rawPost?.text_post_app_info?.share_info?.quoted_post?.user) {
-        addUser(rawPost.text_post_app_info.share_info.quoted_post.user);
+      const qRec = rec.content?.quotedPost;
+      if (qRec && qRec.id && qRec.id !== rec.id) {
+        const quotedRawUser = rawPost?.text_post_app_info?.share_info?.quoted_post?.user || rawPost?.quoted_post?.user;
+        addUser(quotedRawUser);
+        setBoundedMap(apiPostCache, qRec.id, qRec, MAX_API_POST_CACHE);
+        empty.posts[qRec.id] = qRec;
+        quotedIds.add(qRec.id);
       }
       setBoundedMap(apiPostCache, rec.id, rec, MAX_API_POST_CACHE);
       empty.posts[rec.id] = rec;
@@ -1355,6 +1363,26 @@
       return recs;
     };
 
+    const extractListContainer = (arr, isEdgeList = false) => {
+      for (const entry of arr) {
+        const item = isEdgeList ? (entry?.node || entry) : entry;
+        if (!item || typeof item !== 'object') continue;
+        if (Array.isArray(item.thread_items) && item.thread_items.length) {
+          const recs = parseThreadItems(item.thread_items);
+          if (recs.length) {
+            chains.push(recs);
+            if (recs[0]?.id) orderedFeedIds.push(recs[0].id);
+          }
+        } else if (item.post && typeof item.post === 'object') {
+          const rec = recordPost(item.post);
+          if (rec?.id) orderedFeedIds.push(rec.id);
+        } else if (typeof item.code === 'string' && typeof item.taken_at === 'number' && item.user) {
+          const rec = recordPost(item);
+          if (rec?.id) orderedFeedIds.push(rec.id);
+        }
+      }
+    };
+
     while (stack.length && steps < MAX_NODES) {
       steps++;
       const cur = stack.pop();
@@ -1368,9 +1396,22 @@
         continue;
       }
 
+      if (Array.isArray(cur.edges) && cur.edges.length) {
+        extractListContainer(cur.edges, true);
+      }
+      if (Array.isArray(cur.items) && cur.items.length) {
+        extractListContainer(cur.items, false);
+      }
+      if (Array.isArray(cur.results) && cur.results.length) {
+        extractListContainer(cur.results, false);
+      }
+
       if (Array.isArray(cur.thread_items) && cur.thread_items.length) {
         const recs = parseThreadItems(cur.thread_items);
-        if (recs.length) chains.push(recs);
+        if (recs.length) {
+          chains.push(recs);
+          if (recs[0]?.id) orderedFeedIds.push(recs[0].id);
+        }
       }
 
       if (cur.containing_thread && Array.isArray(cur.containing_thread.thread_items)) {
@@ -1393,7 +1434,9 @@
         recordPost(cur);
       }
 
-      for (const val of Object.values(cur)) {
+      const vals = Object.values(cur);
+      for (let i = vals.length - 1; i >= 0; i--) {
+        const val = vals[i];
         if (val && typeof val === 'object' && !visited.has(val)) {
           stack.push(val);
         }
@@ -1448,11 +1491,17 @@
           }, MAX_API_DETAIL_CACHE);
         }
       }
-    } else if (!detailId && !focalPostId && chains.length > 0) {
+    } else if (!detailId && !focalPostId && (orderedFeedIds.length > 0 || chains.length > 0)) {
       const seenFeed = new Set();
+      for (const id of orderedFeedIds) {
+        if (id && !seenFeed.has(id) && !quotedIds.has(id)) {
+          seenFeed.add(id);
+          empty.feedIds.push(id);
+        }
+      }
       for (const chain of chains) {
         const root = chain[0];
-        if (root?.id && !seenFeed.has(root.id)) {
+        if (root?.id && !seenFeed.has(root.id) && !quotedIds.has(root.id)) {
           seenFeed.add(root.id);
           empty.feedIds.push(root.id);
         }
@@ -1471,8 +1520,12 @@
         TCO.Store.commitReplies?.(parentId, replyIds, { merge: true });
       }
     }
-    if (commitFeed && Array.isArray(norm.feedIds) && norm.feedIds.length && isOnHomeFeed()) {
-      TCO.Store.commitFeed?.(norm.feedIds, { append: true, feedKind: getPageFeedKind() });
+    const isSearchPage = /^\/search(\/|$)/i.test(location.pathname);
+    if (commitFeed && Array.isArray(norm.feedIds) && norm.feedIds.length && (isOnHomeFeed() || isSearchPage)) {
+      TCO.Store.commitFeed?.(norm.feedIds, {
+        append: true,
+        feedKind: isOnHomeFeed() ? getPageFeedKind() : null
+      });
     }
   }
 
