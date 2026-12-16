@@ -2,7 +2,6 @@ const DEFAULT_CONFIG = {
   enabled: true,
   blurMedia: true,
   hoverPeek: true,
-  externalPrefix: true,
   disguiseTab: true,
   accountEmail: 'work@company.com',
   displayName: 'Current User',

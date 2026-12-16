@@ -580,10 +580,6 @@
               run: () => TCO.Runtime?.setOption?.('hoverPeek', !store.config.hoverPeek)
             },
             {
-              label: `${store.config.externalPrefix ? '✓ ' : ''}${tr.menus.optPrefix}`,
-              run: () => TCO.Runtime?.setOption?.('externalPrefix', !store.config.externalPrefix)
-            },
-            {
               label: `${store.folderCollapsed ? '' : '✓ '}${tr.menus.optFolders}`,
               run: () => {
                 store.folderCollapsed = !store.folderCollapsed;

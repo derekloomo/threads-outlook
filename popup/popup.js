@@ -5,7 +5,6 @@
     enabled: true,
     blurMedia: true,
     hoverPeek: true,
-    externalPrefix: true,
     disguiseTab: true,
     accountEmail: 'work@company.com',
     displayName: 'Current User',
@@ -28,7 +27,6 @@
       privacySection: 'Privacy & Display',
       blurMedia: 'Blur images & videos by default',
       hoverPeek: 'Reveal blurred media on hover',
-      externalPrefix: 'Prefix subjects with [EXT]',
       disguiseTab: 'Disguise browser tab title & icon',
       identitySection: 'Mailbox Identity',
       accountEmail: 'Account Email',
@@ -47,7 +45,6 @@
       privacySection: '私隱與顯示',
       blurMedia: '預設模糊圖片及影片',
       hoverPeek: '滑鼠懸停時預覽模糊媒體',
-      externalPrefix: '主旨加上 [EXT] 前綴',
       disguiseTab: '偽裝分頁標題及圖示',
       identitySection: '信箱身分設定',
       accountEmail: '帳號電郵',
@@ -65,7 +62,6 @@
     enabled: document.getElementById('opt-enabled'),
     blur: document.getElementById('opt-blur'),
     peek: document.getElementById('opt-peek'),
-    ext: document.getElementById('opt-ext'),
     tab: document.getElementById('opt-tab'),
     email: document.getElementById('opt-email'),
     name: document.getElementById('opt-name'),
@@ -125,7 +121,6 @@
     els.enabled.checked = Boolean(state.enabled);
     els.blur.checked = Boolean(state.blurMedia);
     els.peek.checked = Boolean(state.hoverPeek);
-    els.ext.checked = Boolean(state.externalPrefix);
     els.tab.checked = Boolean(state.disguiseTab);
     els.email.value = state.accountEmail || '';
     els.name.value = state.displayName || '';
@@ -193,9 +188,6 @@
     );
     els.peek.addEventListener('change', () =>
       broadcastPatch({ hoverPeek: els.peek.checked }).catch((err) => console.warn('[TCO popup]', err))
-    );
-    els.ext.addEventListener('change', () =>
-      broadcastPatch({ externalPrefix: els.ext.checked }).catch((err) => console.warn('[TCO popup]', err))
     );
     els.tab.addEventListener('change', () =>
       broadcastPatch({ disguiseTab: els.tab.checked }).catch((err) => console.warn('[TCO popup]', err))
