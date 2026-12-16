@@ -9,4 +9,6 @@ Thumbs.db
 *.zip
 build/
 AGENTS.local.md
+chrome-extension/
+
 

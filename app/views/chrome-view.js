@@ -16,7 +16,7 @@
       return `
         <header class="tco-titlebar">
           <div class="tco-qat">
-            <button class="tco-app-badge" data-act="home" title="Outlook">${I.get('app')}</button>
+            <button class="tco-app-badge" data-act="home" title="Working with Threads">${I.get('app')}</button>
             <button class="tco-qat-btn" data-act="sync" title="Send/Receive All Folders">${I.get('sync')}</button>
             <button class="tco-qat-btn" data-act="close-reading" title="Undo">${I.get('undo')}</button>
             <button class="tco-qat-btn" data-act="compose-reply" title="Reply">${I.get('qatReply')}</button>

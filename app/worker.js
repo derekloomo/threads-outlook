@@ -7,7 +7,7 @@ const DEFAULT_CONFIG = {
   enableBetaFeatures: false,
   accountEmail: 'work@company.com',
   displayName: 'Current User',
-  tabTitle: 'Inbox - Outlook',
+  tabTitle: 'Inbox - Mail',
   uiLang: 'en'
 };
 

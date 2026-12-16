@@ -19,7 +19,7 @@ Last updated: 2026-12-16
 - **Host permissions (`https://www.threads.com/*`, `https://threads.com/*`, `https://www.threads.net/*`, `https://threads.net/*`)**: Used solely to apply the reading workspace interface on Threads pages and communicate extension settings with open Threads tabs. The extension never reads or runs on any unrelated website.
 
 ### Trademark & Affiliation Disclaimer
-**Working with Threads** is an independent, open-source project licensed under the MIT License. It is **not** affiliated with, sponsored by, or endorsed by **Meta Platforms, Inc.** (Threads) or **Microsoft Corporation**.
+**Working with Threads** is an independent, open-source project licensed under the MIT License. It is **not** affiliated with, sponsored by, or endorsed by **Meta Platforms, Inc.** "Threads" is a trademark of Meta Platforms, Inc. All other trademarks belong to their respective owners.
 
 ---
 
@@ -38,4 +38,4 @@ Last updated: 2026-12-16
 - **網站權限（`https://www.threads.com/*`、`https://threads.com/*`、`https://www.threads.net/*`、`https://threads.net/*`）**：僅用於在 Threads 頁面套用閱讀工作區介面並與已開啟的 Threads 分頁同步設定；本擴充功能不會讀取或運行於任何其他網站。
 
 ### 商標與免責聲明
-**Working with Threads** 為獨立開源專案（MIT 授權），與 **Meta Platforms, Inc.（Threads）** 及 **Microsoft Corporation** 均無任何隸屬、贊助或官方授權關係。
+**Working with Threads** 為獨立開源專案（MIT 授權），與 **Meta Platforms, Inc.** 無任何隸屬、贊助或官方授權關係。「Threads」為 Meta Platforms, Inc. 之註冊商標；其餘所有商標均屬其各自擁有人所有。

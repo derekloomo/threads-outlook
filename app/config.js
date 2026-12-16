@@ -37,7 +37,7 @@
     enableBetaFeatures: false,
     accountEmail: 'work@company.com',
     displayName: 'Current User',
-    tabTitle: 'Inbox - Outlook',
+    tabTitle: 'Inbox - Mail',
     uiLang: 'en'
   };
 
@@ -356,7 +356,7 @@
         unread: (n) => `Unread: ${n}`,
         upToDate: 'All folders are up to date.',
         updating: 'Updating this folder…',
-        connected: 'Connected to: Microsoft Exchange',
+        connected: 'Connected to: Mail Server',
         mediaUnlocked: 'Media temporarily unlocked',
         mediaReblurred: 'Media re-blurred'
       },
@@ -373,7 +373,7 @@
         nativeCompose: 'Switch to Original Threads Composer',
         qsSync: 'Sync / Load More Messages',
         qsBlur: 'Toggle Media Blur',
-        qsDisable: 'Disable Outlook Mode',
+        qsDisable: 'Disable Classic Mail Mode',
         fAll: 'All Messages',
         fUnread: 'Unread Mail',
         fMedia: 'Has Attachments (Media)',
@@ -390,7 +390,7 @@
         kNav: 'Previous / Next message',
         kSpace: 'Reveal or hide images & videos',
         kLight: 'Previous / Next image in lightbox',
-        kToggle: 'Toggle Classic Outlook Mode globally',
+        kToggle: 'Toggle Classic Mail Mode globally',
         kReply: 'Reply to selected message',
         kNew: 'Compose new message',
         gotIt: 'Got it'
@@ -625,7 +625,7 @@
         unread: (n) => `未讀取: ${n}`,
         upToDate: '所有資料夾均已更新。',
         updating: '正在更新此資料夾…',
-        connected: '已連線至: Microsoft Exchange',
+        connected: '已連線至: 郵件伺服器',
         mediaUnlocked: '已暫時顯示媒體',
         mediaReblurred: '已重新模糊媒體'
       },
@@ -642,7 +642,7 @@
         nativeCompose: '切換至原版 Threads 發文',
         qsSync: '立即同步 / 載入更多貼文',
         qsBlur: '切換全部圖片模糊設定',
-        qsDisable: '暫時關閉 Outlook 模式',
+        qsDisable: '暫時關閉經典郵件模式',
         fAll: '全部郵件',
         fUnread: '僅顯示未讀取',
         fMedia: '僅顯示含附件 (圖片/影片)',
@@ -659,7 +659,7 @@
         kNav: '上一封 / 下一封郵件',
         kSpace: '顯示或隱藏目前郵件的圖片與影片',
         kLight: '燈箱內切換上下張圖片',
-        kToggle: '全站開關 Outlook 模式',
+        kToggle: '全站開關經典郵件模式',
         kReply: '回覆目前選取的郵件',
         kNew: '撰寫新貼文',
         gotIt: '知道了'
