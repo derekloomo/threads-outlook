@@ -297,11 +297,12 @@
       const msgs = chat?.messages || [];
       const partner = chat?.partnerName || store.dmThreads.find((t) => t.id === tid)?.name || 'Direct Message';
       const partnerHandle = chat?.partnerUsername || '';
+      const selfLabel = (store.config.displayName || '').trim() || (lang === 'zh-Hant' ? '我' : 'You');
       const canReply = Boolean(chat?.canReply);
       const hasDmMedia = msgs.some((m) => m.hasMedia || (m.sharedPosts || []).some((s) => s.thumb));
 
       const fp = [
-        lang, tid, partner, partnerHandle, canReply, revealed, store.config.hoverPeek,
+        lang, tid, partner, partnerHandle, selfLabel, canReply, revealed, store.config.hoverPeek,
         store.dmBusy, store.dmUnsendingId || '',
         msgs.map((m) => `${m.id}:${m.isSelf}:${m.text.length}:${m.media.length}:${m.sharedPosts.length}`).join('|')
       ].join('§');
@@ -319,7 +320,7 @@
           if (m.kind === 'divider') {
             return `<div class="tco-dm-divider"><span>${esc(m.text)}</span></div>`;
           }
-          const who = m.isSelf ? rd.you : partner;
+          const who = m.isSelf ? selfLabel : partner;
           const shared = (m.sharedPosts || []).map((sp) => `
             <a class="tco-link-card" href="${esc(sp.url)}" target="_blank" rel="noopener noreferrer">
               ${sp.thumb ? `<div class="tco-link-thumb ${blurCls}"><img src="${esc(sp.thumb)}" alt="" loading="lazy" /></div>` : ''}

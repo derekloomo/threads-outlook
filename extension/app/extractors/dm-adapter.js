@@ -166,7 +166,65 @@
     return media;
   }
 
-  function classifyDmAlignment(row, rowRect, hasMedia, hasShared, lineCount) {
+  const DM_SELF_CUE_PAT = /\bYou sent\b|你傳送了|你已傳送/i;
+  const DM_SELF_TEXT_PAT = /^(You sent|你傳送了|你已傳送)$/i;
+
+  function measureTextRect(el) {
+    try {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (!(node.nodeValue || '').trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const rect = range.getBoundingClientRect();
+        if (rect && rect.width >= 4 && rect.height >= 8) return rect;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function detectSelfCue(row) {
+    if (DM_SELF_CUE_PAT.test(row.getAttribute('aria-label') || '')) return true;
+    for (const el of row.querySelectorAll('[aria-label], [role="status"], h1, h2, h3, h4, h5, h6, span, div')) {
+      const aria = el.getAttribute('aria-label') || '';
+      if (aria && DM_SELF_CUE_PAT.test(aria)) return true;
+      if (el.getAttribute('role') === 'status' && /^(Sent|已傳送)$/i.test((el.textContent || '').trim())) return true;
+      const tag = el.tagName.toUpperCase();
+      if (/^H[1-6]$/.test(tag) || el.childElementCount === 0) {
+        const txt = (el.textContent || '').trim();
+        if (txt && txt.length <= 32 && DM_SELF_TEXT_PAT.test(txt)) return true;
+      }
+    }
+    return false;
+  }
+
+  function detectPartnerLeftAvatar(row, refRect, refWidth, sharedEls) {
+    const inShared = (el) => sharedEls.some((sp) => sp === el || sp.contains(el));
+    const maxLeft = refRect.left + Math.min(72, refWidth * 0.22);
+    for (const im of row.querySelectorAll('img')) {
+      if (inShared(im)) continue;
+      const r = im.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const alt = (im.alt || '').toLowerCase();
+      const isAvatarAlt = alt.includes('profile picture') || alt.includes('大頭貼') || alt.includes('頭像');
+      const w = r.width || im.naturalWidth || im.width || 0;
+      const h = r.height || im.naturalHeight || im.height || 0;
+      const isSmallAvatar = w > 0 && w <= 46 && h > 0 && h <= 46;
+      if ((isAvatarAlt || isSmallAvatar) && r.left < maxLeft) return true;
+    }
+    return false;
+  }
+
+  function classifyDmAlignment(row, rowRect, gridRect, hasMedia, hasShared, lineCount, sharedEls = []) {
+    const refRect = gridRect && gridRect.width > 0 ? gridRect : rowRect;
+    const refWidth = refRect.width || rowRect.width;
+    const maxBubbleW = refWidth * 0.72;
+    const isNarrowBox = (r) => Boolean(r && r.width >= 6 && r.height >= 10 && r.width <= maxBubbleW);
+
+    const hasSelfCue = detectSelfCue(row);
+    const hasPartnerLeftAvatar = detectPartnerLeftAvatar(row, refRect, refWidth, sharedEls);
+
     const probes = [
       ...row.querySelectorAll('a[href*="/post/"]'),
       ...row.querySelectorAll('video'),
@@ -180,30 +238,50 @@
     let box = null;
     for (const el of probes) {
       const r = el.getBoundingClientRect();
-      if (r.width >= 6 && r.height >= 10 && r.width < rowRect.width * 0.92) {
+      if (isNarrowBox(r)) {
         box = r;
         break;
+      }
+      if (el.getAttribute('dir') === 'auto' && r.width > maxBubbleW && r.height >= 10) {
+        const innerRect = measureTextRect(el);
+        if (isNarrowBox(innerRect)) {
+          box = innerRect;
+          break;
+        }
       }
     }
     if (!box) {
       for (const el of row.querySelectorAll('div, span')) {
         if (el.childElementCount > 2) continue;
         const r = el.getBoundingClientRect();
-        if (r.width >= 10 && r.height >= 12 && r.width < rowRect.width * 0.85 && (el.innerText || '').trim()) {
+        if (r.width >= 10 && r.height >= 12 && r.width <= maxBubbleW && (el.innerText || '').trim()) {
           box = r;
           break;
         }
       }
     }
-    if (!box) return { kind: 'message', isSelf: false };
 
-    const leftGap = Math.max(0, box.left - rowRect.left);
-    const rightGap = Math.max(0, rowRect.right - box.right);
+    if (!box) {
+      return { kind: 'message', isSelf: Boolean(hasSelfCue && !hasPartnerLeftAvatar) };
+    }
 
-    if (!hasMedia && !hasShared && lineCount === 1 && box.width < rowRect.width * 0.55 && Math.abs(leftGap - rightGap) < 48 && leftGap > 60) {
+    const leftGap = Math.max(0, box.left - refRect.left);
+    const rightGap = Math.max(0, refRect.right - box.right);
+
+    if (!hasMedia && !hasShared && !hasPartnerLeftAvatar && !hasSelfCue && lineCount === 1 && box.width < refWidth * 0.55 && Math.abs(leftGap - rightGap) < 48 && leftGap > 60) {
       return { kind: 'divider', isSelf: false };
     }
-    return { kind: 'message', isSelf: rightGap < leftGap - 24 };
+    if (hasSelfCue && !hasPartnerLeftAvatar) {
+      return { kind: 'message', isSelf: true };
+    }
+    if (hasPartnerLeftAvatar) {
+      return { kind: 'message', isSelf: false };
+    }
+
+    const bubbleCenterX = (box.left + box.right) / 2;
+    const gridCenterX = (refRect.left + refRect.right) / 2;
+    const isSelf = (rightGap + 8 < leftGap) || (bubbleCenterX > gridCenterX + 16);
+    return { kind: 'message', isSelf };
   }
 
   function readDmConversation(threadId, threads) {
@@ -217,8 +295,10 @@
     let partnerName = matched?.name || '';
     let partnerUsername = '';
 
+    let gridRect = null;
     if (grid) {
       const gr = grid.getBoundingClientRect();
+      gridRect = gr;
       const hdr = Array.from(document.querySelectorAll('a[href^="/@"]'))
         .filter((a) => !isForeign(a) && !a.closest('[hidden]'))
         .find((a) => {
@@ -254,12 +334,16 @@
           }
           return false;
         };
-        const lines = walkVisibleText(row, skip).replace(/\u00A0/g, ' ').split('\n').map((s) => s.trim()).filter((s) => s && !DM_CHROME_PAT.test(s));
+        const lines = walkVisibleText(row, skip)
+          .replace(/\u00A0/g, ' ')
+          .split('\n')
+          .map((s) => s.trim())
+          .filter((s) => s && !DM_CHROME_PAT.test(s) && !DM_SELF_TEXT_PAT.test(s));
         const hasMedia = media.length > 0;
         const hasShared = shared.cards.length > 0;
         if (!lines.length && !hasMedia && !hasShared) return;
 
-        const { kind, isSelf } = classifyDmAlignment(row, rr, hasMedia, hasShared, lines.length);
+        const { kind, isSelf } = classifyDmAlignment(row, rr, gridRect, hasMedia, hasShared, lines.length, shared.els);
         const id = `dm-${threadId || 'cur'}-${idx}`;
         dmRowIndex.set(id, row);
 

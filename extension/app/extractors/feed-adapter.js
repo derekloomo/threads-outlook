@@ -30,12 +30,28 @@
 
   const FEED_KINDS = new Set(['for_you', 'following', 'liked', 'saved']);
   const SIDEBAR_CACHE_TTL_MS = 2500;
+  const BACK_TRANSITION_GRACE_MS = 1200;
+  const MAX_DETAIL_REPLY_IDS = 500;
   const parsedPostCache = new WeakMap();
+  let lastDetailId = '';
+  let lastDetailLeftAt = 0;
+  const seenDetailReplyIds = new Set();
   let sidebarCache = {
     ts: 0,
     roots: [],
     data: { trending: [], suggested: [] }
   };
+
+  function rememberDetailReplyId(id) {
+    if (!id) return;
+    if (seenDetailReplyIds.has(id)) seenDetailReplyIds.delete(id);
+    seenDetailReplyIds.add(id);
+    while (seenDetailReplyIds.size > MAX_DETAIL_REPLY_IDS) {
+      const oldest = seenDetailReplyIds.values().next();
+      if (oldest.done) break;
+      seenDetailReplyIds.delete(oldest.value);
+    }
+  }
 
   const FEED_ROUTES = {
     for_you: {
@@ -822,6 +838,8 @@
 
     const detailId = getPostDetailId();
     if (detailId) {
+      lastDetailId = detailId;
+      lastDetailLeftAt = 0;
       const mainEntry = entries.find((e) => e.post.id === detailId) || null;
       if (!mainEntry) {
         return {
@@ -844,6 +862,9 @@
         const overlapX = Math.min(mainRect.right, r.right) - Math.max(mainRect.left, r.left);
         return overlapX >= Math.min(mainRect.width, r.width) * 0.45;
       });
+      for (const e of replyEntries) {
+        rememberDetailReplyId(e.post.id);
+      }
 
       const roots = new Map();
       const groups = new Map();
@@ -891,6 +912,28 @@
         replies: replyEntries.map((e) => e.post),
         sidebar: sidebar.data
       };
+    }
+
+    if (lastDetailId) {
+      const now = Date.now();
+      if (lastDetailLeftAt === 0) lastDetailLeftAt = now;
+      const inGrace = (now - lastDetailLeftAt) < BACK_TRANSITION_GRACE_MS;
+      const hasStaleDetailDom =
+        entries.some((e) => e.post.id === lastDetailId) ||
+        entries.some((e) => seenDetailReplyIds.has(e.post.id));
+      if (inGrace && hasStaleDetailDom) {
+        return {
+          schemaVersion: TCO.Schema.SCHEMA_VERSION,
+          pageType: 'detail-leaving',
+          feedKind,
+          posts: [],
+          sidebar: sidebar.data
+        };
+      }
+      if (!inGrace && !hasStaleDetailDom) {
+        lastDetailId = '';
+        lastDetailLeftAt = 0;
+      }
     }
 
     return {
@@ -1014,6 +1057,11 @@
   }
 
   function navigateBack() {
+    const curDetailId = getPostDetailId();
+    if (curDetailId) {
+      lastDetailId = curDetailId;
+      lastDetailLeftAt = Date.now();
+    }
     const btn = Array.from(document.querySelectorAll('button, [role="button"]'))
       .find((b) => !isForeign(b) && /^(Back|返回)$/i.test(controlLabel(b)));
     if (btn) { btn.click(); return true; }

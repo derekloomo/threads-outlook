@@ -4,6 +4,7 @@
   const TCO = (window.TCO = window.TCO || {});
 
   const FEED_KINDS = ['for_you', 'following', 'liked', 'saved'];
+  const MAX_KNOWN_REPLY_IDS = 2000;
 
   class Store {
     constructor(config = {}) {
@@ -36,6 +37,7 @@
       this.summaryIds = new Set();
       this.repliesOpenIds = new Set();
       this.repliesById = new Map();
+      this.knownReplyIds = new Set();
 
       this.selectedId = null;
       this.detailPost = null;
@@ -132,6 +134,7 @@
         }
       }
       for (const id of this.postsById.keys()) {
+        if (this.knownReplyIds.has(id)) continue;
         if (!seen.has(id)) {
           seen.add(id);
           combined.push(id);
@@ -145,6 +148,32 @@
       return combined;
     }
 
+    registerReplyIds(ids) {
+      let removed = false;
+      for (const rawId of ids || []) {
+        const id = rawId ? String(rawId) : '';
+        if (!id) continue;
+        if (this.knownReplyIds.has(id)) this.knownReplyIds.delete(id);
+        this.knownReplyIds.add(id);
+        if (this.postsById.delete(id)) removed = true;
+        for (const kind of FEED_KINDS) {
+          const list = this.feeds[kind];
+          if (!list) continue;
+          const idx = list.indexOf(id);
+          if (idx !== -1) {
+            list.splice(idx, 1);
+            removed = true;
+          }
+        }
+      }
+      while (this.knownReplyIds.size > MAX_KNOWN_REPLY_IDS) {
+        const oldest = this.knownReplyIds.values().next();
+        if (oldest.done) break;
+        this.knownReplyIds.delete(oldest.value);
+      }
+      return removed;
+    }
+
     ingestFeed(feedKind, posts) {
       const kind = Object.prototype.hasOwnProperty.call(this.feeds, feedKind) ? feedKind : 'for_you';
       const bucket = this.feeds[kind];
@@ -155,6 +184,7 @@
 
       for (const post of posts || []) {
         if (!post || !post.id) continue;
+        if (this.knownReplyIds.has(post.id)) continue;
         const prev = this.postsById.get(post.id);
         if (!prev) {
           this.postsById.set(post.id, post);

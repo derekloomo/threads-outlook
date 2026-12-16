@@ -194,7 +194,7 @@
     return {
       id: String(src.id ?? ''),
       kind: src.kind === 'divider' ? 'divider' : 'message',
-      isSelf: Boolean(src.isSelf),
+      isSelf: Boolean(src.isSelf ?? src.isMine),
       text: asStr(src.text),
       media,
       sharedPosts,

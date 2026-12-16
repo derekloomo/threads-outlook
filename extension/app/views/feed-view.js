@@ -728,15 +728,29 @@
     id: 'feed',
 
     ingest(snap, ctx) {
+      if (snap?.pageType === 'detail-leaving') {
+        return { listDirty: false, readingDirty: false };
+      }
+
       const store = ctx.store;
       let listDirty = snap.pageType !== store.lastPageType;
       let readingDirty = false;
 
       if (snap.pageType === 'detail' && snap.mainPost) {
-        const prev = store.postsById.get(snap.mainPost.id);
+        if (store.registerReplyIds?.((snap.replies || []).map((r) => r.id))) {
+          listDirty = true;
+        }
+        const isKnownReply = Boolean(store.knownReplyIds?.has(snap.mainPost.id));
+        const prev = isKnownReply
+          ? (store.detailPost?.id === snap.mainPost.id ? store.detailPost : null)
+          : store.postsById.get(snap.mainPost.id);
         const main = TCO.Schema.preserveVideoPosters(prev, snap.mainPost);
         store.detailPost = main;
-        if (!prev || TCO.Schema.hasPostChanged(prev, main)) {
+        if (isKnownReply) {
+          if ((!prev || TCO.Schema.hasPostChanged(prev, main)) && store.selectedId === main.id) {
+            readingDirty = true;
+          }
+        } else if (!prev || TCO.Schema.hasPostChanged(prev, main)) {
           store.postsById.set(main.id, main);
           const bucketKind = FEED_KINDS.has(store.activeFeedKind) ? store.activeFeedKind : 'for_you';
           const bucket = store.feeds[bucketKind];
@@ -1112,7 +1126,8 @@
             store.openedDetailFromFeed = true;
             store.loadingReplyId = obj.id;
             store.selectedId = obj.id;
-            store.postsById.set(obj.id, obj);
+            store.registerReplyIds?.([obj.id]);
+            store.detailPost = obj;
             preserveReadingScroll(ctx, store.selectedId, () => { TCO.Extractor?.openPostDetail?.(obj); });
           }
         }
