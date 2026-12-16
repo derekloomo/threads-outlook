@@ -22,24 +22,33 @@
     return `${(num / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
   }
 
+  function normalizeFeedKey(key) {
+    if (typeof TCO.Store?.normalizeFeedKey === 'function') {
+      return TCO.Store.normalizeFeedKey(key);
+    }
+    const k = String(key || '').trim().toLowerCase();
+    if (!k || k === 'home' || k === 'for_you' || k === 'foryou') return 'for_you';
+    return k;
+  }
+
   function inferFeedKey(meta = null, pathname = '') {
     const fname = String(meta?.friendlyName || '');
-    if (/Following/i.test(fname)) return 'following';
-    if (/Search/i.test(fname)) return 'search';
-    if (/Profile|UserPosts/i.test(fname)) return 'profile';
     if (/Liked/i.test(fname)) return 'liked';
     if (/Saved/i.test(fname)) return 'saved';
-    if (/Home|ForYou|Timeline/i.test(fname)) return 'home';
+    if (/Following/i.test(fname)) return 'following';
+    if (/Search/i.test(fname)) return 'search';
+    if (/ForYou/i.test(fname)) return 'for_you';
+    if (/Profile|UserPosts/i.test(fname)) return 'profile';
 
     const rawPath = String(
       pathname || (typeof location !== 'undefined' && location.pathname) || '/'
     );
-    if (/^\/following(\/|$)/i.test(rawPath)) return 'following';
-    if (/^\/search(\/|$)/i.test(rawPath)) return 'search';
     if (/^\/liked(\/|$)/i.test(rawPath)) return 'liked';
     if (/^\/saved(\/|$)/i.test(rawPath)) return 'saved';
+    if (/^\/following(\/|$)/i.test(rawPath)) return 'following';
+    if (/^\/search(\/|$)/i.test(rawPath)) return 'search';
     if (/^\/@[^/]+\/?$/i.test(rawPath)) return 'profile';
-    return 'home';
+    return 'for_you';
   }
 
   function extractMediaFromRelayPost(rawPost) {
@@ -171,7 +180,7 @@
     const source = String(meta?.source || opts.source || 'relay');
     const isPermalink = source === 'permalink_sjs' || Boolean(meta?.targetPostId || opts.targetPostId || opts.detailOnly);
     const focalPostId = targetPostId;
-    const feedKey = opts.feedKey || inferFeedKey(meta, opts.pathname || '');
+    const feedKey = normalizeFeedKey(opts.feedKey || inferFeedKey(meta, opts.pathname || ''));
     const batch = TCO.Schema.createStandardBatch(source, feedKey);
     if (!rawPayload || typeof rawPayload !== 'object') return batch;
 

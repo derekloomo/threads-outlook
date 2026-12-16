@@ -655,7 +655,9 @@
     const allowLoadMore = opts.allowLoadMore !== false;
 
     if (!posts.length) {
-      const emptyText = store.postsById.size === 0 ? ls.emptyInitial : ls.emptyFolder;
+      const emptyText = store.loadingMore
+        ? ls.syncingMore
+        : (store.postsById.size === 0 ? ls.emptyInitial : ls.emptyFolder);
       TCO.Dom.setHtml(scroll, `
         <div class="tco-empty">
           <div>${emptyText}</div>
@@ -1163,8 +1165,10 @@
       } else if (snap.pageType === 'feed') {
         const targetKind = FEED_KINDS.has(snap.feedKind)
           ? snap.feedKind
-          : (FEED_KINDS.has(store.activeFeedKind) ? store.activeFeedKind : 'for_you');
-        const res = store.ingestFeed(targetKind, snap.posts || []);
+          : (store.getActiveFeedKey?.() || 'for_you');
+        const res = Array.isArray(snap.posts) && snap.posts.length > 0
+          ? store.ingestFeed(targetKind, snap.posts)
+          : { changed: false, readingChanged: false };
         if (res.changed) listDirty = true;
         if (res.readingChanged) readingDirty = true;
         if (store.loadingMore && (listDirty || (snap.posts || []).length > 0)) {
@@ -1208,7 +1212,10 @@
       const { head, scroll } = resolveListNodes(ctx, el);
       ensureInfiniteScroll(ctx, scroll);
       renderListHeader(ctx, head);
-      const posts = TCO.Nav.getVisiblePosts(ctx.store, ctx.store.folder);
+      const targetFolder = FEED_KINDS.has(ctx.store.folder)
+        ? (ctx.store.getActiveFeedKey?.() || ctx.store.folder)
+        : ctx.store.folder;
+      const posts = TCO.Nav.getVisiblePosts(ctx.store, targetFolder);
       renderPostList(ctx, scroll, posts, { allowLoadMore: true });
     },
 

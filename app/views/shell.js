@@ -87,7 +87,7 @@
       } else if (FEED_KINDS.has(kind)) {
         this.store.rail = 'mail';
         this.store.folder = kind;
-        this.store.activeFeedKind = kind;
+        this.store.setActiveFeedKey?.(kind, { silent: true });
       }
     }
 
@@ -368,11 +368,13 @@
       }
 
       if (desc.feedKind && FEED_KINDS.has(desc.feedKind)) {
-        store.activeFeedKind = desc.feedKind;
         const currentKind = TCO.Extractor?.getPageFeedKind?.() || '';
+        const hasCached = (store.getFeedPosts?.(desc.feedKind) || []).length > 0;
+        TCO.FeedView?.resetReadingCache?.();
+        store.setActiveFeedKey?.(desc.feedKind);
         if (currentKind !== desc.feedKind) {
           this._pendingNav = { targetKind: desc.feedKind, navGen: gen, until: Date.now() + 4000 };
-          store.loadingMore = true;
+          store.loadingMore = !hasCached;
           this.renderAll();
           TCO.Extractor?.navigateFeed?.(desc.feedKind);
           this.scheduleResyncs([450, 1200, 2400]);
@@ -384,6 +386,7 @@
           }, 2600);
         } else {
           this._pendingNav = null;
+          store.loadingMore = false;
           TCO.Runtime?.resync?.();
           this.renderAll();
         }
@@ -394,7 +397,7 @@
       if (TCO.Extractor?.isOnMessagesPage?.()) {
         // Leave DM cleanly while preserving the user's chosen target folder
         const homeKind = 'for_you';
-        store.activeFeedKind = homeKind;
+        store.setActiveFeedKey?.(homeKind, { silent: true });
         this._pendingNav = { targetKind: homeKind, preserveFolder: desc.id, navGen: gen, until: Date.now() + 4000 };
         this.renderAll();
         TCO.Extractor?.navigateFeed?.(homeKind);

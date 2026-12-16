@@ -242,11 +242,18 @@
       desc = getFolder(targetId);
       if (!desc || desc.viewType !== 'feed' || desc.isOverlay) return [];
 
-      let ids = store.getFolderFeedIds(desc.id);
-      if (!ignoreUiFilters && store.topicScope?.known) {
-        ids = ids.filter((id) => !store.topicScope.known.has(id));
+      if (desc.feedKind && typeof store.getFeedPosts === 'function') {
+        list = store.getFeedPosts(desc.feedKind);
+        if (!ignoreUiFilters && store.topicScope?.known) {
+          list = list.filter((p) => !store.topicScope.known.has(p.id));
+        }
+      } else {
+        let ids = store.getFolderFeedIds(desc.id);
+        if (!ignoreUiFilters && store.topicScope?.known) {
+          ids = ids.filter((id) => !store.topicScope.known.has(id));
+        }
+        list = ids.map((id) => store.postsById.get(id)).filter(Boolean);
       }
-      list = ids.map((id) => store.postsById.get(id)).filter(Boolean);
 
       if (desc.includeDeleted) {
         if (typeof desc.predicate === 'function') {

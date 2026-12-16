@@ -592,7 +592,7 @@ function runOfflineFixtureTests(tco, errors) {
   };
   const homeBatch = tco.RelayParser.normalizeRelayPayload(homeFixture, { friendlyName: 'HomeTimelineQuery' });
   assert(homeBatch.schemaVersion === '1.0', 'homeBatch.schemaVersion must be 1.0');
-  assert(homeBatch.feedKey === 'home', `expected home feedKey, got ${homeBatch.feedKey}`);
+  assert(homeBatch.feedKey === 'for_you', `expected for_you feedKey, got ${homeBatch.feedKey}`);
   assert(homeBatch.entities.posts.C_HOME_1?.pk === '111222333', 'numeric pk mismatch on C_HOME_1');
   assert(homeBatch.entities.posts.C_HOME_1?.quotedPostId === 'C_QUOTE_1', 'quotedPostId mismatch on C_HOME_1');
   assert(Boolean(homeBatch.entities.posts.C_QUOTE_1), 'quoted post C_QUOTE_1 missing from entities.posts');
@@ -629,7 +629,7 @@ function runOfflineFixtureTests(tco, errors) {
   assert(folBatch.feedKey === 'following', `expected following feedKey, got ${folBatch.feedKey}`);
   store.ingestBatch(folBatch);
   assert(store.collections.feedsByKey.following.includes('C_FOL_1'), 'C_FOL_1 missing from feedsByKey.following');
-  assert(!store.collections.feedsByKey.home.includes('C_FOL_1'), 'C_FOL_1 leaked into feedsByKey.home');
+  assert(!store.collections.feedsByKey.for_you.includes('C_FOL_1'), 'C_FOL_1 leaked into feedsByKey.for_you');
 
   // 3. Permalink reply chain + page_info cursor
   casesRun++;
@@ -737,7 +737,7 @@ function runOfflineFixtureTests(tco, errors) {
 
   // 7. Permalink reply_threads + containing_thread extraction bound to targetPostId
   casesRun++;
-  const homeCountBefore = (store.collections.feedsByKey.home || []).length;
+  const homeCountBefore = (store.collections.feedsByKey.for_you || []).length;
   const folCountBefore = (store.collections.feedsByKey.following || []).length;
   const permalinkFixture = {
     require: [[
@@ -802,12 +802,12 @@ function runOfflineFixtureTests(tco, errors) {
   assert(permReplies.length >= 2, `expected >= 2 replies for C_PERM_ROOT, got ${permReplies.length}`);
   assert(permReplies.some((r) => r.id === 'C_PERM_R1') && permReplies.some((r) => r.id === 'C_PERM_R2'), 'permalink reply IDs missing');
   assert(!permReplies.some((r) => r.id === 'C_PERM_ROOT'), 'root post leaked into repliesByPostId');
-  assert((store.collections.feedsByKey.home || []).length === homeCountBefore, 'permalink ingest mutated feedsByKey.home');
+  assert((store.collections.feedsByKey.for_you || []).length === homeCountBefore, 'permalink ingest mutated feedsByKey.for_you');
   assert((store.collections.feedsByKey.following || []).length === folCountBefore, 'permalink ingest mutated feedsByKey.following');
 
   // 8. Split preloader BarcelonaPostPageDownwardQuery edges[].node.media without thread_items/reply_threads
   casesRun++;
-  const homeCountBefore8 = (store.collections.feedsByKey.home || []).length;
+  const homeCountBefore8 = (store.collections.feedsByKey.for_you || []).length;
   const folCountBefore8 = (store.collections.feedsByKey.following || []).length;
   const downwardFixture = {
     data: {
@@ -855,7 +855,7 @@ function runOfflineFixtureTests(tco, errors) {
   assert(r2?.thread?.isOp === false, 'C_DOWN_2 from frank must be marked isOp=false');
   assert(store.getReplyPageInfo('ROOT123')?.endCursor === 'DOWN_CUR_1', 'missing DOWN_CUR_1 reply cursor');
   assert(store.getReplyPageInfo('ROOT123')?.hasNextPage === true, 'expected hasNextPage=true for ROOT123');
-  assert((store.collections.feedsByKey.home || []).length === homeCountBefore8, 'downward ingest mutated feedsByKey.home');
+  assert((store.collections.feedsByKey.for_you || []).length === homeCountBefore8, 'downward ingest mutated feedsByKey.for_you');
   assert((store.collections.feedsByKey.following || []).length === folCountBefore8, 'downward ingest mutated feedsByKey.following');
 
   // 9. Cursor pagination regression: top-level direct_replies page_info must not be overwritten by nested child page_info, and cursor batch 2 appends cleanly without duplicates
@@ -939,6 +939,103 @@ function runOfflineFixtureTests(tco, errors) {
     `expected exactly C_PG1_R1 and C_PG2_R2 after page 2, got ${mergedCursorIds.join(',')}`
   );
   assert(store.getReplyPageInfo('CUR_ROOT')?.hasNextPage === false, 'expected hasNextPage=false after page 2');
+
+  // 10. Multi-tag feed bucket isolation + setActiveFeedKey switching (For You / Liked / Saved / Following)
+  casesRun++;
+  const isoStore = new tco.Store(tco.DEFAULT_CONFIG);
+  let feedNotifs = 0;
+  isoStore.subscribe('feed', () => { feedNotifs++; });
+
+  const makeFeedPayload = (code, pk, text) => ({
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk,
+                    code,
+                    taken_at: 1730005000,
+                    user: { pk: '80', username: 'iso_author' },
+                    caption: { text }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  });
+
+  const fyBatch = tco.RelayParser.normalizeRelayPayload(
+    makeFeedPayload('C_ISO_FY_1', '88001', 'For you post'),
+    { friendlyName: 'HomeTimelineQuery' }
+  );
+  const lkBatch = tco.RelayParser.normalizeRelayPayload(
+    makeFeedPayload('C_ISO_LK_1', '88002', 'Liked post'),
+    { friendlyName: 'BarcelonaProfileLikedTimelineQuery' }
+  );
+  const svBatch = tco.RelayParser.normalizeRelayPayload(
+    makeFeedPayload('C_ISO_SV_1', '88003', 'Saved post'),
+    { friendlyName: 'SavedTimelineQuery' }
+  );
+  assert(fyBatch.feedKey === 'for_you', `expected fyBatch.feedKey=for_you, got ${fyBatch.feedKey}`);
+  assert(lkBatch.feedKey === 'liked', `expected lkBatch.feedKey=liked (not profile), got ${lkBatch.feedKey}`);
+  assert(svBatch.feedKey === 'saved', `expected svBatch.feedKey=saved, got ${svBatch.feedKey}`);
+
+  const genericLikedBatch = tco.RelayParser.normalizeRelayPayload(
+    makeFeedPayload('C_ISO_LK_2', '88004', 'Generic liked'),
+    { friendlyName: 'TimelineQuery' },
+    { pathname: '/liked' }
+  );
+  const genericSavedBatch = tco.RelayParser.normalizeRelayPayload(
+    makeFeedPayload('C_ISO_SV_2', '88005', 'Generic saved'),
+    { friendlyName: 'TimelineQuery' },
+    { pathname: '/saved' }
+  );
+  assert(genericLikedBatch.feedKey === 'liked', `generic TimelineQuery on /liked inferred ${genericLikedBatch.feedKey}`);
+  assert(genericSavedBatch.feedKey === 'saved', `generic TimelineQuery on /saved inferred ${genericSavedBatch.feedKey}`);
+
+  isoStore.ingestBatch(fyBatch);
+  isoStore.ingestBatch(lkBatch);
+  isoStore.ingestBatch(svBatch);
+
+  isoStore.setActiveFeedKey('for_you');
+  isoStore.selectedId = 'C_ISO_FY_1';
+  assert(
+    JSON.stringify(isoStore.getFeedPosts(isoStore.getActiveFeedKey()).map((p) => p.id)) === '["C_ISO_FY_1"]',
+    'for_you bucket must contain only C_ISO_FY_1'
+  );
+
+  const notifsBeforeSwitch = feedNotifs;
+  isoStore.setActiveFeedKey('liked');
+  assert(feedNotifs > notifsBeforeSwitch, 'setActiveFeedKey must emit feed slice notification');
+  assert(isoStore.ui.selectedId === null, 'switching to liked must clear stale selectedId from for_you');
+  assert(
+    JSON.stringify(isoStore.getFeedPosts(isoStore.getActiveFeedKey()).map((p) => p.id)) === '["C_ISO_LK_1"]',
+    'liked bucket must contain only C_ISO_LK_1'
+  );
+
+  isoStore.setActiveFeedKey('saved');
+  assert(
+    JSON.stringify(isoStore.getFeedPosts(isoStore.getActiveFeedKey()).map((p) => p.id)) === '["C_ISO_SV_1"]',
+    'saved bucket must contain only C_ISO_SV_1'
+  );
+
+  isoStore.setActiveFeedKey('following');
+  assert(
+    isoStore.getFeedPosts(isoStore.getActiveFeedKey()).length === 0,
+    'unloaded following bucket must stay empty without falling back to previous tab'
+  );
+
+  isoStore.setActiveFeedKey('for_you');
+  assert(
+    JSON.stringify(isoStore.getFeedPosts(isoStore.getActiveFeedKey()).map((p) => p.id)) === '["C_ISO_FY_1"]',
+    'switching back to for_you must restore only C_ISO_FY_1'
+  );
 
   return casesRun;
 }

@@ -176,6 +176,16 @@
       if (!config.enabled) return;
       if (location.href !== lastHref) {
         lastHref = location.href;
+        const pageKind = TCO.Extractor?.getPageFeedKind?.() || '';
+        if (['for_you', 'following', 'liked', 'saved'].includes(pageKind) && view?.store) {
+          if (
+            view.store.rail === 'mail' &&
+            (['for_you', 'following', 'liked', 'saved'].includes(view.store.folder) || view.store.folder === 'dm')
+          ) {
+            view.store.folder = pageKind;
+          }
+          view.store.setActiveFeedKey?.(pageKind);
+        }
         scheduleSync(420);
         scheduleDelayedSync(1400);
       }

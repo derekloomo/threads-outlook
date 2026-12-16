@@ -15,16 +15,16 @@
   const MAX_EARLY_OPS = 100;
   const READ_IDS_STORAGE_KEY = 'tco-read-post-ids';
 
+  const CANONICAL_FEED_KEYS = new Set(['for_you', 'following', 'liked', 'saved', 'search', 'profile']);
+
   function normalizeFeedKey(key) {
-    const k = String(key || '').trim();
-    if (!k || k === 'for_you') return 'home';
+    const k = String(key || '').trim().toLowerCase();
+    if (!k || k === 'home' || k === 'for_you' || k === 'foryou') return 'for_you';
     return k;
   }
 
   function feedKeyToBucket(key) {
-    const k = String(key || '').trim();
-    if (!k || k === 'home') return 'for_you';
-    return k;
+    return normalizeFeedKey(key);
   }
 
   let activeStore = null;
@@ -118,12 +118,12 @@
       this.collections = {
         feedIds: [],
         feedsByKey: {
-          home: [],
+          for_you: [],
           following: [],
-          search: [],
-          profile: [],
           liked: [],
-          saved: []
+          saved: [],
+          search: [],
+          profile: []
         },
         repliesByPostId: Object.create(null),
         replyPageInfoByPostId: Object.create(null),
@@ -143,6 +143,7 @@
         loadingReplyStartedAt: 0,
         readingOverlay: null,
         activeFolder: 'for_you',
+        activeFeedKey: 'for_you',
         readPostIds: this.readIds,
         unlockedMediaKeys: this.unlockedMediaKeys
       };
@@ -252,6 +253,31 @@
 
     get folder() { return this.ui.activeFolder; }
     set folder(v) { this.ui.activeFolder = v || 'for_you'; }
+
+    getActiveFeedKey() {
+      return normalizeFeedKey(this.ui.activeFeedKey || this.activeFeedKind || 'for_you');
+    }
+
+    setActiveFeedKey(feedKey, { silent = false } = {}) {
+      const nextKey = normalizeFeedKey(feedKey);
+      if (!Array.isArray(this.collections.feedsByKey[nextKey])) {
+        this.collections.feedsByKey[nextKey] = [];
+      }
+      this.ui.activeFeedKey = nextKey;
+      this.activeFeedKind = nextKey;
+      const nextIds = this.collections.feedsByKey[nextKey];
+      this.collections.feedIds = nextIds.slice();
+      if (this.ui.selectedId && !nextIds.includes(this.ui.selectedId)) {
+        this.ui.selectedId = null;
+        this.ui.hasUserSelectedPost = false;
+        this.detailPost = null;
+        this.detailReplies = [];
+      }
+      if (!silent) {
+        this.notifySlices(['feed', 'reading']);
+      }
+      return nextKey;
+    }
 
     applyConfig(patch) {
       this.config = { ...this.config, ...(patch || {}) };
@@ -654,7 +680,7 @@
     }
 
     commitFeed(orderedIds, { append = false, feedKind = null, silent = false } = {}) {
-      const rawKey = feedKind || this.activeFeedKind || 'for_you';
+      const rawKey = feedKind || this.getActiveFeedKey();
       const normKey = normalizeFeedKey(rawKey);
       const bucketKind = feedKeyToBucket(normKey);
       if (!Array.isArray(this.collections.feedsByKey[normKey])) {
@@ -697,7 +723,7 @@
       if (Object.prototype.hasOwnProperty.call(this.feeds, bucketKind)) {
         this.feeds[bucketKind] = nextList.slice();
       }
-      if (normKey === normalizeFeedKey(this.activeFeedKind) || !this.collections.feedIds.length) {
+      if (normKey === this.getActiveFeedKey()) {
         this.collections.feedIds = nextList.slice();
       }
       if (!silent && changed) {
@@ -1181,18 +1207,14 @@
     }
 
     getFeedPosts(feedKey = null) {
-      const normKey = feedKey ? normalizeFeedKey(feedKey) : normalizeFeedKey(this.activeFeedKind);
-      const bucketKey = feedKeyToBucket(normKey);
-      const ids =
-        (Array.isArray(this.collections.feedsByKey[normKey]) && this.collections.feedsByKey[normKey].length
-          ? this.collections.feedsByKey[normKey]
-          : null) ||
-        (Object.prototype.hasOwnProperty.call(this.feeds, bucketKey) && this.feeds[bucketKey].length
-          ? this.feeds[bucketKey]
-          : null) ||
-        this.collections.feedIds ||
-        [];
-      return ids.map((id) => this.getPost(id)).filter(Boolean);
+      const normKey = feedKey ? normalizeFeedKey(feedKey) : this.getActiveFeedKey();
+      const ids = Array.isArray(this.collections.feedsByKey[normKey])
+        ? this.collections.feedsByKey[normKey]
+        : [];
+      return ids
+        .filter((id) => !this.knownReplyIds.has(id))
+        .map((id) => this.getPost(id))
+        .filter(Boolean);
     }
 
     getReplies(parentId) {
@@ -1227,12 +1249,16 @@
     }
 
     getFolderFeedIds(folderId) {
+      const rawFolder = String(folderId || '').trim().toLowerCase();
       const normKey = normalizeFeedKey(folderId);
-      if (folderId !== '__all__' && Array.isArray(this.collections.feedsByKey[normKey]) && (folderId === 'for_you' || Object.prototype.hasOwnProperty.call(this.collections.feedsByKey, normKey))) {
-        return this.collections.feedsByKey[normKey].filter((id) => !this.knownReplyIds.has(id) && Boolean(this.entities.posts[id] || this.postsById.has(id)));
-      }
-      if (Object.prototype.hasOwnProperty.call(this.feeds, folderId)) {
-        return this.feeds[folderId].slice();
+      if (
+        folderId &&
+        folderId !== '__all__' &&
+        CANONICAL_FEED_KEYS.has(normKey) &&
+        (rawFolder === 'home' || rawFolder === 'foryou' || CANONICAL_FEED_KEYS.has(rawFolder))
+      ) {
+        const bucket = Array.isArray(this.collections.feedsByKey[normKey]) ? this.collections.feedsByKey[normKey] : [];
+        return bucket.filter((id) => !this.knownReplyIds.has(id) && Boolean(this.entities.posts[id] || this.postsById.has(id)));
       }
       const seen = new Set();
       const combined = [];
@@ -1363,7 +1389,10 @@
     }
   }
 
+  Store.normalizeFeedKey = normalizeFeedKey;
   Store.getActive = () => activeStore;
+  Store.getActiveFeedKey = () => (activeStore ? activeStore.getActiveFeedKey() : 'for_you');
+  Store.setActiveFeedKey = (feedKey, opts) => (activeStore ? activeStore.setActiveFeedKey(feedKey, opts) : 'for_you');
   Store.getPost = (id) => (activeStore ? activeStore.getPost(id) : null);
   Store.getFeedPosts = (feedKey) => (activeStore ? activeStore.getFeedPosts(feedKey) : []);
   Store.ingestBatch = (batch, opts) => (

@@ -19,8 +19,19 @@
   const FEED_KINDS = new Set(['for_you', 'following', 'liked', 'saved']);
   const MAX_API_DETAIL_CACHE = 100;
   const API_DETAIL_TTL_MS = 60000;
+  const PENDING_FEED_TTL_MS = 4000;
   const escapeRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+  function normalizeFeedKey(key) {
+    if (typeof TCO.Store?.normalizeFeedKey === 'function') {
+      return TCO.Store.normalizeFeedKey(key);
+    }
+    const k = String(key || '').trim().toLowerCase();
+    if (!k || k === 'home' || k === 'for_you' || k === 'foryou') return 'for_you';
+    return k;
+  }
+
+  let pendingFeedTarget = null;
   const apiDetailRepliesCache = new Map();
   const apiMediaPkByCode = new Map();
   const apiCodeByMediaPk = new Map();
@@ -269,7 +280,10 @@
       };
     }
 
-    const posts = store?.getFeedPosts?.(feedKind) || [];
+    const targetFeedKind = FEED_KINDS.has(feedKind)
+      ? feedKind
+      : (store?.getActiveFeedKey?.() || 'for_you');
+    const posts = store?.getFeedPosts?.(targetFeedKind) || [];
     return {
       schemaVersion: TCO.Schema.SCHEMA_VERSION,
       pageType: 'feed',
@@ -889,12 +903,21 @@
     if (payload && typeof payload === 'object' && TCO.RelayParser?.normalizeRelayPayload) {
       const detailId = getPostDetailId() || '';
       const isSearchPage = /^\/search(\/|$)/i.test(location.pathname);
-      const batch = TCO.RelayParser.normalizeRelayPayload(payload, meta, {
+      const freshPendingKey = pendingFeedTarget && (Date.now() - pendingFeedTarget.ts <= PENDING_FEED_TTL_MS)
+        ? pendingFeedTarget.key
+        : '';
+      const hasExplicitTabName = /Liked|Saved|Following|Search|ForYou|Profile|UserPosts/i.test(fname);
+      const opts = {
         focalPostId: detailId,
-        source: 'relay'
-      });
+        source: 'relay',
+        pathname: location.pathname
+      };
+      if (freshPendingKey && !hasExplicitTabName) {
+        opts.feedKey = freshPendingKey;
+      }
+      const batch = TCO.RelayParser.normalizeRelayPayload(payload, meta, opts);
       ingestParsedBatch(batch, {
-        commitFeed: isOnHomeFeed() || isSearchPage,
+        commitFeed: isOnHomeFeed() || isSearchPage || Boolean(freshPendingKey),
         detailId
       });
     }
@@ -1071,18 +1094,24 @@
   }
 
   function navigateFeed(kind) {
-    const route = FEED_ROUTES[kind];
+    const targetKind = normalizeFeedKey(kind);
+    const route = FEED_ROUTES[targetKind];
     if (!route) return false;
+
+    pendingFeedTarget = { key: targetKind, ts: Date.now() };
 
     const visibleAnchors = Array.from(document.querySelectorAll('a[href]')).filter((a) => {
       if (!isVisibleControl(a)) return false;
+      if (a.closest('[data-pressable-container="true"], [role="dialog"], [aria-hidden="true"]')) return false;
       const p = extractAnchorPath(a);
       return Boolean(p) && route.pathPat.test(p);
     });
 
+    const inNav = (a) => Boolean(a.closest('nav, [role="navigation"], [role="tablist"], header'));
     const bestAnchor =
+      visibleAnchors.find((a) => inNav(a) && matchesLabel(a, route.labelPat)) ||
       visibleAnchors.find((a) => matchesLabel(a, route.labelPat)) ||
-      visibleAnchors.find((a) => Boolean(a.closest('nav, [role="navigation"], [role="tablist"]'))) ||
+      visibleAnchors.find(inNav) ||
       visibleAnchors[0] ||
       null;
 
@@ -1094,7 +1123,7 @@
     const tabPick = Array.from(document.querySelectorAll('[role="tab"], [role="link"], [role="menuitem"]'))
       .find((el) => {
         if (!isVisibleControl(el)) return false;
-        if (el.closest('[data-pressable-container="true"]')) return false;
+        if (el.closest('[data-pressable-container="true"], [role="dialog"], [aria-hidden="true"]')) return false;
         return matchesLabel(el, route.labelPat);
       }) || null;
 
@@ -1104,7 +1133,7 @@
     }
 
     if (/^https?:$/i.test(location.protocol)) {
-      if (normalizePath(location.pathname) !== normalizePath(route.path) && getPageFeedKind() !== kind) {
+      if (normalizePath(location.pathname) !== normalizePath(route.path) && getPageFeedKind() !== targetKind) {
         location.href = route.path;
         return true;
       }
