@@ -1661,16 +1661,62 @@
           if (!hasReplies) scheduleReplyRetries();
           return;
         }
-        store.repliesById.delete(id);
-        clearDetailCache(true);
-        store.loadingReplyId = id;
-        store.loadingReplyStartedAt = Date.now();
-        store.openedDetailFromFeed = true;
-        keepScroll(() => {
-          renderParts(ctx, ['reading']);
-          TCO.Extractor?.openPostDetail?.(post);
-        });
-        scheduleReplyRetries();
+
+        const fallbackToSpaDetail = () => {
+          store.repliesById.delete(id);
+          clearDetailCache(true);
+          store.loadingReplyId = id;
+          store.loadingReplyStartedAt = Date.now();
+          store.openedDetailFromFeed = true;
+          keepScroll(() => {
+            renderParts(ctx, ['reading']);
+            TCO.Extractor?.openPostDetail?.(post);
+          });
+          scheduleReplyRetries();
+        };
+
+        if (typeof TCO.Extractor?.fetchPostDetailReplies === 'function') {
+          store.loadingReplyId = id;
+          store.loadingReplyStartedAt = Date.now();
+          keepScroll(() => {
+            renderParts(ctx, ['reading']);
+          });
+          TCO.Extractor.fetchPostDetailReplies(post, { refresh: !store.repliesById.has(id) })
+            .then((res) => {
+              if (!store.repliesOpenIds.has(id) || (store.selectedId && store.selectedId !== id)) return;
+              if (res && res.ok) {
+                const rawReplies = (res.replies || []).map((r) => applyOptimisticLike(r));
+                store.registerReplyIds?.(rawReplies.map((r) => r.id));
+                if (res.mainPost && !store.knownReplyIds?.has(id)) {
+                  const prev = store.postsById.get(id);
+                  if (prev) {
+                    const mergedMain = applyOptimisticLike(TCO.Schema.preserveVideoPosters(prev, res.mainPost));
+                    store.postsById.set(id, mergedMain);
+                  }
+                }
+                const merged = store.mergeDetailReplies(id, rawReplies);
+                store.repliesById.set(id, merged.replies);
+                store.detailReplies = merged.replies;
+                if (store.loadingReplyId === id) {
+                  store.loadingReplyId = null;
+                  store.loadingReplyStartedAt = 0;
+                }
+                keepScroll(() => {
+                  renderParts(ctx, ['reading', 'status']);
+                });
+                return;
+              }
+              fallbackToSpaDetail();
+            })
+            .catch(() => {
+              if (store.repliesOpenIds.has(id) && (!store.selectedId || store.selectedId === id)) {
+                fallbackToSpaDetail();
+              }
+            });
+          return;
+        }
+
+        fallbackToSpaDetail();
       },
 
       'expand-sub'(ctx, el) {

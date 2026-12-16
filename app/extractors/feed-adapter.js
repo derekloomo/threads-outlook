@@ -32,11 +32,17 @@
   const SIDEBAR_CACHE_TTL_MS = 2500;
   const BACK_TRANSITION_GRACE_MS = 1200;
   const MAX_DETAIL_REPLY_IDS = 500;
+  const MAX_API_POST_CACHE = 800;
+  const MAX_API_DETAIL_CACHE = 100;
+  const API_DETAIL_TTL_MS = 60000;
   const STRICT_POST_PATH_RE = /\/@([^/]+)\/post\/([A-Za-z0-9_-]+)\/?(?:$|\?)/;
   const POST_SUBROUTE_RE = /\/(activity|likes|reposts|quotes)(?:\/|$|\?)/i;
   const FOLLOWER_CARD_RE = /(?:\b[\d,.]+\s*[KMB]?\s*followers?\b|位粉絲)/i;
   const escapeRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const parsedPostCache = new WeakMap();
+  const apiPostCache = new Map();
+  const apiDetailRepliesCache = new Map();
+  const apiFetchInFlight = new Map();
   let lastDetailId = '';
   let lastDetailLeftAt = 0;
   const seenDetailReplyIds = new Set();
@@ -1130,8 +1136,8 @@
         pageType: 'detail',
         feedKind,
         detailId,
-        mainPost,
-        replies: replyEntries.map((e) => e.post),
+        mainPost: mergeApiPostMeta(mainPost),
+        replies: replyEntries.map((e) => mergeApiPostMeta(e.post)),
         sidebar: sidebar.data
       };
     }
@@ -1162,9 +1168,382 @@
       schemaVersion: TCO.Schema.SCHEMA_VERSION,
       pageType: 'feed',
       feedKind,
-      posts: entries.map((e) => e.post).filter((p) => Boolean(p.postHref)),
+      posts: entries.map((e) => e.post).filter((p) => Boolean(p.postHref)).map(mergeApiPostMeta),
       sidebar: sidebar.data
     };
+  }
+
+  // ---- Relay JSON Ingestion & Direct Detail Fetch ----
+  function setBoundedMap(map, key, val, limit) {
+    if (!key) return;
+    if (map.has(key)) map.delete(key);
+    map.set(key, val);
+    while (map.size > limit) {
+      const oldest = map.keys().next();
+      if (oldest.done) break;
+      map.delete(oldest.value);
+    }
+  }
+
+  function formatApiCount(n) {
+    const num = Number(n);
+    if (!Number.isFinite(num) || num <= 0) return '';
+    if (num < 10000) return String(Math.round(num));
+    if (num < 1000000) return `${(num / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+    return `${(num / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+  }
+
+  function extractMediaFromRelayPost(rawPost) {
+    const items = Array.isArray(rawPost?.carousel_media) && rawPost.carousel_media.length
+      ? rawPost.carousel_media
+      : [rawPost];
+    const media = [];
+    const seen = new Set();
+
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      if (Array.isArray(item.video_versions) && item.video_versions.length) {
+        const vidUrl = item.video_versions[0]?.url || '';
+        const poster = item.image_versions2?.candidates?.[0]?.url || '';
+        const key = vidUrl || poster;
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          media.push({
+            type: 'video',
+            url: vidUrl,
+            poster,
+            liveKey: '',
+            isLiveStream: !vidUrl,
+            alt: item.accessibility_caption || rawPost.accessibility_caption || ''
+          });
+        }
+        continue;
+      }
+      const candidates = item.image_versions2?.candidates;
+      if (Array.isArray(candidates) && candidates.length) {
+        const imgUrl = candidates[0]?.url || '';
+        if (imgUrl && !seen.has(imgUrl)) {
+          seen.add(imgUrl);
+          media.push({
+            type: 'image',
+            url: imgUrl,
+            alt: item.accessibility_caption || rawPost.accessibility_caption || ''
+          });
+        }
+      }
+    }
+    return media;
+  }
+
+  function extractTextFromRelayPost(rawPost) {
+    const cap = rawPost?.caption?.text;
+    if (typeof cap === 'string' && cap.trim()) return cap.trim();
+    const frags = rawPost?.text_post_app_info?.text_fragments?.fragments;
+    if (Array.isArray(frags) && frags.length) {
+      return frags
+        .map((f) => f?.plaintext || f?.text_fragment?.plaintext || '')
+        .join('')
+        .trim();
+    }
+    return '';
+  }
+
+  function extractLinkCardsFromRelayPost(rawPost) {
+    const linkAtt = rawPost?.text_post_app_info?.link_preview_attachment;
+    if (!linkAtt || typeof linkAtt !== 'object' || !linkAtt.url) return [];
+    const parsed = U.safeParseUrl(linkAtt.url, location.origin);
+    return [{
+      url: linkAtt.url,
+      domain: linkAtt.display_url || parsed?.hostname?.replace(/^www\./, '') || '',
+      title: linkAtt.title || '',
+      subtitle: '',
+      thumb: linkAtt.image_url || ''
+    }];
+  }
+
+  function relayPostToRecord(rawPost, depth = 0) {
+    if (!rawPost || typeof rawPost !== 'object') return null;
+    const code = typeof rawPost.code === 'string' ? rawPost.code.trim() : '';
+    if (!code || !/^[A-Za-z0-9_-]+$/.test(code)) return null;
+    const takenAt = Number(rawPost.taken_at);
+    if (!Number.isFinite(takenAt) || takenAt <= 1000000000) return null;
+    const username = typeof rawPost.user?.username === 'string' ? rawPost.user.username.trim() : '';
+    if (!username) return null;
+
+    const origin = /^https?:$/i.test(location.protocol) ? location.origin : 'https://www.threads.com';
+    const postHref = `/@${username}/post/${code}`;
+    const url = `${origin}${postHref}`;
+    const appInfo = rawPost.text_post_app_info || {};
+    const quotedRaw = depth < 1 ? (appInfo.share_info?.quoted_post || rawPost.quoted_post) : null;
+    const quotedPost = quotedRaw ? relayPostToRecord(quotedRaw, depth + 1) : null;
+
+    return TCO.Schema.createPostRecord({
+      id: code,
+      username,
+      avatarUrl: rawPost.user?.profile_pic_url || '',
+      topicTag: appInfo.related_tags?.tag_name || '',
+      url,
+      postHref,
+      timestamp: takenAt * 1000,
+      rawTime: '',
+      text: extractTextFromRelayPost(rawPost),
+      media: extractMediaFromRelayPost(rawPost),
+      linkCards: extractLinkCardsFromRelayPost(rawPost),
+      quotedPost,
+      likesLabel: formatApiCount(rawPost.like_count),
+      repliesLabel: formatApiCount(appInfo.direct_reply_count),
+      repostsLabel: formatApiCount(appInfo.repost_count),
+      isLiked: Boolean(rawPost.has_liked)
+    });
+  }
+
+  function ingestRelayJson(payload, focalPostId = '') {
+    if (!payload || typeof payload !== 'object') return 0;
+    const stack = [payload];
+    const visited = new WeakSet();
+    const chains = [];
+    const replyChains = [];
+    let containingChain = null;
+    let totalCached = 0;
+    let steps = 0;
+    const MAX_NODES = 40000;
+
+    const parseThreadItems = (arr) => {
+      const recs = [];
+      for (const item of arr) {
+        const rec = relayPostToRecord(item?.post || item);
+        if (rec) {
+          setBoundedMap(apiPostCache, rec.id, rec, MAX_API_POST_CACHE);
+          recs.push(rec);
+          totalCached++;
+        }
+      }
+      return recs;
+    };
+
+    while (stack.length && steps < MAX_NODES) {
+      steps++;
+      const cur = stack.pop();
+      if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
+      visited.add(cur);
+
+      if (Array.isArray(cur)) {
+        for (let i = cur.length - 1; i >= 0; i--) {
+          if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
+        }
+        continue;
+      }
+
+      if (Array.isArray(cur.thread_items) && cur.thread_items.length) {
+        const recs = parseThreadItems(cur.thread_items);
+        if (recs.length) chains.push(recs);
+      }
+
+      if (cur.containing_thread && Array.isArray(cur.containing_thread.thread_items)) {
+        const recs = parseThreadItems(cur.containing_thread.thread_items);
+        if (recs.length) containingChain = recs;
+      }
+
+      if (Array.isArray(cur.reply_threads) && cur.reply_threads.length) {
+        for (const rt of cur.reply_threads) {
+          if (Array.isArray(rt?.thread_items) && rt.thread_items.length) {
+            const recs = parseThreadItems(rt.thread_items);
+            if (recs.length) replyChains.push(recs);
+          }
+        }
+      }
+
+      if (cur.post && typeof cur.post === 'object') {
+        const rec = relayPostToRecord(cur.post);
+        if (rec) {
+          setBoundedMap(apiPostCache, rec.id, rec, MAX_API_POST_CACHE);
+          totalCached++;
+        }
+      } else if (typeof cur.code === 'string' && typeof cur.taken_at === 'number' && cur.user) {
+        const rec = relayPostToRecord(cur);
+        if (rec) {
+          setBoundedMap(apiPostCache, rec.id, rec, MAX_API_POST_CACHE);
+          totalCached++;
+        }
+      }
+
+      for (const val of Object.values(cur)) {
+        if (val && typeof val === 'object' && !visited.has(val)) {
+          stack.push(val);
+        }
+      }
+    }
+
+    const focalRec = (focalPostId && apiPostCache.get(focalPostId)) ||
+      (containingChain ? containingChain[containingChain.length - 1] : null);
+    const detailId = focalPostId || focalRec?.id || '';
+
+    if (detailId && (replyChains.length > 0 || containingChain || (focalPostId && chains.length > 0))) {
+      const mainPost = apiPostCache.get(detailId) || focalRec || null;
+      const opAuthor = mainPost?.author?.username || '';
+      const targetChains = replyChains.length > 0
+        ? replyChains
+        : (focalPostId ? chains.filter((ch) => ch[0]?.id !== detailId && !ch.some((r) => r.id === detailId)) : []);
+
+      const seenIds = new Set([detailId]);
+      if (containingChain) {
+        for (const c of containingChain) seenIds.add(c.id);
+      }
+
+      const replies = [];
+      for (const chain of targetChains) {
+        const rootAuthor = chain[0]?.author?.username || '';
+        for (let i = 0; i < chain.length; i++) {
+          const item = chain[i];
+          if (!item?.id || seenIds.has(item.id)) continue;
+          seenIds.add(item.id);
+          const isOp = Boolean(opAuthor && item.author?.username === opAuthor);
+          replies.push(TCO.Schema.withThreadMeta(item, {
+            isOp,
+            depth: i === 0 ? 0 : 1,
+            parentAuthor: i === 0 ? '' : rootAuthor
+          }));
+        }
+      }
+
+      if (mainPost || replies.length > 0) {
+        const prev = apiDetailRepliesCache.get(detailId);
+        if (replies.length > 0 || !prev || prev.replies.length === 0) {
+          setBoundedMap(apiDetailRepliesCache, detailId, {
+            mainPost,
+            replies,
+            fetchedAt: Date.now()
+          }, MAX_API_DETAIL_CACHE);
+        }
+      }
+    }
+
+    return totalCached;
+  }
+
+  function mergeApiPostMeta(post) {
+    if (!post?.id) return post;
+    const api = apiPostCache.get(post.id);
+    if (!api) return post;
+
+    const timestamp = api.timestamp > 0 ? api.timestamp : post.timestamp;
+    const avatarUrl = post.author?.avatarUrl || api.author?.avatarUrl || '';
+    const text = post.content?.text || api.content?.text || '';
+    const media = (post.content?.media?.length) ? post.content.media : (api.content?.media || []);
+    const likesLabel = post.metrics?.likesLabel || api.metrics?.likesLabel || '';
+    const repliesLabel = post.metrics?.repliesLabel || api.metrics?.repliesLabel || '';
+    const repostsLabel = post.metrics?.repostsLabel || api.metrics?.repostsLabel || '';
+    const likes = post.metrics?.likes || api.metrics?.likes || 0;
+    const replies = post.metrics?.replies || api.metrics?.replies || 0;
+    const reposts = post.metrics?.reposts || api.metrics?.reposts || 0;
+
+    return {
+      ...post,
+      timestamp,
+      author: {
+        ...post.author,
+        avatarUrl
+      },
+      content: {
+        ...post.content,
+        text,
+        media
+      },
+      metrics: {
+        ...post.metrics,
+        likesLabel,
+        repliesLabel,
+        repostsLabel,
+        likes,
+        replies,
+        reposts
+      },
+      hasMedia: media.length > 0
+    };
+  }
+
+  function extractSjsScriptsFromHtml(html) {
+    const texts = [];
+    if (!html || typeof html !== 'string') return texts;
+    if (typeof DOMParser === 'function') {
+      try {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const scripts = doc.querySelectorAll('script[type="application/json"][data-sjs]');
+        for (const s of scripts) {
+          if (s.textContent) texts.push(s.textContent);
+        }
+        if (texts.length) return texts;
+      } catch (_) {}
+    }
+    const re = /<script\b[^>]*type=["']application\/json["'][^>]*data-sjs[^>]*>([\s\S]*?)<\/script>/gi;
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      if (m[1]) texts.push(m[1]);
+    }
+    return texts;
+  }
+
+  function fetchPostDetailReplies(post, opts = {}) {
+    const id = post?.id;
+    if (!id) return Promise.resolve({ ok: false, reason: 'missing-id' });
+
+    const cached = apiDetailRepliesCache.get(id);
+    if (!opts.refresh && cached && cached.replies.length > 0 && (Date.now() - cached.fetchedAt) < API_DETAIL_TTL_MS) {
+      return Promise.resolve({ ok: true, mainPost: cached.mainPost, replies: cached.replies, fromCache: true });
+    }
+
+    if (apiFetchInFlight.has(id)) {
+      return apiFetchInFlight.get(id);
+    }
+
+    const postUrl = buildCleanPostUrl(post.url, post.author?.username, id);
+    if (!postUrl || typeof fetch !== 'function') {
+      return Promise.resolve({ ok: false, reason: 'unavailable' });
+    }
+
+    const task = fetch(postUrl, { credentials: 'include' })
+      .then((resp) => {
+        if (!resp || !resp.ok) return { ok: false, reason: `http-${resp?.status || 0}` };
+        return resp.text().then((html) => {
+          const blocks = extractSjsScriptsFromHtml(html);
+          let parsedCount = 0;
+          for (const raw of blocks) {
+            if (!raw || (!raw.includes('"thread_items"') && !raw.includes('"taken_at"'))) continue;
+            try {
+              const json = JSON.parse(raw);
+              parsedCount += ingestRelayJson(json, id);
+            } catch (_) {}
+          }
+          const hit = apiDetailRepliesCache.get(id);
+          if (hit && (hit.mainPost || hit.replies.length > 0)) {
+            return { ok: true, mainPost: hit.mainPost, replies: hit.replies };
+          }
+          return { ok: false, reason: parsedCount ? 'no-replies' : 'no-thread-items' };
+        });
+      })
+      .catch((err) => {
+        console.warn('[TCO] fetchPostDetailReplies failed:', err);
+        return { ok: false, reason: 'fetch-error' };
+      })
+      .finally(() => {
+        apiFetchInFlight.delete(id);
+      });
+
+    apiFetchInFlight.set(id, task);
+    return task;
+  }
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('message', (event) => {
+      if (event.source !== window || event.data?.source !== 'tco-net-tap') return;
+      if (event.data.payload) {
+        try {
+          ingestRelayJson(event.data.payload);
+        } catch (err) {
+          console.warn('[TCO] ingestRelayJson error:', err);
+        }
+      }
+    });
   }
 
   // ---- Action Drivers ----
@@ -1772,6 +2151,7 @@
     topLevelPostNodes,
     readFeedOrDetailSnapshot,
     triggerPostAction,
+    fetchPostDetailReplies,
     openPostDetail,
     navigateFeed,
     navigateHome,
