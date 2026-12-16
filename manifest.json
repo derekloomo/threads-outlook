@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Threads Classic Outlook",
   "short_name": "Threads Outlook",
-  "version": "1.4.0.2",
-  "version_name": "1.4.0-dev.2 (1216-1510)",
+  "version": "1.4.0.3",
+  "version_name": "1.4.0-dev.3 (1216-1514)",
   "description": "Transforms Threads into a Classic Microsoft 365 Desktop Outlook (Win11 Fluent Light) workspace with Direct Messages and bilingual UI.",
   "icons": {
     "16": "assets/icon-16.png",

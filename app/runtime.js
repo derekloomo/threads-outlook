@@ -186,7 +186,15 @@
         lastPathname = nextPath;
         if (pathnameChanged) {
           const pageKind = TCO.Extractor?.getPageFeedKind?.() || '';
-          if (['for_you', 'following', 'liked', 'saved'].includes(pageKind) && view?.store) {
+          const pending = TCO.FeedAdapter?.getPendingFeedTarget?.() || null;
+          if (pending && pending.key === pageKind) {
+            TCO.FeedAdapter?.clearPendingFeedTarget?.(pageKind);
+          }
+          if (
+            ['for_you', 'following', 'liked', 'saved'].includes(pageKind) &&
+            view?.store &&
+            (!pending || pending.key === pageKind)
+          ) {
             if (
               view.store.rail === 'mail' &&
               (['for_you', 'following', 'liked', 'saved'].includes(view.store.folder) || view.store.folder === 'dm')

@@ -284,7 +284,7 @@
         this.detailReplies = [];
       }
       if (!silent) {
-        this.notifySlices(['feed', 'reading']);
+        this.notifySlices(['feed', 'reading'], { immediate: true });
       }
       return nextKey;
     }
@@ -332,7 +332,7 @@
       }
     }
 
-    notifySlices(slices) {
+    notifySlices(slices, { immediate = false } = {}) {
       const list = Array.isArray(slices) ? slices : [slices];
       let added = false;
       for (const s of list) {
@@ -342,13 +342,17 @@
         }
       }
       if (!added) return;
-      if (canUseRaf()) {
-        if (this._rafFlushId === null) {
-          this._rafFlushId = requestAnimationFrame(() => this.flushPendingSlices());
+      if (immediate || !canUseRaf()) {
+        if (this._rafFlushId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(this._rafFlushId);
+          this._rafFlushId = null;
         }
+        this.flushPendingSlices();
         return;
       }
-      this.flushPendingSlices();
+      if (this._rafFlushId === null) {
+        this._rafFlushId = requestAnimationFrame(() => this.flushPendingSlices());
+      }
     }
 
     applyPendingLikeToPost(post) {

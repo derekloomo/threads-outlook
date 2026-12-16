@@ -33,6 +33,22 @@
 
   let pendingFeedTarget = null;
   let navSeq = 0;
+
+  function getPendingFeedTarget() {
+    if (!pendingFeedTarget) return null;
+    if (Date.now() - pendingFeedTarget.ts > PENDING_FEED_TTL_MS) {
+      pendingFeedTarget = null;
+      return null;
+    }
+    return { key: pendingFeedTarget.key, ts: pendingFeedTarget.ts };
+  }
+
+  function clearPendingFeedTarget(key = '') {
+    if (!pendingFeedTarget) return;
+    if (!key || normalizeFeedKey(key) === pendingFeedTarget.key) {
+      pendingFeedTarget = null;
+    }
+  }
   const apiDetailRepliesCache = new Map();
   const apiMediaPkByCode = new Map();
   const apiCodeByMediaPk = new Map();
@@ -924,12 +940,35 @@
     }
   }
 
+  function parseFallbackTapPayloads(data) {
+    if (!data || typeof data !== 'object') return [];
+    if (data.payload && typeof data.payload === 'object') return [data.payload];
+    if (typeof data.rawText !== 'string' || !data.rawText) return [];
+    const stripForLoop = (s) => String(s || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
+    const cleaned = stripForLoop(data.rawText);
+    if (!cleaned) return [];
+    try {
+      const one = JSON.parse(cleaned);
+      if (one && typeof one === 'object') return [one];
+    } catch (_) {}
+    const out = [];
+    for (const line of cleaned.split(/\r?\n/)) {
+      const part = stripForLoop(line);
+      if (!part) continue;
+      try {
+        const obj = JSON.parse(part);
+        if (obj && typeof obj === 'object') out.push(obj);
+      } catch (_) {}
+    }
+    return out;
+  }
+
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('message', (event) => {
       if (event.source !== window || event.data?.source !== 'tco-net-tap') return;
       const payloads = TCO.RelayParser?.parseTapMessagePayloads
         ? TCO.RelayParser.parseTapMessagePayloads(event.data)
-        : (event.data.payload ? [event.data.payload] : []);
+        : parseFallbackTapPayloads(event.data);
       for (const payload of payloads) {
         try {
           handleRelayTapMessage({ payload, meta: event.data.meta || null });
@@ -1660,6 +1699,8 @@
     fetchMorePostReplies,
     openPostDetail,
     navigateFeed,
+    getPendingFeedTarget,
+    clearPendingFeedTarget,
     navigateHome,
     navigateBack,
     scrollFeedDown,

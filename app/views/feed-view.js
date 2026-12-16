@@ -11,6 +11,8 @@
   let lastRenderedReadingSig = '';
   const replyRenderCache = new Map();
   let lastRenderedId = null;
+  let lastRenderedFeedKey = '';
+  let lastRenderedPostIds = [];
   let lastScrollPull = 0;
   let readDelayTimer = null;
 
@@ -19,13 +21,31 @@
     readDelayTimer = null;
   }
 
+  function resolveFeedRenderKey(store) {
+    if (!store) return 'for_you';
+    if (store.rail === 'todo') return 'todo';
+    if (FEED_KINDS.has(store.folder)) {
+      return store.getActiveFeedKey?.() || store.folder;
+    }
+    return store.folder || 'for_you';
+  }
+
   function patchRowInPlace(ctx, postId) {
     if (!ctx?.root || !postId) return false;
     const store = ctx.store;
+    const activeKey = resolveFeedRenderKey(store);
+    if (!lastRenderedFeedKey || activeKey !== lastRenderedFeedKey) return false;
     const scroll = ctx.root.querySelector('#tco-list-scroll');
     if (!scroll) return false;
     const desc = TCO.Nav?.getFolder?.(store.folder);
     if (store.unreadOnly || store.filterMode === 'unread' || (desc?.showInboxTabs && store.inboxTab === 'other')) {
+      return false;
+    }
+    const visible = TCO.Nav?.getVisiblePosts?.(store, activeKey) || [];
+    if (
+      visible.length !== lastRenderedPostIds.length ||
+      visible.some((item, idx) => item.id !== lastRenderedPostIds[idx])
+    ) {
       return false;
     }
     const sid = String(postId);
@@ -51,6 +71,7 @@
     if (prevEl) {
       prevEl.textContent = TCO.derivePreview(p, store.lang());
     }
+    row.__tcoHtml = null;
     return true;
   }
 
@@ -692,8 +713,19 @@
     const ls = tr.list;
     const esc = TCO.escapeHtml;
     const allowLoadMore = opts.allowLoadMore !== false;
+    const activeKey = opts.feedKey || resolveFeedRenderKey(store);
+    const nextIds = posts.map((p) => p.id);
+    const feedSwitched = activeKey !== lastRenderedFeedKey;
+
+    if (feedSwitched) {
+      scroll.__tcoHtml = null;
+      scroll.innerHTML = '';
+      scroll.scrollTop = 0;
+    }
 
     if (!posts.length) {
+      lastRenderedFeedKey = activeKey;
+      lastRenderedPostIds = [];
       const emptyText = store.loadingMore
         ? ls.syncingMore
         : (store.postsById.size === 0 ? ls.emptyInitial : ls.emptyFolder);
@@ -782,6 +814,8 @@
       });
     }
 
+    lastRenderedFeedKey = activeKey;
+    lastRenderedPostIds = nextIds;
     TCO.Dom.patchKeyedChildren(scroll, blocks);
   }
 

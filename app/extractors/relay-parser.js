@@ -1155,7 +1155,8 @@
     if (data.payload && typeof data.payload === 'object') {
       out.push(data.payload);
     } else if (typeof data.rawText === 'string' && data.rawText) {
-      const cleaned = data.rawText.replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
+      const stripForLoop = (s) => String(s || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
+      const cleaned = stripForLoop(data.rawText);
       if (cleaned) {
         let parsedWhole = false;
         try {
@@ -1168,7 +1169,7 @@
         if (!parsedWhole) {
           const lines = cleaned.split(/\r?\n/);
           for (const line of lines) {
-            const part = line.trim();
+            const part = stripForLoop(line);
             if (!part) continue;
             try {
               const parsedLine = JSON.parse(part);

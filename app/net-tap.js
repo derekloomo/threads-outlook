@@ -18,6 +18,8 @@
   function hasInterestingToken(text) {
     return (
       text.includes('"thread_items"') ||
+      text.includes('"edges"') ||
+      text.includes('"media"') ||
       text.includes('"taken_at"') ||
       text.includes('"direct_v2"') ||
       text.includes('"thread_v2_id"') ||
@@ -28,6 +30,12 @@
       text.includes('"text_post_app_info"') ||
       text.includes('"quoted_post"') ||
       text.includes('"xdt_create_reply"') ||
+      text.includes('xdt_') ||
+      text.includes('Following') ||
+      text.includes('Liked') ||
+      text.includes('Saved') ||
+      text.includes('ForYou') ||
+      text.includes('Timeline') ||
       text.includes('BarcelonaMessages') ||
       text.includes('slide_mailbox') ||
       text.includes('SlideThread') ||

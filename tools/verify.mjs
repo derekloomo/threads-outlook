@@ -1283,6 +1283,83 @@ function runOfflineFixtureTests(tco, errors) {
     'liked bucket mismatch after navigateFeed simulation'
   );
 
+  // 13. NDJSON multi-line rawText with for(;;); prefix + rapid setActiveFeedKey & ingestBatch isolation
+  casesRun++;
+  const ndjsonStore = new tco.Store(tco.DEFAULT_CONFIG);
+  let ndFeedEvents = 0;
+  let ndReadingEvents = 0;
+  ndjsonStore.subscribe('feed', () => { ndFeedEvents++; });
+  ndjsonStore.subscribe('reading', () => { ndReadingEvents++; });
+
+  const makeChunkObj = (code, pk, text) => ({
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk,
+                    code,
+                    taken_at: 1730008000,
+                    user: { pk: '90', username: 'ndjson_user' },
+                    caption: { text }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  });
+
+  const ndjsonRawForYou =
+    `for (;;); ${JSON.stringify(makeChunkObj('ND_FY_1', '9001', 'NDJSON For You 1'))}\n` +
+    `for (;;); ${JSON.stringify(makeChunkObj('ND_FY_2', '9002', 'NDJSON For You 2'))}`;
+  const ndjsonRawLiked =
+    `for (;;); ${JSON.stringify(makeChunkObj('ND_LK_1', '9003', 'NDJSON Liked 1'))}\n` +
+    `${JSON.stringify(makeChunkObj('ND_LK_2', '9004', 'NDJSON Liked 2'))}`;
+  const ndjsonRawSaved =
+    `for (;;); ${JSON.stringify(makeChunkObj('ND_SV_1', '9005', 'NDJSON Saved 1'))}\n` +
+    `${JSON.stringify({ extensions: { is_final: true } })}`;
+
+  const parsedFy = tco.RelayParser.parseTapMessagePayloads({ rawText: ndjsonRawForYou });
+  const parsedLk = tco.RelayParser.parseTapMessagePayloads({ rawText: ndjsonRawLiked });
+  const parsedSv = tco.RelayParser.parseTapMessagePayloads({ rawText: ndjsonRawSaved });
+  assert(parsedFy.length === 2, `expected 2 NDJSON chunks for for_you, got ${parsedFy.length}`);
+  assert(parsedLk.length === 2, `expected 2 NDJSON chunks for liked, got ${parsedLk.length}`);
+  assert(parsedSv.length === 2, `expected 2 NDJSON chunks for saved, got ${parsedSv.length}`);
+
+  for (const chunk of parsedFy) {
+    ndjsonStore.ingestBatch(tco.RelayParser.normalizeRelayPayload(chunk, { friendlyName: 'HomeTimelineQuery' }));
+  }
+  for (const chunk of parsedLk) {
+    ndjsonStore.ingestBatch(tco.RelayParser.normalizeRelayPayload(chunk, { friendlyName: 'BarcelonaProfileLikedTimelineQuery' }));
+  }
+  for (const chunk of parsedSv) {
+    ndjsonStore.ingestBatch(tco.RelayParser.normalizeRelayPayload(chunk, { friendlyName: 'SavedTimelineQuery' }));
+  }
+
+  const prevFeedNotif = ndFeedEvents;
+  const prevReadNotif = ndReadingEvents;
+  ndjsonStore.setActiveFeedKey('for_you');
+  const fyOut = ndjsonStore.getFeedPosts(ndjsonStore.getActiveFeedKey()).map((p) => p.id);
+  ndjsonStore.setActiveFeedKey('liked');
+  const lkOut = ndjsonStore.getFeedPosts(ndjsonStore.getActiveFeedKey()).map((p) => p.id);
+  ndjsonStore.setActiveFeedKey('saved');
+  const svOut = ndjsonStore.getFeedPosts(ndjsonStore.getActiveFeedKey()).map((p) => p.id);
+  ndjsonStore.setActiveFeedKey('for_you');
+  const fyOut2 = ndjsonStore.getFeedPosts(ndjsonStore.getActiveFeedKey()).map((p) => p.id);
+
+  assert(JSON.stringify(fyOut) === '["ND_FY_1","ND_FY_2"]', `NDJSON for_you mismatch: ${fyOut.join(',')}`);
+  assert(JSON.stringify(lkOut) === '["ND_LK_1","ND_LK_2"]', `NDJSON liked mismatch: ${lkOut.join(',')}`);
+  assert(JSON.stringify(svOut) === '["ND_SV_1"]', `NDJSON saved mismatch: ${svOut.join(',')}`);
+  assert(JSON.stringify(fyOut2) === '["ND_FY_1","ND_FY_2"]', 'rapid switch back to for_you lost posts');
+  assert(ndFeedEvents - prevFeedNotif === 4, `expected 4 feed notifications for 4 switches, got ${ndFeedEvents - prevFeedNotif}`);
+  assert(ndReadingEvents - prevReadNotif === 4, `expected 4 reading notifications for 4 switches, got ${ndReadingEvents - prevReadNotif}`);
+
   return casesRun;
 }
 
