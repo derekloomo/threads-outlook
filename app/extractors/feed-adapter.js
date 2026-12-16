@@ -96,9 +96,13 @@
     return FEED_KINDS.has(getPageFeedKind());
   }
 
+  function getPostDetailInfo() {
+    const m = location.pathname.match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+    return m ? { detailAuthor: m[1], detailId: m[2] } : null;
+  }
+
   function getPostDetailId() {
-    const m = location.pathname.match(/\/@[^/]+\/post\/([A-Za-z0-9_-]+)/);
-    return m ? m[1] : null;
+    return getPostDetailInfo()?.detailId || null;
   }
 
   function readActions(container) {
@@ -404,7 +408,7 @@
       .trim();
   }
 
-  function computePostNodeSig(container, nested) {
+  function computePostNodeSig(container, nested, detailKey = '') {
     const txt = container.textContent || '';
     const len = txt.length;
     const head = txt.slice(0, 64);
@@ -429,12 +433,15 @@
       vidParts.push(`${v.currentSrc || v.src || ''}|${v.poster || ''}`);
     }
 
-    return `${nested ? 1 : 0}|${len}|${head}|${tail}|${imgs}|${vids.length}|${links}|${btnParts.join(';')}|${vidParts.join(';')}`;
+    return `${nested ? 1 : 0}|${detailKey}|${len}|${head}|${tail}|${imgs}|${vids.length}|${links}|${btnParts.join(';')}|${vidParts.join(';')}`;
   }
 
-  function parsePostNode(container, nested = false) {
+  function parsePostNode(container, nested = false, detailHint = null) {
     if (!container) return null;
-    const sig = computePostNodeSig(container, nested);
+    const detailKey = !nested && detailHint?.detailId
+      ? `${detailHint.detailId}:${detailHint.allowFallbackId ? '1' : '0'}:${detailHint.isFocal ? '1' : '0'}`
+      : '';
+    const sig = computePostNodeSig(container, nested, detailKey);
     const cached = parsedPostCache.get(container);
     if (cached && cached.sig === sig) {
       if (!nested && cached.record?.id) {
@@ -453,7 +460,7 @@
       ? timeAnchor
       : links.find((a) => /^\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(a.getAttribute('href') || '')) || timeAnchor;
 
-    const postHref = postLinkAnchor?.getAttribute('href') || '';
+    let postHref = postLinkAnchor?.getAttribute('href') || '';
     const postMatch = postHref.match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
     const authorAnchor = links.find((a) => /^\/@[^/]+\/?$/.test(a.getAttribute('href') || ''));
 
@@ -463,7 +470,19 @@
       '';
     if (!username && !postMatch) return null;
 
-    const id = postMatch?.[2] || `post-${username}-${(container.innerText || '').slice(0, 32).replace(/\W+/g, '')}`;
+    let id = postMatch?.[2] || '';
+    if (!id && !nested && detailHint?.detailId && detailHint.allowFallbackId) {
+      const sameAuthor = Boolean(
+        username && detailHint.detailAuthor && username.toLowerCase() === detailHint.detailAuthor.toLowerCase()
+      );
+      if (detailHint.isFocal || sameAuthor) {
+        id = detailHint.detailId;
+        if (!postHref) postHref = location.pathname;
+      }
+    }
+    if (!id) {
+      id = `post-${username}-${(container.innerText || '').slice(0, 32).replace(/\W+/g, '')}`;
+    }
     const origin = /^https?:$/i.test(location.protocol) ? location.origin : 'https://www.threads.com';
     const parsedUrl = postHref ? U.safeParseUrl(postHref, origin) : null;
     const url = parsedUrl ? parsedUrl.href : `${origin}/@${username}`;
@@ -827,20 +846,45 @@
     const nodes = topLevelPostNodes(memo).filter((c) => !sidebar.roots.some((r) => r.contains(c)));
     const entries = [];
     const seen = new Set();
+    const detailInfo = getPostDetailInfo();
+    const detailId = detailInfo?.detailId || null;
 
-    for (const c of nodes) {
-      const post = parsePostNode(c, false);
+    for (let idx = 0; idx < nodes.length; idx++) {
+      const c = nodes[idx];
+      const detailHint = detailInfo
+        ? {
+          detailId,
+          detailAuthor: detailInfo.detailAuthor,
+          isFocal: idx === 0,
+          allowFallbackId: !seen.has(detailId)
+        }
+        : null;
+      const post = parsePostNode(c, false, detailHint);
       if (post && !seen.has(post.id)) {
         seen.add(post.id);
         entries.push({ post, node: c });
       }
     }
 
-    const detailId = getPostDetailId();
     if (detailId) {
       lastDetailId = detailId;
       lastDetailLeftAt = 0;
-      const mainEntry = entries.find((e) => e.post.id === detailId) || null;
+      let mainEntry = entries.find((e) => e.post.id === detailId) || null;
+      if (!mainEntry && detailInfo.detailAuthor) {
+        const targetAuthor = detailInfo.detailAuthor.toLowerCase();
+        const fallback = entries.find((e) => (e.post.author?.username || '').toLowerCase() === targetAuthor);
+        if (fallback) {
+          mainEntry = {
+            node: fallback.node,
+            post: {
+              ...fallback.post,
+              id: detailId,
+              postHref: fallback.post.postHref || location.pathname
+            }
+          };
+          postNodeIndex.set(detailId, mainEntry.node);
+        }
+      }
       if (!mainEntry) {
         return {
           schemaVersion: TCO.Schema.SCHEMA_VERSION,
@@ -856,11 +900,14 @@
       const mainPost = mainEntry.post;
       const mainRect = mainEntry.node.getBoundingClientRect();
       const replyEntries = entries.filter((e) => {
-        if (e.post.id === mainPost.id) return false;
+        if (e.node === mainEntry.node || e.post.id === mainPost.id) return false;
         if (!(mainEntry.node.compareDocumentPosition(e.node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
         const r = e.node.getBoundingClientRect();
-        const overlapX = Math.min(mainRect.right, r.right) - Math.max(mainRect.left, r.left);
-        return overlapX >= Math.min(mainRect.width, r.width) * 0.45;
+        if (mainRect.width > 0 && r.width > 0) {
+          const overlapX = Math.min(mainRect.right, r.right) - Math.max(mainRect.left, r.left);
+          return overlapX >= Math.min(mainRect.width, r.width) * 0.35;
+        }
+        return true;
       });
       for (const e of replyEntries) {
         rememberDetailReplyId(e.post.id);
@@ -964,13 +1011,25 @@
   }
 
   function openPostDetail(post) {
+    if (!post) return false;
+    const matchesPostId = (a) => (a.getAttribute('href') || '').includes(`/post/${post.id}`);
     const node = postNodeIndex.get(post.id);
     if (node && document.contains(node)) {
-      const link = Array.from(node.querySelectorAll('a[href*="/post/"]'))
-        .find((a) => ownedBy(a, node) && a.querySelector('time'))
-        || Array.from(node.querySelectorAll('a[href*="/post/"]'))
-          .find((a) => ownedBy(a, node) && /^\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(a.getAttribute('href') || ''));
+      const ownedLinks = Array.from(node.querySelectorAll('a[href*="/post/"]'))
+        .filter((a) => ownedBy(a, node));
+      const link =
+        ownedLinks.find((a) => matchesPostId(a) && a.querySelector('time'))
+        || ownedLinks.find((a) => matchesPostId(a))
+        || ownedLinks.find((a) => a.querySelector('time'))
+        || ownedLinks.find((a) => /^\/@[^/]+\/post\/[A-Za-z0-9_-]+/.test(a.getAttribute('href') || ''));
       if (link) { clickWithoutWindowScroll(link); return true; }
+    }
+    const liveLinks = Array.from(document.querySelectorAll('a[href*="/post/"]'))
+      .filter((a) => !isForeign(a) && !a.closest('[hidden]') && matchesPostId(a));
+    const liveLink = liveLinks.find((a) => a.querySelector('time')) || liveLinks[0] || null;
+    if (liveLink) {
+      clickWithoutWindowScroll(liveLink);
+      return true;
     }
     if (post.url) { location.href = post.url; return true; }
     return false;

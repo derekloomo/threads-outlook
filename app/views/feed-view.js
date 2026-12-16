@@ -981,7 +981,10 @@
           store.repliesById.set(main.id, nextReplies);
           store.detailReplies = nextReplies;
           store.repliesOpenIds.add(main.id);
-          if (store.loadingReplyId === main.id) store.loadingReplyId = null;
+          const expectMore = Boolean(main.metrics?.repliesCount || main.metrics?.repliesLabel);
+          if (store.loadingReplyId === main.id && (nextReplies.length > 0 || !expectMore)) {
+            store.loadingReplyId = null;
+          }
           readingDirty = true;
         }
       } else if (snap.pageType === 'feed') {
@@ -1285,6 +1288,34 @@
         const post = id ? store.getPost(id) : null;
         if (!post) return;
         const keepScroll = (fn) => preserveReadingScroll(ctx, id, fn);
+        const scheduleReplyRetries = () => {
+          for (const delay of [500, 1300, 4500]) {
+            setTimeout(() => {
+              if (store.loadingReplyId === id) {
+                TCO.Runtime?.resync?.();
+              }
+            }, delay);
+          }
+          setTimeout(() => {
+            if (store.loadingReplyId !== id) return;
+            if (TCO.Extractor?.getPostDetailId?.() === id && (store.repliesById.get(id) || []).length === 0) {
+              keepScroll(() => {
+                TCO.Extractor?.loadMoreReplies?.();
+              });
+            }
+            TCO.Runtime?.resync?.();
+          }, 2600);
+          setTimeout(() => {
+            if (store.loadingReplyId === id) {
+              store.loadingReplyId = null;
+              keepScroll(() => {
+                TCO.Runtime?.resync?.();
+                renderParts(ctx, ['reading']);
+              });
+            }
+          }, 6500);
+        };
+
         if (store.repliesOpenIds.has(id) && store.repliesById.has(id)) {
           store.repliesOpenIds.delete(id);
           if (store.openedDetailFromFeed && TCO.Extractor?.getPostDetailId?.() === id) {
@@ -1296,10 +1327,15 @@
         }
         store.repliesOpenIds.add(id);
         if (TCO.Extractor?.getPostDetailId?.() === id) {
+          const hasReplies = (store.repliesById.get(id) || []).length > 0;
+          if (!hasReplies) {
+            store.loadingReplyId = id;
+          }
           keepScroll(() => {
-            TCO.Runtime?.resync?.();
             renderParts(ctx, ['reading']);
+            TCO.Runtime?.resync?.();
           });
+          if (!hasReplies) scheduleReplyRetries();
           return;
         }
         store.loadingReplyId = id;
@@ -1308,15 +1344,7 @@
           renderParts(ctx, ['reading']);
           TCO.Extractor?.openPostDetail?.(post);
         });
-        setTimeout(() => {
-          if (store.loadingReplyId === id) {
-            store.loadingReplyId = null;
-            keepScroll(() => {
-              TCO.Runtime?.resync?.();
-              renderParts(ctx, ['reading']);
-            });
-          }
-        }, 4200);
+        scheduleReplyRetries();
       },
 
       'expand-sub'(ctx, el) {
