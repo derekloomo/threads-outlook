@@ -13,6 +13,9 @@
   let headObs = null;
   let pollTimer = null;
   let hrefTimer = null;
+  let sliceUnsubs = [];
+  let sliceFlushTimer = null;
+  const dirtySlices = new Set();
   const pendingSyncTimers = new Set();
   let origTitle = document.title;
   let origIcons = [];
@@ -176,7 +179,7 @@
         scheduleSync(420);
         scheduleDelayedSync(1400);
       }
-    }, 500);
+    }, 800);
   }
 
   function stopHrefWatch() {
@@ -184,6 +187,51 @@
       clearInterval(hrefTimer);
       hrefTimer = null;
     }
+  }
+
+  function flushSlices() {
+    sliceFlushTimer = null;
+    if (!config.enabled || !view || !view.root || !document.contains(view.root)) {
+      dirtySlices.clear();
+      return;
+    }
+    const parts = [];
+    if (dirtySlices.has('feed')) parts.push('folders', 'list', 'status');
+    if (dirtySlices.has('reading')) parts.push('reading');
+    dirtySlices.clear();
+    if (parts.length) {
+      view.render(Array.from(new Set(parts)));
+    }
+  }
+
+  function scheduleSliceFlush(slice) {
+    dirtySlices.add(slice);
+    if (sliceFlushTimer !== null) return;
+    if (typeof requestAnimationFrame === 'function') {
+      sliceFlushTimer = requestAnimationFrame(flushSlices);
+    } else {
+      sliceFlushTimer = setTimeout(flushSlices, 16);
+    }
+  }
+
+  function stopSliceSubscriptions() {
+    for (const unsub of sliceUnsubs) {
+      try { unsub(); } catch (_) {}
+    }
+    sliceUnsubs = [];
+    if (sliceFlushTimer !== null) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(sliceFlushTimer);
+      else clearTimeout(sliceFlushTimer);
+      sliceFlushTimer = null;
+    }
+    dirtySlices.clear();
+  }
+
+  function startSliceSubscriptions() {
+    stopSliceSubscriptions();
+    if (!view?.store?.subscribe) return;
+    sliceUnsubs.push(view.store.subscribe('feed', () => scheduleSliceFlush('feed')));
+    sliceUnsubs.push(view.store.subscribe('reading', () => scheduleSliceFlush('reading')));
   }
 
   function startBodyWatch() {
@@ -198,7 +246,8 @@
         for (const m of records) {
           if (m.target?.closest?.('#tco-app-root')) continue;
           if (m.addedNodes.length || m.removedNodes.length) {
-            scheduleSync(400);
+            const delay = TCO.Extractor?.isOnMessagesPage?.() ? 400 : 1200;
+            scheduleSync(delay);
             break;
           }
         }
@@ -226,16 +275,17 @@
       view.applyConfig(config);
     }
     view.mount();
+    startSliceSubscriptions();
     syncTabIdentity(true);
     startBodyWatch();
     startHrefWatch();
-    scheduleSync(60);
-    scheduleDelayedSync(900);
-    scheduleDelayedSync(2200);
+    scheduleSync(120);
+    scheduleDelayedSync(1200);
   }
 
   function disable() {
     document.documentElement.classList.remove('tco-ready', 'tco-boot', 'tco-lang-zh');
+    stopSliceSubscriptions();
     stopBodyWatch();
     stopHrefWatch();
     clearDelayedSyncs();

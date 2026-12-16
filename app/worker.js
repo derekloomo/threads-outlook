@@ -3,6 +3,7 @@ const DEFAULT_CONFIG = {
   blurMedia: true,
   hoverPeek: true,
   disguiseTab: true,
+  blankReadingOnStart: true,
   accountEmail: 'work@company.com',
   displayName: 'Current User',
   tabTitle: 'Inbox - Outlook',

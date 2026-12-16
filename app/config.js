@@ -10,6 +10,7 @@
     blurMedia: true,
     hoverPeek: true,
     disguiseTab: true,
+    blankReadingOnStart: true,
     accountEmail: 'work@company.com',
     displayName: 'Current User',
     tabTitle: 'Inbox - Outlook',
@@ -66,12 +67,14 @@
   };
 
   TCO.computeBucket = (timestampMs) => {
-    if (!timestampMs || Number.isNaN(timestampMs)) return 'today';
+    if (!timestampMs || Number.isNaN(timestampMs) || timestampMs <= 0) return 'older';
     const now = new Date();
-    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    if (timestampMs >= startToday) return 'today';
-    if (timestampMs >= startToday - 86400000) return 'yesterday';
-    if (timestampMs >= startToday - 6 * 86400000) return 'week';
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfYesterday = startOfToday - 86400000;
+    const startOfWeek = startOfToday - 6 * 86400000;
+    if (timestampMs >= startOfToday) return 'today';
+    if (timestampMs >= startOfYesterday) return 'yesterday';
+    if (timestampMs >= startOfWeek) return 'week';
     return 'older';
   };
 
@@ -312,14 +315,22 @@
         confirmUnsend: 'Confirm Unsend?',
         sharedPost: 'Shared post',
         dmReplyPh: 'Type a reply… (Enter to send, Shift+Enter for new line)',
-        send: 'Send'
+        send: 'Send',
+        selectToRead: 'Select an item to read',
+        selectToReadSub: 'Nothing is selected',
+        markUnread: 'Mark as unread',
+        clickToViewImg: 'Click to view image (auto-hides when switching posts)',
+        clickToHideImg: 'Re-blur'
       },
       status: {
         items: (n) => `Items: ${n}`,
         unread: (n) => `Unread: ${n}`,
         upToDate: 'All folders are up to date.',
         updating: 'Updating this folder…',
-        connected: 'Connected to: Microsoft Exchange'
+        connected: 'Connected to: Microsoft Exchange',
+        bossCleared: 'Reading pane cleared & media re-blurred',
+        mediaUnlocked: 'Media temporarily unlocked',
+        mediaReblurred: 'Media re-blurred'
       },
       menus: {
         syncAll: 'Send / Receive All Folders',
@@ -327,6 +338,7 @@
         switchNative: 'Return to Original Threads',
         optBlur: 'Blur Images & Videos by Default',
         optPeek: 'Hover to Peek Blurred Media',
+        optBlankStart: 'Start with Blank Reading Pane',
         optFolders: 'Show Folder Pane',
         newDraft: 'New E-mail Message (Draft)',
         nativeCompose: 'Switch to Original Threads Composer',
@@ -350,6 +362,9 @@
         kSpace: 'Reveal or hide images & videos',
         kLight: 'Previous / Next image in lightbox',
         kToggle: 'Toggle Classic Outlook Mode globally',
+        kReply: 'Reply to selected message',
+        kNew: 'Compose new message',
+        kBoss: 'Boss Key (clear reading pane & re-blur)',
         gotIt: 'Got it'
       },
       toasts: {
@@ -384,6 +399,21 @@
         loadingReplies: 'Loading more replies…',
         videoMissing: 'Original video is no longer mounted — open original link',
         videoNoCapture: 'Browser does not support live stream mirroring'
+      },
+      feedback: {
+        sending: 'Sending…',
+        sent: 'Sent ✓',
+        syncing: 'Syncing…',
+        synced: 'Synced ✓',
+        copied: 'Copied ✓',
+        markedUnread: 'Marked unread ✓',
+        markedRead: 'Marked read ✓',
+        liked: 'Liked ✓',
+        reposted: 'Reposted ✓',
+        flagged: 'Flagged ✓',
+        unflagged: 'Unflagged ✓',
+        reblurred: 'Hidden ✓',
+        revealed: 'Shown ✓'
       }
     },
     'zh-Hant': {
@@ -548,14 +578,22 @@
         confirmUnsend: '確定收回？',
         sharedPost: '分享的貼文',
         dmReplyPh: '輸入回覆內容…（Enter 傳送，Shift+Enter 換行）',
-        send: '傳送'
+        send: '傳送',
+        selectToRead: '請選擇項目以進行閱讀',
+        selectToReadSub: '尚未選取任何項目',
+        markUnread: '標示為未讀',
+        clickToViewImg: '按一下檢視圖片（切換貼文時自動重新模糊）',
+        clickToHideImg: '重新模糊'
       },
       status: {
         items: (n) => `項目: ${n}`,
         unread: (n) => `未讀取: ${n}`,
-        upToDate: '所有資料夾均為最新狀態。',
+        upToDate: '所有資料夾均已更新。',
         updating: '正在更新此資料夾…',
-        connected: '已連線至: Microsoft Exchange'
+        connected: '已連線至: Microsoft Exchange',
+        bossCleared: '已清空閱讀窗並重新模糊媒體',
+        mediaUnlocked: '已暫時顯示媒體',
+        mediaReblurred: '已重新模糊媒體'
       },
       menus: {
         syncAll: '傳送 / 接收所有資料夾',
@@ -563,6 +601,7 @@
         switchNative: '切換回原版 Threads 介面',
         optBlur: '預設模糊圖片與影片',
         optPeek: '滑鼠懸停微預覽圖片',
+        optBlankStart: '啟動時保持閱讀窗空白',
         optFolders: '顯示左側資料夾窗格',
         newDraft: '開啟偽裝撰寫草稿（工作筆記）',
         nativeCompose: '切換至原版 Threads 發文',
@@ -586,6 +625,9 @@
         kSpace: '顯示或隱藏目前郵件的圖片與影片',
         kLight: '燈箱內切換上下張圖片',
         kToggle: '全站開關 Outlook 模式',
+        kReply: '回覆目前選取的郵件',
+        kNew: '撰寫新貼文',
+        kBoss: '老闆鍵（清空閱讀窗並重新模糊）',
         gotIt: '知道了'
       },
       toasts: {
@@ -620,6 +662,21 @@
         loadingReplies: '正在載入更多回覆…',
         videoMissing: '原始影片已不在目前頁面，請點擊原文觀看',
         videoNoCapture: '瀏覽器不支援串流鏡像播放'
+      },
+      feedback: {
+        sending: '傳送中…',
+        sent: '已傳送 ✓',
+        syncing: '同步中…',
+        synced: '已同步 ✓',
+        copied: '已複製 ✓',
+        markedUnread: '已標示未讀 ✓',
+        markedRead: '已標示已讀 ✓',
+        liked: '已讚好 ✓',
+        reposted: '已轉發 ✓',
+        flagged: '已加上旗標 ✓',
+        unflagged: '已取消旗標 ✓',
+        reblurred: '已隱藏 ✓',
+        revealed: '已顯示 ✓'
       }
     }
   };

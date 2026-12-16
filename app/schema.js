@@ -50,6 +50,19 @@
     };
   }
 
+  function createUserRecord(input) {
+    const src = input && typeof input === 'object' ? input : {};
+    const username = asStr(src.username).trim() || 'unknown';
+    return {
+      username,
+      fullName: asStr(src.fullName),
+      email: asStr(src.email) || `${username}@threads.mail`,
+      avatarUrl: asStr(src.avatarUrl),
+      avatarLetter: asStr(src.avatarLetter) || (username[0] || 'U').toUpperCase(),
+      avatarColor: asStr(src.avatarColor) || TCO.hashColor(username)
+    };
+  }
+
   function createPostRecord(input, depth = 0) {
     const src = input && typeof input === 'object' ? input : {};
     const authorSrc = src.author && typeof src.author === 'object' ? src.author : null;
@@ -89,7 +102,7 @@
       id: String(src.id ?? ''),
       url: asStr(src.url),
       postHref: asStr(src.postHref),
-      timestamp: asFiniteNum(src.timestamp, Date.now()),
+      timestamp: Math.max(0, asFiniteNum(src.timestamp, 0)),
       rawTime: asStr(src.rawTime),
       author: {
         username,
@@ -205,6 +218,7 @@
   function hasPostChanged(prev, next) {
     if (!prev || !next) return true;
     return (
+      prev.timestamp !== next.timestamp ||
       prev.content.text !== next.content.text ||
       prev.content.firstThread !== next.content.firstThread ||
       prev.content.media.length !== next.content.media.length ||
@@ -331,6 +345,7 @@
 
   TCO.Schema = {
     SCHEMA_VERSION,
+    createUserRecord,
     createPostRecord,
     withThreadMeta,
     createTrendingItem,

@@ -78,9 +78,72 @@
     return result;
   }
 
+  const btnFeedbackState = new WeakMap();
+
+  function restoreButtonState(btn) {
+    if (!btn) return;
+    const state = btnFeedbackState.get(btn);
+    if (!state) return;
+    clearTimeout(state.timer);
+    btnFeedbackState.delete(btn);
+    btn.classList.remove('is-feedback', 'is-success', 'is-pending');
+    if (btn.isConnected) {
+      btn.innerHTML = state.html;
+      if (state.ariaLabel !== null) btn.setAttribute('aria-label', state.ariaLabel);
+      else btn.removeAttribute('aria-label');
+      btn.disabled = state.disabled;
+    }
+  }
+
+  function flashButtonState(btn, label, opts = {}) {
+    if (!btn || !btn.isConnected || !label) return;
+    let state = btnFeedbackState.get(btn);
+    if (state) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    } else {
+      state = {
+        html: btn.innerHTML,
+        ariaLabel: btn.getAttribute('aria-label'),
+        title: btn.getAttribute('title'),
+        disabled: Boolean(btn.disabled),
+        timer: null
+      };
+      btnFeedbackState.set(btn, state);
+    }
+
+    const esc = TCO.escapeHtml || ((s) => String(s));
+    const rbtnLabel = btn.querySelector('.tco-rbtn-label');
+    if (rbtnLabel) {
+      rbtnLabel.innerHTML = `<span>${esc(label)}</span>`;
+    } else {
+      const svg = !opts.replaceAll ? btn.querySelector('svg') : null;
+      if (svg) {
+        btn.innerHTML = `${svg.outerHTML}<span class="tco-fb-text">${esc(label)}</span>`;
+      } else {
+        btn.textContent = label;
+      }
+    }
+
+    btn.setAttribute('aria-label', label);
+    btn.classList.add('is-feedback');
+    const isPending = Boolean(opts.sticky || opts.variant === 'pending');
+    btn.classList.toggle('is-pending', isPending);
+    btn.classList.toggle('is-success', opts.variant === 'success' || !isPending);
+    if (opts.disabled !== undefined) {
+      btn.disabled = Boolean(opts.disabled);
+    }
+
+    if (!opts.sticky) {
+      state.timer = setTimeout(() => restoreButtonState(btn), opts.duration || 1600);
+    }
+  }
+
   TCO.Dom = {
     setHtml,
     patchKeyedChildren,
-    preserveScroll
+    preserveScroll,
+    flashButtonState,
+    restoreButtonState
   };
 })();

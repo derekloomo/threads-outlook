@@ -901,6 +901,31 @@ html.tco-ready::before {
   flex-shrink: 0;
 }
 
+.tco-row-unread-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 3px;
+  color: var(--tco-ink-muted);
+}
+
+.tco-row:hover .tco-row-unread-btn,
+.tco-row.selected .tco-row-unread-btn {
+  display: inline-flex;
+}
+
+.tco-row-unread-btn:hover {
+  background: var(--tco-selected-soft) !important;
+  color: var(--tco-accent) !important;
+}
+
+.tco-row-unread-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
 .tco-row-subject {
   font-size: 12.5px;
   color: var(--tco-ink-secondary);
@@ -1025,39 +1050,41 @@ html.tco-ready::before {
 }
 
 .tco-reading.empty {
-  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--tco-surface-subtle);
 }
 
-.tco-reading.empty::before {
-  content: 'Select an item to read';
-  position: absolute;
-  top: 44%;
-  left: 0;
-  right: 0;
+.tco-blank-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
   text-align: center;
+  padding: 24px;
+  user-select: none;
+}
+
+.tco-blank-icon {
+  opacity: 0.35;
+  margin-bottom: 4px;
+}
+
+.tco-blank-icon svg {
+  width: 48px;
+  height: 48px;
+}
+
+.tco-blank-title {
   font-size: 15px;
   font-weight: 500;
   color: var(--tco-ink-muted);
 }
 
-.tco-reading.empty::after {
-  content: 'Nothing is selected';
-  position: absolute;
-  top: calc(44% + 26px);
-  left: 0;
-  right: 0;
-  text-align: center;
+.tco-blank-sub {
   font-size: 12.5px;
   color: #8a8886;
-}
-
-html.tco-lang-zh .tco-reading.empty::before {
-  content: '選取要閱讀的項目';
-}
-
-html.tco-lang-zh .tco-reading.empty::after {
-  content: '尚未選取任何項目';
 }
 
 .tco-card {
@@ -1136,6 +1163,7 @@ html.tco-lang-zh .tco-reading.empty::after {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   padding: 12px 20px 24px;
 }
 
@@ -1243,6 +1271,10 @@ html.tco-lang-zh .tco-reading.empty::after {
 .tco-pill-btn svg {
   flex-shrink: 0;
   display: block;
+}
+
+.tco-pill-btn span {
+  font-variant-numeric: tabular-nums;
 }
 
 .tco-pill-btn:hover {
@@ -1391,6 +1423,23 @@ html.tco-lang-zh .tco-reading.empty::after {
 
 .tco-media-box.blurred.peek:hover .tco-media-mask {
   opacity: 0.22;
+}
+
+.tco-media-reblur-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.72) !important;
+  color: #ffffff !important;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.tco-media-reblur-btn:hover {
+  background: rgba(0, 0, 0, 0.88) !important;
 }
 
 .tco-live-video {
@@ -1878,6 +1927,37 @@ html.tco-lang-zh .tco-reading.empty::after {
   white-space: nowrap;
 }
 
+.tco-fb-text {
+  margin-left: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.is-feedback {
+  transition: background-color 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.is-feedback.is-success {
+  background: #dff6dd !important;
+  border-color: #107c10 !important;
+  color: #0e6a0e !important;
+}
+
+.is-feedback.is-pending {
+  background: #eff6fc !important;
+  border-color: var(--tco-accent) !important;
+  color: var(--tco-accent) !important;
+}
+
+.tco-qat-btn.is-feedback,
+.tco-mini-btn.is-feedback,
+.tco-pill-btn.is-feedback {
+  width: auto !important;
+  padding: 0 8px !important;
+  gap: 4px;
+}
+
 .tco-zoom {
   display: inline-flex;
   align-items: center;
@@ -2014,8 +2094,10 @@ html.tco-lang-zh .tco-reading.empty::after {
   border-radius: 4px;
   background: var(--tco-surface);
   border: 1px solid var(--tco-border-strong);
+  border-left: 3px solid var(--tco-accent);
   color: var(--tco-ink);
   font-size: 12.5px;
+  font-weight: 500;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
   pointer-events: none;
   opacity: 0;

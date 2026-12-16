@@ -27,6 +27,7 @@
     getPostDetailId: Feed.getPostDetailId,
     getDmThreadId: Dm.getDmThreadId,
     triggerPostAction: Feed.triggerPostAction,
+    fetchPostDetailReplies: Feed.fetchPostDetailReplies,
     openPostDetail: Feed.openPostDetail,
     navigateFeed: Feed.navigateFeed,
     navigateHome: Feed.navigateHome,

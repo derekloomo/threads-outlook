@@ -448,7 +448,10 @@ function runContentScriptSmokeTest(manifest, errors) {
     clearInterval: () => {},
     requestAnimationFrame: () => 0,
     cancelAnimationFrame: () => {},
-    getComputedStyle: () => ({ position: 'static', overflowY: 'visible', color: '', fontWeight: '400' })
+    getComputedStyle: () => ({ position: 'static', overflowY: 'visible', color: '', fontWeight: '400' }),
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {}
   };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
@@ -520,6 +523,63 @@ function runContentScriptSmokeTest(manifest, errors) {
   }
 
   return { tco, loadedCount };
+}
+
+function runMainWorldSmokeTest(manifest, errors) {
+  const groups = Array.isArray(manifest?.content_scripts) ? manifest.content_scripts : [];
+  let loadedCount = 0;
+
+  for (let idx = 0; idx < groups.length; idx++) {
+    const group = groups[idx];
+    if (group?.world !== 'MAIN' || !Array.isArray(group?.js)) continue;
+
+    class MockXHR {
+      open() {}
+      send() {}
+      addEventListener() {}
+    }
+
+    const sandbox = {
+      console,
+      URL,
+      WeakSet,
+      JSON,
+      RegExp,
+      location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+      MutationObserver: class { observe() {} disconnect() {} },
+      XMLHttpRequest: MockXHR,
+      fetch: async () => ({ ok: true, clone: () => ({ text: async () => '' }) }),
+      postMessage() {},
+      addEventListener() {},
+      removeEventListener() {},
+      document: {
+        readyState: 'loading',
+        documentElement: makeSandboxNode('html'),
+        addEventListener() {},
+        querySelectorAll() { return []; }
+      }
+    };
+    sandbox.window = sandbox;
+    sandbox.self = sandbox;
+    sandbox.globalThis = sandbox;
+
+    const ctx = vm.createContext(sandbox);
+    for (const rel of group.js) {
+      if (typeof rel !== 'string') continue;
+      const fullPath = path.resolve(EXTENSION_DIR, rel.trim());
+      if (!fs.existsSync(fullPath)) continue;
+      try {
+        const code = fs.readFileSync(fullPath, 'utf8');
+        vm.runInContext(code, ctx, { filename: rel });
+        loadedCount++;
+      } catch (err) {
+        errors.push(`MAIN-world script smoke test failed at ${rel}: ${err.stack || err.message}`);
+        return loadedCount;
+      }
+    }
+  }
+
+  return loadedCount;
 }
 
 function flattenI18nLeaves(obj, prefix = '', out = new Map()) {
@@ -741,6 +801,7 @@ export function verify({ throwOnError = true } = {}) {
     checkOrphanAppJs(manifest, errors);
     checkConfigAndPatternsParity(manifest, errors);
     const smoke = runContentScriptSmokeTest(manifest, errors);
+    runMainWorldSmokeTest(manifest, errors);
     smokeLoadedCount = smoke.loadedCount;
     i18nKeyCount = checkI18nParity(smoke.tco, errors);
   }
