@@ -33,7 +33,7 @@
 
   function inferFeedKey(meta = null, pathname = '') {
     const fname = String(meta?.friendlyName || '');
-    if (/Liked/i.test(fname)) return 'liked';
+    if (/BarcelonaLikedPageViewerQuery|LikedPageViewer|Liked/i.test(fname)) return 'liked';
     if (/Saved/i.test(fname)) return 'saved';
     if (/Following/i.test(fname)) return 'following';
     if (/Search/i.test(fname)) return 'search';

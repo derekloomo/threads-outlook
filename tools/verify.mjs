@@ -1446,6 +1446,91 @@ function runOfflineFixtureTests(tco, errors) {
   assert(savedDrawerClicked === true, 'expected navigateFeed("saved") to click 0x0 SavedSaved drawer anchor');
   assert(drawerStore.getActiveFeedKey() === 'saved', `expected activeFeedKey=saved, got ${drawerStore.getActiveFeedKey()}`);
 
+  // 15. BarcelonaLikedPageViewerQuery ingestion isolated to feedsByKey.liked
+  casesRun++;
+  const likedStore = new tco.Store(tco.DEFAULT_CONFIG);
+  const baseFyBatch = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk: '71001',
+                    code: 'C_FY_BASE_1',
+                    taken_at: 1730009000,
+                    user: { pk: '95', username: 'fy_user' },
+                    caption: { text: 'Base home feed post' }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }, { friendlyName: 'HomeTimelineQuery' });
+  likedStore.ingestBatch(baseFyBatch);
+
+  const likedViewerFixture = {
+    data: {
+      viewer: {
+        liked_posts: {
+          edges: [
+            {
+              node: {
+                media: {
+                  pk: '71002',
+                  code: 'C_LIKED_VIEWER_1',
+                  taken_at: 1730009100,
+                  user: { pk: '96', username: 'liked_a' },
+                  caption: { text: 'Liked viewer post 1' },
+                  has_liked: true,
+                  like_count: 15
+                }
+              }
+            },
+            {
+              node: {
+                thread_items: [
+                  {
+                    post: {
+                      pk: '71003',
+                      code: 'C_LIKED_VIEWER_2',
+                      taken_at: 1730009200,
+                      user: { pk: '97', username: 'liked_b' },
+                      caption: { text: 'Liked viewer post 2' },
+                      has_liked: true,
+                      like_count: 28
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  };
+  const likedViewerBatch = tco.RelayParser.normalizeRelayPayload(
+    likedViewerFixture,
+    { friendlyName: 'BarcelonaLikedPageViewerQuery' }
+  );
+  assert(likedViewerBatch.feedKey === 'liked', `expected BarcelonaLikedPageViewerQuery feedKey=liked, got ${likedViewerBatch.feedKey}`);
+  likedStore.ingestBatch(likedViewerBatch);
+  const likedOut = likedStore.getFeedPosts('liked').map((p) => p.id);
+  const fyStill = likedStore.getFeedPosts('for_you').map((p) => p.id);
+  assert(
+    JSON.stringify(likedOut) === '["C_LIKED_VIEWER_1","C_LIKED_VIEWER_2"]',
+    `expected ["C_LIKED_VIEWER_1","C_LIKED_VIEWER_2"] in liked, got ${JSON.stringify(likedOut)}`
+  );
+  assert(
+    JSON.stringify(fyStill) === '["C_FY_BASE_1"]',
+    `for_you polluted by BarcelonaLikedPageViewerQuery: ${JSON.stringify(fyStill)}`
+  );
+
   return casesRun;
 }
 

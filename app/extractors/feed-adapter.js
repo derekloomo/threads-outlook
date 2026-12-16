@@ -920,21 +920,25 @@
     if (payload && typeof payload === 'object' && TCO.RelayParser?.normalizeRelayPayload) {
       const detailId = getPostDetailId() || '';
       const isSearchPage = /^\/search(\/|$)/i.test(location.pathname);
+      const isLikedQuery = /BarcelonaLikedPageViewerQuery|LikedPageViewer/i.test(fname);
+      const isLikedRoute = /^\/liked(\/|$)/i.test(location.pathname || '');
       const freshPendingKey = pendingFeedTarget && (Date.now() - pendingFeedTarget.ts <= PENDING_FEED_TTL_MS)
         ? pendingFeedTarget.key
         : '';
-      const hasExplicitTabName = /Liked|Saved|Following|Search|ForYou|Profile|UserPosts/i.test(fname);
+      const hasExplicitTabName = /Liked|BarcelonaLikedPageViewerQuery|LikedPageViewer|Saved|Following|Search|ForYou|Profile|UserPosts/i.test(fname);
       const opts = {
         focalPostId: detailId,
         source: 'relay',
         pathname: location.pathname
       };
-      if (freshPendingKey && !hasExplicitTabName) {
+      if (isLikedQuery || (isLikedRoute && freshPendingKey === 'liked')) {
+        opts.feedKey = 'liked';
+      } else if (freshPendingKey && !hasExplicitTabName) {
         opts.feedKey = freshPendingKey;
       }
       const batch = TCO.RelayParser.normalizeRelayPayload(payload, meta, opts);
       ingestParsedBatch(batch, {
-        commitFeed: isOnHomeFeed() || isSearchPage || Boolean(freshPendingKey),
+        commitFeed: isOnHomeFeed() || isSearchPage || Boolean(freshPendingKey) || isLikedQuery,
         detailId
       });
     }
