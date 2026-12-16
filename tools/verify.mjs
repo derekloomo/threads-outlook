@@ -805,6 +805,59 @@ function runOfflineFixtureTests(tco, errors) {
   assert((store.collections.feedsByKey.home || []).length === homeCountBefore, 'permalink ingest mutated feedsByKey.home');
   assert((store.collections.feedsByKey.following || []).length === folCountBefore, 'permalink ingest mutated feedsByKey.following');
 
+  // 8. Split preloader BarcelonaPostPageDownwardQuery edges[].node.media without thread_items/reply_threads
+  casesRun++;
+  const homeCountBefore8 = (store.collections.feedsByKey.home || []).length;
+  const folCountBefore8 = (store.collections.feedsByKey.following || []).length;
+  const downwardFixture = {
+    data: {
+      direct_replies: {
+        page_info: { end_cursor: 'DOWN_CUR_1', has_next_page: true },
+        edges: [
+          {
+            node: {
+              media: {
+                pk: '9991',
+                code: 'C_DOWN_1',
+                taken_at: '1730003010',
+                user: { pk: '60', username: 'alice' },
+                caption: { text: 'OP follow-up reply' }
+              }
+            }
+          },
+          {
+            node: {
+              media: {
+                pk: '9992',
+                code: 'C_DOWN_2',
+                taken_at: 1730003020,
+                user: { pk: '61', username: 'frank' },
+                caption: { text: 'Direct edge media reply' }
+              }
+            }
+          }
+        ]
+      }
+    }
+  };
+  const downwardBatch = tco.RelayParser.normalizeRelayPayload(
+    downwardFixture,
+    { source: 'permalink_sjs', targetPostId: 'ROOT123' },
+    { opAuthor: 'alice' }
+  );
+  assert(Object.keys(downwardBatch.collections.feedsByKey || {}).length === 0, 'downward split-preloader batch must not populate feedsByKey');
+  store.ingestBatch(downwardBatch);
+  const downReplies = store.getReplies('ROOT123');
+  const r1 = downReplies.find((r) => r.id === 'C_DOWN_1');
+  const r2 = downReplies.find((r) => r.id === 'C_DOWN_2');
+  assert(Boolean(r1) && Boolean(r2), `expected C_DOWN_1 and C_DOWN_2 replies, got ${downReplies.map((r) => r.id).join(',')}`);
+  assert(r1?.thread?.isOp === true, 'C_DOWN_1 from alice must be marked isOp=true via opts.opAuthor');
+  assert(r2?.thread?.isOp === false, 'C_DOWN_2 from frank must be marked isOp=false');
+  assert(store.getReplyPageInfo('ROOT123')?.endCursor === 'DOWN_CUR_1', 'missing DOWN_CUR_1 reply cursor');
+  assert(store.getReplyPageInfo('ROOT123')?.hasNextPage === true, 'expected hasNextPage=true for ROOT123');
+  assert((store.collections.feedsByKey.home || []).length === homeCountBefore8, 'downward ingest mutated feedsByKey.home');
+  assert((store.collections.feedsByKey.following || []).length === folCountBefore8, 'downward ingest mutated feedsByKey.following');
+
   return casesRun;
 }
 

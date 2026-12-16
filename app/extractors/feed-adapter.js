@@ -321,7 +321,6 @@
     let m;
     while ((m = re.exec(html)) !== null) {
       const attrs = m[1] || '';
-      if (!/data-sjs\b/i.test(attrs)) continue;
       if (!/type\s*=\s*["']application\/json["']/i.test(attrs)) continue;
       if (m[2]) texts.push(m[2]);
     }
@@ -371,7 +370,8 @@
     }
 
     const pk = String(post?.pk || TCO.Store?.getPost?.(id)?.pk || '');
-    const reqMeta = { source: 'permalink_sjs', targetPostId: id, targetPostPk: pk };
+    const opAuthor = String(post?.author?.username || '');
+    const reqMeta = { source: 'permalink_sjs', targetPostId: id, targetPostPk: pk, opAuthor };
 
     const tryDetailGraphqlFallback = () => {
       const dq = relaySessionCache.postDetailQuery || relaySessionCache.replyPageQuery;
@@ -413,6 +413,7 @@
                 focalPostId: id,
                 targetPostId: id,
                 targetPostPk: pk,
+                opAuthor,
                 detailOnly: true,
                 source: 'permalink_sjs'
               });
@@ -444,17 +445,24 @@
           const blocks = extractSjsScriptsFromHtml(html);
           let matchedScripts = 0;
           for (const raw of blocks) {
+            if (!raw) continue;
             if (
-              !raw ||
-              (
-                !raw.includes('reply_threads') &&
-                !raw.includes('containing_thread') &&
-                !raw.includes('thread_items') &&
-                !raw.includes('reply_control') &&
-                !raw.includes('text_post_app_info') &&
-                !raw.includes(id) &&
-                !(pk && raw.includes(pk))
-              )
+              raw.includes('BarcelonaRightPanel') ||
+              raw.includes('BarcelonaPostPageUpwardQuery') ||
+              raw.includes('BarcelonaLoggedOutRelatedPosts') ||
+              raw.includes('SuggestedUsers')
+            ) {
+              continue;
+            }
+            if (
+              !raw.includes('BarcelonaPostPageDownwardQuery') &&
+              !raw.includes('BarcelonaPostPageTargetQuery') &&
+              !raw.includes('direct_replies') &&
+              !raw.includes('reply_threads') &&
+              !raw.includes('containing_thread') &&
+              !raw.includes('thread_items') &&
+              !raw.includes(id) &&
+              !(pk && raw.includes(pk))
             ) {
               continue;
             }
@@ -465,6 +473,7 @@
                 focalPostId: id,
                 targetPostId: id,
                 targetPostPk: pk,
+                opAuthor,
                 detailOnly: true,
                 source: 'permalink_sjs'
               });

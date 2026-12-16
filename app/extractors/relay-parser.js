@@ -219,10 +219,18 @@
       return rec;
     };
 
+    const isRawPostLike = (obj) => Boolean(
+      obj &&
+      typeof obj === 'object' &&
+      typeof obj.code === 'string' &&
+      (typeof obj.taken_at === 'number' || typeof obj.taken_at === 'string') &&
+      obj.user
+    );
+
     const parseThreadItems = (arr) => {
       const recs = [];
       for (const item of arr) {
-        const rec = recordPost(item?.post || item);
+        const rec = recordPost(item?.post || item?.media || item);
         if (rec) recs.push(rec);
       }
       return recs;
@@ -238,10 +246,13 @@
             chains.push(recs);
             if (recs[0]?.id) orderedFeedIds.push(recs[0].id);
           }
+        } else if (item.media && typeof item.media === 'object') {
+          const rec = recordPost(item.media);
+          if (rec?.id) orderedFeedIds.push(rec.id);
         } else if (item.post && typeof item.post === 'object') {
           const rec = recordPost(item.post);
           if (rec?.id) orderedFeedIds.push(rec.id);
-        } else if (typeof item.code === 'string' && typeof item.taken_at === 'number' && item.user) {
+        } else if (isRawPostLike(item)) {
           const rec = recordPost(item);
           if (rec?.id) orderedFeedIds.push(rec.id);
         }
@@ -296,7 +307,9 @@
         }
       }
 
-      if (cur.reply_threads_connection?.page_info && typeof cur.reply_threads_connection.page_info.has_next_page === 'boolean') {
+      if (cur.direct_replies?.page_info && typeof cur.direct_replies.page_info.has_next_page === 'boolean') {
+        replyPageInfo = cur.direct_replies.page_info;
+      } else if (cur.reply_threads_connection?.page_info && typeof cur.reply_threads_connection.page_info.has_next_page === 'boolean') {
         replyPageInfo = cur.reply_threads_connection.page_info;
       } else if (
         !replyPageInfo &&
@@ -308,9 +321,11 @@
         replyPageInfo = cur.page_info;
       }
 
-      if (cur.post && typeof cur.post === 'object') {
+      if (cur.media && typeof cur.media === 'object') {
+        recordPost(cur.media);
+      } else if (cur.post && typeof cur.post === 'object') {
         recordPost(cur.post);
-      } else if (typeof cur.code === 'string' && typeof cur.taken_at === 'number' && cur.user) {
+      } else if (isRawPostLike(cur)) {
         recordPost(cur);
       }
 
@@ -339,7 +354,7 @@
 
     if (detailId && (isPermalink || replyChains.length > 0 || containingChain || (focalPostId && chains.length > 0))) {
       const mainPost = matchFocalInEntities() || focalRec || null;
-      const opAuthor = mainPost?.author?.username || '';
+      const opAuthor = mainPost?.author?.username || String(opts.opAuthor || meta?.opAuthor || '');
 
       const seenIds = new Set([detailId]);
       if (mainPost?.id) seenIds.add(mainPost.id);
@@ -394,6 +409,16 @@
         const rootAuthor = chain[0]?.author?.username || '';
         for (let i = 0; i < chain.length; i++) {
           pushReply(chain[i], i === 0 ? 0 : 1, i === 0 ? '' : rootAuthor);
+        }
+      }
+
+      if (isPermalink) {
+        for (const fid of orderedFeedIds) {
+          const rec = batch.entities.posts[fid];
+          if (rec) pushReply(rec, 0, '');
+        }
+        for (const rec of Object.values(batch.entities.posts)) {
+          pushReply(rec, 0, '');
         }
       }
 
