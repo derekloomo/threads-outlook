@@ -9,7 +9,6 @@
     enabled: true,
     blurMedia: true,
     hoverPeek: true,
-    externalPrefix: true,
     disguiseTab: true,
     accountEmail: 'work@company.com',
     displayName: 'Current User',
@@ -133,8 +132,7 @@
     }
     if (!base) base = zh ? `來自 ${post.author.username} 的新訊息` : `New message from ${post.author.username}`;
     const trimmed = base.length > 72 ? `${base.slice(0, 72)}…` : base;
-    if (!cfg.externalPrefix) return trimmed;
-    return `${zh ? '[外部郵件] ' : '[External] '}${trimmed}`;
+    return trimmed;
   };
 
   TCO.derivePreview = (post, lang) => {
@@ -329,7 +327,6 @@
         switchNative: 'Return to Original Threads',
         optBlur: 'Blur Images & Videos by Default',
         optPeek: 'Hover to Peek Blurred Media',
-        optPrefix: 'Show [External] Subject Prefix',
         optFolders: 'Show Folder Pane',
         newDraft: 'New E-mail Message (Draft)',
         nativeCompose: 'Switch to Original Threads Composer',
@@ -566,7 +563,6 @@
         switchNative: '切換回原版 Threads 介面',
         optBlur: '預設模糊圖片與影片',
         optPeek: '滑鼠懸停微預覽圖片',
-        optPrefix: '主旨顯示 [外部郵件] 前綴',
         optFolders: '顯示左側資料夾窗格',
         newDraft: '開啟偽裝撰寫草稿（工作筆記）',
         nativeCompose: '切換至原版 Threads 發文',

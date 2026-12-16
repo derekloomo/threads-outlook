@@ -68,7 +68,7 @@
 | **Home** | Return to For You Inbox & display official Classic Outlook Home Ribbon |
 | **Send / Receive** | Trigger immediate DOM resync |
 | **Folder** | Collapse or expand the Folder Pane |
-| **View** | Toggle Blur Media, Hover Peek, `[External]` prefix, and Folder Pane |
+| **View** | Toggle Blur Media, Hover Peek, and Folder Pane |
 | **Help** | Open Keyboard Shortcuts & Help dialog |
 
 **Home Ribbon Groups (Official Outlook Labels Only)**: `New` · `Delete` · `Respond` · `Quick Steps` · `Move` · `Tags` · `Find` · `Speech` · `Language`
