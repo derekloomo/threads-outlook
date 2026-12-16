@@ -1,4 +1,4 @@
-# Threads Classic Outlook
+# Working with Threads
 
 [繁體中文](README.md) | **English**
 
@@ -6,7 +6,7 @@
 [![Manifest V3](https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-107c10.svg)](manifest.json)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-424242.svg)](package.json)
 
-**A client-side Chrome & Edge (Manifest V3) extension that disguises Threads (`threads.com` / `threads.net`) as Classic Microsoft 365 Desktop Outlook (Windows 11 Fluent Light) — 100% local execution with zero external servers, zero credential access, and full English / Traditional Chinese bilingual support.**
+**A client-side Chrome & Edge (Manifest V3) extension that transforms Threads (`threads.com` / `threads.net`) into a Classic Desktop Mail reading workspace (Windows 11 Fluent Light) — 100% local execution with zero external servers, zero credential access, and full English / Traditional Chinese bilingual support.**
 
 ---
 
@@ -15,9 +15,9 @@
 - **Normalized JSON Feed**: Passive payload interception (`app/net-tap.js`) backed by a normalized Store supports **For You (`/`), Following (`/following`), Liked (`/liked`), Saved (`/saved`), Search, and Quoted Posts**, with DOM scraping kept as fallback.
 - **Zero-Jump Background Replies & Cursor Pagination**: Clicking **Load replies** fetches and expands nested replies in place without page navigation or scroll jumps, with **Load more replies** cursor pagination for long threads.
 - **Reliable Likes & Safe Interactions**: Sends Likes with preserved numeric `pk` (`media_id`), automatic rollback on mutation errors, guest sign-in dialog prevention, and background focus-trap guards.
-- **Seamless Native Composer & Direct Messages Handoff**: Clicking **New email** or pressing `N` switches directly to Threads' native composer; navigating to `/messages` suspends the overlay cleanly for native DM and restores Outlook automatically when returning to feeds.
-- **Classic Outlook Disguise & Privacy Controls**:
-  - **Style B Branding & Tab Disguise**: Outlook envelope × `@` icon alongside `disguiseTab` pure Outlook tab title and favicon masking.
+- **Seamless Native Composer & Direct Messages Handoff**: Clicking **New email** or pressing `N` switches directly to Threads' native composer; navigating to `/messages` suspends the overlay cleanly for native DM and restores the Classic Mail workspace automatically when returning to feeds.
+- **Classic Mail Disguise & Privacy Controls**:
+  - **Style B Branding & Tab Disguise**: Blue mail envelope × `@` icon alongside `disguiseTab` neutral mail tab title and favicon masking.
   - **Safe-Landing Blank Reading Pane**: Starts with a blank reading pane by default so media and post content stay hidden until selected.
   - **Unread Blue Bar & Inline Feedback**: Classic left unread bar, **Mark as unread**, and direct button status feedback (`Liked ✓`, `Synced ✓`).
   - **Media Blur & Click-to-Unlock**: Blurs images, link thumbnails, and videos by default; hover slightly peeks, clicking an individual image temporarily reveals it (auto-reblurring on post switch), with lightbox navigation and live MSE video mirroring.
@@ -39,7 +39,7 @@
 
 | Shortcut | Action |
 |---|---|
-| `Alt+Shift+O` (`MacCtrl+Shift+O` on macOS) | Toggle Classic Outlook overlay globally |
+| `Alt+Shift+O` (`MacCtrl+Shift+O` on macOS) | Toggle Classic Mail workspace overlay globally |
 | `J` / `K` or `↑` / `↓` | Select previous / next item |
 | `Space` | Reveal or hide blurred media in the current item |
 | `N` | Temporarily switch to native Threads to compose a new post |
@@ -49,13 +49,14 @@
 
 ## Privacy & Disclaimer
 
-- **100% Local Execution**: Everything runs inside your local browser with zero external relays, zero credential or cookie collection, and zero analytics/telemetry.
-- **Non-Affiliation**: Independent open-source project not affiliated with **Meta Platforms, Inc. (Threads)** or **Microsoft Corporation (Outlook)**. Press `Alt+Shift+O` anytime to return to native Threads.
+- **100% Local Execution**: Requires only `storage` and `threads.com` / `threads.net` host permissions (no `tabs` permission). Everything runs inside your local browser with zero external relays, zero credential or cookie collection, and zero analytics/telemetry. See [`PRIVACY.md`](PRIVACY.md).
+- **Non-Affiliation**: Independent open-source project not affiliated with **Meta Platforms, Inc. (Threads)**. Press `Alt+Shift+O` anytime to return to native Threads.
 
 ---
 
 ## Developer Docs & Changelog
 
+- Privacy policy: [`PRIVACY.md`](PRIVACY.md)
 - Architecture, verification, build & release workflow: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) · [`AGENTS.md`](AGENTS.md)
 - Release history: [`CHANGELOG.md`](CHANGELOG.md)
 - License: [`LICENSE`](LICENSE) (MIT)

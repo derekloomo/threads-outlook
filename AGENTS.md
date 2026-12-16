@@ -1,8 +1,8 @@
 # AGENTS.md — Architecture & Contributor Contract / AI 代理與貢獻者工程契約
 
-This document defines the exact architecture, module contracts, invariants, and verification rules for **Threads Classic Outlook**. Read this file completely before making any changes.
+This document defines the exact architecture, module contracts, invariants, and verification rules for **Working with Threads** (`threads-outlook`). Read this file completely before making any changes.
 
-本文件定義 **Threads Classic Outlook** 的完整架構、模組契約、關鍵不變量與驗證規範。進行任何修改前請務必詳閱。
+本文件定義 **Working with Threads**（`threads-outlook`）的完整架構、模組契約、關鍵不變量與驗證規範。進行任何修改前請務必詳閱。
 
 ---
 
@@ -92,7 +92,7 @@ All extension code lives at the repository root (`manifest.json`, `app/`, `popup
 
 | Key | Default Value | Type | Description (EN / 繁中) |
 |---|---|---|---|
-| `enabled` | `true` | `boolean` | Global Classic Outlook overlay toggle / 全站啟用傳統版 Outlook 介面 |
+| `enabled` | `true` | `boolean` | Global Classic Mail workspace overlay toggle / 全站啟用經典郵件工作區介面 |
 | `blurMedia` | `true` | `boolean` | Blur images, link thumbs & videos by default / 預設模糊圖片、縮圖與影片 |
 | `hoverPeek` | `true` | `boolean` | Slightly reveal blurred media on hover / 滑鼠懸停時微預覽模糊媒體 |
 | `disguiseTab` | `true` | `boolean` | Mask browser tab title & SVG favicon / 偽裝瀏覽器分頁標題與圖示 |
@@ -100,7 +100,7 @@ All extension code lives at the repository root (`manifest.json`, `app/`, `popup
 | `enableBetaFeatures` | `false` | `boolean` | Opt-in gate for experimental Posting & DM features (effective on `-dev` builds only; keep key parity everywhere) / 實驗功能開關（僅於 `-dev` 建置生效；三檔鍵值須保持一致） |
 | `accountEmail` | `'work@company.com'` | `string` | Mailbox account address shown in folder tree, profile tooltip & stock tab title / 顯示於資料夾樹、個人頭像提示與預設分頁標題的帳號電郵 |
 | `displayName` | `'Current User'` | `string` | Recipient display name in reading pane & profile badge initial / 閱讀窗格收件者顯示名稱與頭像字首 |
-| `tabTitle` | `'Inbox - Outlook'` | `string` | Custom tab title (stock titles `'Inbox - Outlook'`, `'收件匣 - Outlook'`, `'郵件 - Outlook'` auto-expand with `accountEmail`) / 自訂分頁標題（內建預設值會自動帶入帳號電郵） |
+| `tabTitle` | `'Inbox - Mail'` | `string` | Custom tab title (stock titles `'Inbox - Mail'`, `'收件匣 - 郵件'`, `'郵件 - 收件匣'` auto-expand with `accountEmail`) / 自訂分頁標題（內建預設值會自動帶入帳號電郵） |
 | `uiLang` | `'en'` | `'en' \| 'zh-Hant'` | Active UI language / 目前介面語言 |
 
 ### Preload Cache (`localStorage`) & Root Classes / 預載快取與根元素類別
@@ -179,7 +179,7 @@ Do **not** break any of the following invariants when modifying `app/schema.js`,
 
 ## 4. Clean-Room & UI Boundaries / 潔淨室與介面邊界規範
 
-1. **Single Theme Only / 單一主題原則**：Classic Microsoft 365 Desktop Outlook — **Windows 11 Fluent Light** only. Do not introduce alternate themes, dark mode palettes, or unrelated mail-client skins.
+1. **Single Theme & Trademark-Safe Copy / 單一主題與合規文案原則**：Classic Desktop Mail workspace — **Windows 11 Fluent Light** only. Keep all user-facing UI strings (`manifest.json`, `app/config.js`, `popup/`, `PRIVACY.md`) free of `Microsoft`, `Outlook`, `Exchange`, or `M365` trademarks (Windows system font fallback `'Microsoft JhengHei UI'` in CSS excepted). Do not introduce alternate themes, dark mode palettes, or unrelated mail-client skins.
 2. **Official Outlook Ribbon Labels Only / 僅使用官方 Outlook 功能區標籤**：
    - Tabs: `File` (`檔案`), `Home` (`常用`), `Send / Receive` (`傳送/接收`), `Folder` (`資料夾`), `View` (`檢視`), `Help` (`說明`).
    - Home Groups: `New` (`新增`), `Delete` (`刪除`), `Respond` (`回應`), `Quick Steps` (`快速步驟`), `Move` (`移動`), `Tags` (`標記`), `Find` (`尋找`), `Speech` (`語音`), `Language` (`語言`).
@@ -188,7 +188,7 @@ Do **not** break any of the following invariants when modifying `app/schema.js`,
 4. **Zero Secrets & Privacy First / 零機密外洩**：Never hardcode personal accounts, tokens, cookies, or corporate identities. Never add external analytics/CDNs or outbound requests outside Threads' own origin; keep `host_permissions` limited strictly to `threads.com` and `threads.net`.
 5. **File Hygiene / 檔案整潔**：
    - Save all text files as **UTF-8 without BOM**.
-   - Never commit `dist/`, `node_modules/`, `*.old`, `AGENTS.local.md`, `*.log`, `.DS_Store`, or `Thumbs.db`.
+   - Never commit `dist/`, `node_modules/`, `chrome-extension/`, `*.old`, `AGENTS.local.md`, `*.log`, `.DS_Store`, or `Thumbs.db`.
    - Maintain bilingual support (`en` + `zh-Hant`) for any new user-facing string in `app/config.js` (`TCO.I18N` / `TCO.I18N.register`) and `popup/popup.js` (`STRINGS`).
 
 ---
