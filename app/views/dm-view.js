@@ -13,6 +13,8 @@
   let dmPinToBottomUntil = 0;
   let dmSuppressScrollPull = false;
 
+  const isFallbackThreadName = (s) => !s || /^Thread\s+\S{1,8}$/i.test(String(s).trim());
+
   function safeStringify(val) {
     try {
       return JSON.stringify(val);
@@ -51,6 +53,7 @@
       if (dmSliceFlushTimer !== null) return;
       const runFlush = () => {
         dmSliceFlushTimer = null;
+        TCO.Runtime?.syncUnreadTabTitle?.();
         const activeCtx = dmSliceCtx;
         if (!activeCtx?.root || !document.contains(activeCtx.root)) return;
         const parts = TCO.Nav?.getActiveViewId?.(store) === 'dm'
@@ -129,7 +132,7 @@
 
     if (res?.ok) {
       input.value = '';
-      dmPinToBottomUntil = Date.now() + 2600;
+      dmPinToBottomUntil = Date.now() + 4500;
       store.dmOlderWindowUntil = 0;
       const tid = store.dmActiveThreadId || store.dmChat?.threadId || TCO.DmAdapter?.getDmThreadId?.() || '';
       if (store.dmActiveThreadId) store.dmDraftByThread.delete(store.dmActiveThreadId);
@@ -573,7 +576,15 @@
       const storeMsgs = getStoreMessages(store, tid);
       const msgs = storeMsgs.length ? storeMsgs : (chat?.messages || []);
       const matchedThread = allThreads.find((t) => t.id === tid) || null;
-      const partner = chat?.partnerName || matchedThread?.name || 'Direct Message';
+      const chatPartnerName = String(chat?.partnerName || '').trim();
+      const matchedName = String(matchedThread?.name || '').trim();
+      const partner = (
+        (!chatPartnerName || isFallbackThreadName(chatPartnerName) || /^Direct Message$/i.test(chatPartnerName)) &&
+        matchedName &&
+        !isFallbackThreadName(matchedName)
+      )
+        ? matchedName
+        : (chatPartnerName || matchedName || 'Direct Message');
       const partnerHandle = chat?.partnerUsername || matchedThread?.partnerUsername || '';
       const selfLabel = (store.config.displayName || '').trim() || (lang === 'zh-Hant' ? '我' : 'You');
       const canReply = Boolean(chat?.canReply);
@@ -589,14 +600,15 @@
       lastReadingFp = fp;
       pane.classList.remove('empty');
 
-      const buildMsgs = () => {
-        if (!msgs.length) {
-          return `<div class="tco-empty">${store.dmBusy ? rd.dmLoading : rd.dmEmpty}</div>`;
-        }
+      const buildMsgItems = () => {
+        if (!msgs.length) return [];
         const blurCls = revealed ? '' : `blurred ${store.config.hoverPeek ? 'peek' : ''}`;
         return msgs.map((m) => {
           if (m.kind === 'divider') {
-            return `<div class="tco-dm-divider"><span>${esc(m.text)}</span></div>`;
+            return {
+              key: `msg:${m.id}`,
+              html: `<div class="tco-dm-divider"><span>${esc(m.text)}</span></div>`
+            };
           }
           const who = m.isSelf ? selfLabel : partner;
           const shared = (m.sharedPosts || []).map((sp) => `
@@ -626,18 +638,21 @@
             ? TCO.FeedView.renderMediaHtml(m.media, m.id, revealed, revealKey, store)
             : '';
 
-          return `
-            <div class="tco-dm-msg ${m.isSelf ? 'self' : 'other'}">
-              <div class="tco-dm-msg-head">
-                <span class="tco-dm-sender">${esc(who)}</span>
-                ${unsendHtml}
+          return {
+            key: `msg:${m.id}`,
+            html: `
+              <div class="tco-dm-msg ${m.isSelf ? 'self' : 'other'}">
+                <div class="tco-dm-msg-head">
+                  <span class="tco-dm-sender">${esc(who)}</span>
+                  ${unsendHtml}
+                </div>
+                ${m.text ? `<div class="tco-dm-text">${TCO.linkify(m.text)}</div>` : ''}
+                ${mediaMarkup}
+                ${shared}
               </div>
-              ${m.text ? `<div class="tco-dm-text">${TCO.linkify(m.text)}</div>` : ''}
-              ${mediaMarkup}
-              ${shared}
-            </div>
-          `;
-        }).join('');
+            `
+          };
+        });
       };
 
       const bannerHtml = hasDmMedia ? `
@@ -649,7 +664,18 @@
         </div>
       ` : '';
 
-      const listMarkup = buildMsgs();
+      const msgItems = buildMsgItems();
+      const emptyMarkup = `<div class="tco-empty">${store.dmBusy ? rd.dmLoading : rd.dmEmpty}</div>`;
+      const patchListNode = (listEl) => {
+        if (!listEl) return;
+        if (msgs.length > 0 && typeof TCO.Dom?.patchKeyedChildren === 'function') {
+          TCO.Dom.patchKeyedChildren(listEl, msgItems);
+        } else if (msgs.length > 0) {
+          TCO.Dom.setHtml(listEl, msgItems.map((it) => it.html).join(''));
+        } else {
+          TCO.Dom.setHtml(listEl, emptyMarkup);
+        }
+      };
 
       if (existing && existing.dataset.tid === tid) {
         const scroller = existing.querySelector('.tco-dm-scroll');
@@ -669,7 +695,7 @@
         if (subj) subj.textContent = rd.dmTitle(partner);
         dmSuppressScrollPull = true;
         TCO.Dom.setHtml(existing.querySelector('.tco-dm-banner'), bannerHtml);
-        TCO.Dom.setHtml(existing.querySelector('.tco-dm-list'), listMarkup);
+        patchListNode(existing.querySelector('.tco-dm-list'));
         const sendBtn = existing.querySelector('.tco-dm-send');
         if (sendBtn) sendBtn.disabled = !canReply;
 
@@ -696,6 +722,13 @@
         } else {
           setTimeout(finalizeScroll, 0);
         }
+        if (pinBottom) {
+          setTimeout(() => {
+            if (Date.now() < dmPinToBottomUntil && scroller && document.contains(scroller)) {
+              scroller.scrollTop = scroller.scrollHeight;
+            }
+          }, 120);
+        }
         return;
       }
 
@@ -718,7 +751,7 @@
           </div>
           <div class="tco-dm-banner">${bannerHtml}</div>
           <div class="tco-reading-scroll tco-dm-scroll">
-            <div class="tco-dm-list">${listMarkup}</div>
+            <div class="tco-dm-list"></div>
           </div>
           <div class="tco-dm-composer">
             <textarea id="tco-dm-input" class="tco-dm-input" rows="2" placeholder="${rd.dmReplyPh}">${esc(draft)}</textarea>
@@ -726,6 +759,7 @@
           </div>
         </div>
       `;
+      patchListNode(pane.querySelector('.tco-dm-list'));
 
       const scroller = pane.querySelector('.tco-dm-scroll');
       if (scroller) {

@@ -76,6 +76,7 @@
     const inboxUrl = `${getBaseOrigin()}/messages`;
     const task = fetch(inboxUrl, {
       credentials: 'include',
+      cache: 'no-store',
       headers: { Accept: 'text/html,application/xhtml+xml' }
     })
       .then((resp) => {
@@ -157,6 +158,7 @@
     const tryUrl = (url) =>
       fetch(url, {
         credentials: 'include',
+        cache: 'no-store',
         headers: { Accept: 'text/html,application/xhtml+xml' }
       }).then((resp) => {
         const finalUrl = String(resp?.url || '');
@@ -412,7 +414,7 @@
         let handedOff = false;
         try {
           if (!document.contains(box)) return;
-          box.focus();
+          try { box.focus({ preventScroll: true }); } catch (_) { box.focus(); }
           const sel = window.getSelection();
           if (sel) {
             const range = document.createRange();

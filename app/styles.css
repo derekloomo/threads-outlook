@@ -1713,6 +1713,7 @@ html.tco-ready::before {
   display: flex;
   flex-direction: column;
   padding: 14px 20px 18px;
+  overflow-anchor: none;
 }
 
 .tco-dm-list {

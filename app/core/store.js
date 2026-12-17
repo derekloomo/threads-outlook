@@ -62,6 +62,8 @@
     } catch (_) {}
   }
 
+  const isFallbackThreadName = (s) => !s || /^Thread\s+\S{1,8}$/i.test(String(s).trim());
+
   function compareDmThreads(a, b) {
     return (Number(b?.lastActivityAt || 0) - Number(a?.lastActivityAt || 0)) || String(a?.id || '').localeCompare(String(b?.id || ''));
   }
@@ -586,9 +588,15 @@
             const nextActivity = Number(norm.lastActivityAt || 0);
             const mergedActivity = Math.max(prevActivity, nextActivity);
             const isNewerOrEqual = nextActivity >= prevActivity;
+            const mergedName = (!isFallbackThreadName(prev.name) && isFallbackThreadName(norm.name))
+              ? prev.name
+              : (norm.name || prev.name || '');
             merged = {
               ...prev,
               ...norm,
+              name: mergedName,
+              avatarLetter: (mergedName[0] || prev.avatarLetter || norm.avatarLetter || 'M').toUpperCase(),
+              avatarColor: typeof TCO.hashColor === 'function' ? TCO.hashColor(mergedName) : (prev.avatarColor || norm.avatarColor),
               partnerUsername: norm.partnerUsername || prev.partnerUsername || '',
               avatarUrl: norm.avatarUrl || prev.avatarUrl || '',
               preview: (isNewerOrEqual && norm.preview) ? norm.preview : (prev.preview || norm.preview || ''),
