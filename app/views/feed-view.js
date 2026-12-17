@@ -370,7 +370,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:6px">
             <button type="button" class="tco-pill-btn ${r.viewerState.isLiked ? 'liked' : ''}" data-act="like" data-id="${esc(r.id)}">${r.viewerState.isLiked ? TCO.Icons.get('threadsHeartOn') : TCO.Icons.get('threadsHeart')}${r.metrics.likesLabel ? `<span>${esc(r.metrics.likesLabel)}</span>` : ''}</button>
-            ${TCO.isBetaActive?.(store.config) ? `<button type="button" class="tco-pill-btn" data-act="compose-reply" data-id="${esc(r.id)}" title="${rd.replyAction}">${TCO.Icons.get('threadsComment')}</button>` : ''}
+            ${(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config)) ? `<button type="button" class="tco-pill-btn" data-act="compose-reply" data-id="${esc(r.id)}" title="${rd.replyAction}">${TCO.Icons.get('threadsComment')}</button>` : ''}
             <span class="tco-date-text">${esc(ts.full)}</span>
           </div>
         </div>
@@ -562,7 +562,7 @@
 
   function renderCompose(ctx, pane) {
     const store = ctx.store;
-    if (!TCO.isBetaActive?.(store.config)) {
+    if (!(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config))) {
       store.readingOverlay = null;
       renderPostReading(ctx, pane);
       return;
@@ -838,7 +838,7 @@
       r.thread.expandRepliesLabel,
       revealed,
       store.config.hoverPeek,
-      Boolean(TCO.isBetaActive?.(store.config)),
+      Boolean(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config)),
       Array.from(store.unlockedMediaKeys || []).join(',')
     ].join('§');
   }
@@ -896,7 +896,7 @@
       post.content.media.length, post.content.linkCards.length, Boolean(post.content.quotedPost),
       post.metrics.likesLabel, post.metrics.repliesLabel, post.metrics.repostsLabel,
       post.viewerState.isLiked, revealed, store.config.hoverPeek,
-      summaryOpen, flagged, showInfo, Boolean(TCO.isBetaActive?.(store.config)),
+      summaryOpen, flagged, showInfo, Boolean(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config)),
       Array.from(store.unlockedMediaKeys || []).join(',')
     ].join('§');
 
@@ -1018,7 +1018,7 @@
                 ${TCO.Icons.get('reply')}
                 <span class="tco-thread-btn-label">${threadLabel}</span>
               </button>
-              ${TCO.isBetaActive?.(store.config) ? `
+              ${(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config)) ? `
                 <button type="button" class="tco-btn" data-act="compose-reply" data-id="${esc(post.id)}">
                   ${TCO.Icons.get('threadsComment')}
                   <span>${rd.replyAction}</span>
@@ -1185,7 +1185,7 @@
         if (store.loadingReplyId && store.loadingReplyId !== mainId) {
           return { listDirty, readingDirty };
         }
-        if (store.selectedId && mainId !== store.selectedId) {
+        if (store.openedDetailFromFeed && store.selectedId && mainId !== store.selectedId) {
           return { listDirty, readingDirty };
         }
         if (store.registerReplyIds?.((snap.replies || []).map((r) => r.id))) {
@@ -1205,18 +1205,21 @@
         }
         const main = store.resolvePost(candidateMain) || candidateMain;
         store.detailPost = main;
+        const feedIds = store.getFolderFeedIds?.(store.folder) || [];
         if (isKnownReply) {
           if ((!prev || TCO.Schema.hasPostChanged(prev, main)) && store.selectedId === main.id) {
             readingDirty = true;
           }
-        } else if (!authorMismatch && (!prev || TCO.Schema.hasPostChanged(prev, main))) {
+        } else if (!authorMismatch && (!prev || TCO.Schema.hasPostChanged(prev, main) || !feedIds.includes(main.id))) {
           store.commitFeed([main.id], { append: false, feedKind: store.activeFeedKind });
           listDirty = true;
           if (store.selectedId === main.id) readingDirty = true;
         }
-        if (store.loadingReplyId === main.id || (!store.selectedId && store.config.blankReadingOnStart === false)) {
+        const isDirectPermalink = !store.openedDetailFromFeed;
+        if (store.loadingReplyId === main.id || !store.selectedId || (isDirectPermalink && store.selectedId !== main.id)) {
           if (store.selectedId !== main.id) readingDirty = true;
           store.selectedId = main.id;
+          store.repliesOpenIds.add(main.id);
           if (store.hasUserSelectedPost) store.markRead?.(main.id);
         }
         const merged = store.mergeDetailReplies(main.id, snap.replies || []);

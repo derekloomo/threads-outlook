@@ -31,7 +31,7 @@
       hoverPeek: 'Reveal blurred media on hover',
       disguiseTab: 'Disguise browser tab title & icon',
       blankReadingOnStart: 'Start with blank reading pane',
-      enableBetaFeatures: 'Enable Beta features (Posting & Direct Messages)',
+      enableBetaFeatures: 'Enable Direct Messages (Beta)',
       identitySection: 'Mailbox Identity',
       accountEmail: 'Account Email',
       displayName: 'Display Name',
@@ -52,7 +52,7 @@
       hoverPeek: '滑鼠懸停時預覽模糊媒體',
       disguiseTab: '偽裝分頁標題及圖示',
       blankReadingOnStart: '啟動時保持閱讀窗空白',
-      enableBetaFeatures: '啟用 Beta 實驗功能（發文／回覆與 DM 私訊）',
+      enableBetaFeatures: '啟用私訊 DM（Beta 實驗功能）',
       identitySection: '信箱身分設定',
       accountEmail: '帳號電郵',
       displayName: '顯示名稱',
@@ -217,7 +217,7 @@
     renderStatus();
   }
 
-  function bindEvents(isDev = false) {
+  function bindEvents() {
     els.enabled.addEventListener('change', () => {
       broadcastPatch({ enabled: els.enabled.checked })
         .then(() => renderStatus())
@@ -236,11 +236,9 @@
     els.blank?.addEventListener('change', () =>
       broadcastPatch({ blankReadingOnStart: els.blank.checked }).catch((err) => console.warn('[TCO popup]', err))
     );
-    if (isDev) {
-      els.beta?.addEventListener('change', () =>
-        broadcastPatch({ enableBetaFeatures: els.beta.checked }).catch((err) => console.warn('[TCO popup]', err))
-      );
-    }
+    els.beta?.addEventListener('change', () =>
+      broadcastPatch({ enableBetaFeatures: els.beta.checked }).catch((err) => console.warn('[TCO popup]', err))
+    );
 
     els.langBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -273,17 +271,12 @@
     if (displayVer && els.versionTag) {
       els.versionTag.textContent = `v${displayVer}`;
     }
-    const isDev = /-dev\b/i.test(String(manifest?.version_name || ''));
-    if (!isDev) {
-      const betaRow = els.beta?.closest?.('.check-row');
-      if (betaRow) betaRow.style.display = 'none';
-    }
 
     const saved = await chrome.storage.sync.get(Object.keys(DEFAULT_CONFIG));
     state = { ...DEFAULT_CONFIG, ...(saved || {}) };
     syncInputs();
     applyLocalization();
-    bindEvents(isDev);
+    bindEvents();
     await probeActiveTab();
   }
 

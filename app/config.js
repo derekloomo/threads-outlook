@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.5.0';
-  TCO.VERSION_DISPLAY = '1.5.0';
+  TCO.VERSION = '1.6.0';
+  TCO.VERSION_DISPLAY = '1.6.0';
 
   TCO.getBuildVersion = () => {
     try {
@@ -26,7 +26,7 @@
     return /-dev\b/i.test(v);
   };
 
-  TCO.isBetaActive = (cfg) => Boolean(TCO.isDevBuild() && cfg?.enableBetaFeatures);
+  TCO.isBetaActive = (cfg) => Boolean(cfg?.enableBetaFeatures);
 
   TCO.DEFAULT_CONFIG = {
     enabled: true,
@@ -178,9 +178,9 @@
 
   TCO.I18N = {
     en: {
-      enableBetaFeatures: 'Enable Beta features (Posting & Direct Messages)',
+      enableBetaFeatures: 'Enable Direct Messages (Beta)',
       betaBadge: 'BETA',
-      betaDisabledNotice: 'Posting and Direct Messages are currently in Beta. Enable Beta features in Settings to use them.',
+      betaDisabledNotice: 'Direct Messages are currently in Beta. Enable Direct Messages (Beta) in Settings to use them.',
       betaEnableBtn: 'Enable Beta Features',
       searchPlaceholder: 'Search',
       clearSearch: 'Clear search',
@@ -367,7 +367,7 @@
         optBlur: 'Blur Images & Videos by Default',
         optPeek: 'Hover to Peek Blurred Media',
         optBlankStart: 'Start with Blank Reading Pane',
-        optBeta: 'Enable Beta Features (Posting & DM)',
+        optBeta: 'Enable Direct Messages (Beta)',
         optFolders: 'Show Folder Pane',
         newDraft: 'New E-mail Message (Draft)',
         nativeCompose: 'Switch to Original Threads Composer',
@@ -447,9 +447,9 @@
       }
     },
     'zh-Hant': {
-      enableBetaFeatures: '啟用 Beta 實驗功能（發文／回覆與 DM 私訊）',
+      enableBetaFeatures: '啟用私訊 DM（Beta 實驗功能）',
       betaBadge: 'BETA',
-      betaDisabledNotice: '發文／回覆與 DM 私訊目前為 Beta 實驗功能，請先於「設定」開啟 Beta 功能後使用。',
+      betaDisabledNotice: '私訊（DM）目前為 Beta 實驗功能，請先於「設定」開啟後使用。',
       betaEnableBtn: '啟用 Beta 功能',
       searchPlaceholder: '搜尋',
       clearSearch: '清除搜尋',
@@ -636,7 +636,7 @@
         optBlur: '預設模糊圖片與影片',
         optPeek: '滑鼠懸停微預覽圖片',
         optBlankStart: '啟動時保持閱讀窗空白',
-        optBeta: '啟用 Beta 實驗功能（發文與私訊）',
+        optBeta: '啟用私訊 DM（Beta）',
         optFolders: '顯示左側資料夾窗格',
         newDraft: '開啟偽裝撰寫草稿（工作筆記）',
         nativeCompose: '切換至原版 Threads 發文',

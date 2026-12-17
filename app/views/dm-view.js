@@ -10,6 +10,10 @@
   const dmSliceStores = new WeakSet();
   let dmSliceCtx = null;
   let dmSliceFlushTimer = null;
+  let dmPinToBottomUntil = 0;
+  let dmSuppressScrollPull = false;
+
+  const isFallbackThreadName = (s) => !s || /^Thread\s+\S{1,8}$/i.test(String(s).trim());
 
   function safeStringify(val) {
     try {
@@ -49,11 +53,12 @@
       if (dmSliceFlushTimer !== null) return;
       const runFlush = () => {
         dmSliceFlushTimer = null;
+        TCO.Runtime?.syncUnreadTabTitle?.();
         const activeCtx = dmSliceCtx;
         if (!activeCtx?.root || !document.contains(activeCtx.root)) return;
         const parts = TCO.Nav?.getActiveViewId?.(store) === 'dm'
-          ? ['folders', 'list', 'reading', 'status']
-          : ['folders'];
+          ? ['rail', 'folders', 'list', 'reading', 'status']
+          : ['rail', 'folders'];
         renderParts(activeCtx, parts);
       };
       if (typeof requestAnimationFrame === 'function') {
@@ -92,7 +97,7 @@
     lastOlderPull = now;
     store.dmOlderWindowUntil = now + 4500;
     store.dmLoadingOlder = true;
-    TCO.Extractor?.loadOlderDm?.();
+    TCO.Extractor?.loadOlderDm?.(store.dmActiveThreadId);
     if (!silent) ctx.toast?.(store.t().toasts.loadingOlder);
     setTimeout(() => TCO.Runtime?.resync?.(), 450);
     setTimeout(() => TCO.Runtime?.resync?.(), 1100);
@@ -127,7 +132,62 @@
 
     if (res?.ok) {
       input.value = '';
+      dmPinToBottomUntil = Date.now() + 4500;
+      store.dmOlderWindowUntil = 0;
+      const tid = store.dmActiveThreadId || store.dmChat?.threadId || TCO.DmAdapter?.getDmThreadId?.() || '';
       if (store.dmActiveThreadId) store.dmDraftByThread.delete(store.dmActiveThreadId);
+
+      if (tid) {
+        const now = Date.now();
+        const optMsg = TCO.Schema?.createDmMessageRecord
+          ? TCO.Schema.createDmMessageRecord({
+              id: `opt-${now}`,
+              kind: 'message',
+              isSelf: true,
+              text,
+              timestamp: now,
+              media: [],
+              sharedPosts: [],
+              hasMedia: false
+            })
+          : {
+              id: `opt-${now}`,
+              kind: 'message',
+              isSelf: true,
+              text,
+              timestamp: now,
+              media: [],
+              sharedPosts: [],
+              hasMedia: false
+            };
+        const timeLabel = typeof TCO.formatTimestamp === 'function'
+          ? (TCO.formatTimestamp(now, store.lang?.() || 'en')?.short || '')
+          : '';
+        const prevThread = getStoreThreads(store).find((t) => t.id === tid) || null;
+        const threadPatch = {
+          ...(prevThread || { id: tid }),
+          id: tid,
+          preview: text,
+          lastActivityAt: now,
+          timeLabel: timeLabel || prevThread?.timeLabel || ''
+        };
+        store.dmOlderWindowUntil = 0;
+        const upsertTarget = typeof store.upsertDmData === 'function'
+          ? store
+          : (typeof TCO.Store?.upsertDmData === 'function' ? TCO.Store : null);
+        if (upsertTarget) {
+          upsertTarget.upsertDmData({
+            threads: [threadPatch],
+            messagesByThreadId: { [tid]: [optMsg] },
+            activeThreadId: tid
+          });
+        }
+        renderParts(ctx, ['list', 'reading', 'status']);
+        setTimeout(() => {
+          TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
+        }, 1200);
+      }
+
       setTimeout(() => {
         const liveBtn = sendBtn?.isConnected ? sendBtn : ctx.root?.querySelector('.tco-dm-send');
         TCO.Dom?.flashButtonState?.(liveBtn, tr.feedback.sent, {
@@ -139,7 +199,9 @@
       ctx.toast?.(tr.toasts.dmSent);
       setTimeout(() => {
         const box = ctx.root?.querySelector('#tco-dm-input');
-        if (box && document.contains(box)) box.focus();
+        if (box && document.contains(box)) {
+          try { box.focus({ preventScroll: true }); } catch (_) { box.focus(); }
+        }
       }, 180);
       setTimeout(() => TCO.Runtime?.resync?.(), 380);
       setTimeout(() => TCO.Runtime?.resync?.(), 1000);
@@ -164,13 +226,20 @@
     store.readingOverlay = null;
     store.dmActiveThreadId = tid;
     lastReadingFp = '';
-    const needFetch = getStoreMessages(store, tid).length <= 1 && typeof TCO.DmAdapter?.fetchDmThreadMessages === 'function';
+    if (typeof store.markDmThreadRead === 'function') store.markDmThreadRead(tid);
+    else TCO.Store?.markDmThreadRead?.(tid);
+    TCO.Runtime?.syncUnreadTabTitle?.();
+    TCO.DmAdapter?.pokeDmPolling?.();
+    const navigated = TCO.Extractor?.isOnMessagesPage?.()
+      ? Boolean(TCO.Extractor?.openDmThread?.(tid))
+      : false;
+    const needFetch = typeof TCO.DmAdapter?.fetchDmThreadMessages === 'function' &&
+      (getStoreMessages(store, tid).length <= 1 || !navigated);
     store.dmBusy = needFetch;
-    if (TCO.Extractor?.isOnMessagesPage?.()) {
-      TCO.Extractor?.openDmThread?.(tid);
+    if (navigated) {
       setTimeout(() => TCO.Runtime?.resync?.(), 350);
     }
-    renderParts(ctx, ['list', 'reading', 'status']);
+    renderParts(ctx, ['rail', 'folders', 'list', 'reading', 'status']);
     if (needFetch) {
       Promise.resolve(TCO.DmAdapter.fetchDmThreadMessages(tid))
         .then((res) => {
@@ -291,11 +360,12 @@
   }
 
   function filteredThreads(store) {
-    let list = getStoreThreads(store);
+    let list = getStoreThreads(store).slice();
     const q = String(store.searchQuery || '').trim().toLowerCase();
     if (q) {
       list = list.filter((t) => `${t.name || ''} ${t.preview || ''}`.toLowerCase().includes(q));
     }
+    list.sort((a, b) => (Number(b?.lastActivityAt || 0) - Number(a?.lastActivityAt || 0)) || String(a?.id || '').localeCompare(String(b?.id || '')));
     return list;
   }
 
@@ -509,7 +579,15 @@
       const storeMsgs = getStoreMessages(store, tid);
       const msgs = storeMsgs.length ? storeMsgs : (chat?.messages || []);
       const matchedThread = allThreads.find((t) => t.id === tid) || null;
-      const partner = chat?.partnerName || matchedThread?.name || 'Direct Message';
+      const chatPartnerName = String(chat?.partnerName || '').trim();
+      const matchedName = String(matchedThread?.name || '').trim();
+      const partner = (
+        (!chatPartnerName || isFallbackThreadName(chatPartnerName) || /^Direct Message$/i.test(chatPartnerName)) &&
+        matchedName &&
+        !isFallbackThreadName(matchedName)
+      )
+        ? matchedName
+        : (chatPartnerName || matchedName || 'Direct Message');
       const partnerHandle = chat?.partnerUsername || matchedThread?.partnerUsername || '';
       const selfLabel = (store.config.displayName || '').trim() || (lang === 'zh-Hant' ? '我' : 'You');
       const canReply = Boolean(chat?.canReply);
@@ -525,14 +603,15 @@
       lastReadingFp = fp;
       pane.classList.remove('empty');
 
-      const buildMsgs = () => {
-        if (!msgs.length) {
-          return `<div class="tco-empty">${store.dmBusy ? rd.dmLoading : rd.dmEmpty}</div>`;
-        }
+      const buildMsgItems = () => {
+        if (!msgs.length) return [];
         const blurCls = revealed ? '' : `blurred ${store.config.hoverPeek ? 'peek' : ''}`;
         return msgs.map((m) => {
           if (m.kind === 'divider') {
-            return `<div class="tco-dm-divider"><span>${esc(m.text)}</span></div>`;
+            return {
+              key: `msg:${m.id}`,
+              html: `<div class="tco-dm-divider"><span>${esc(m.text)}</span></div>`
+            };
           }
           const who = m.isSelf ? selfLabel : partner;
           const shared = (m.sharedPosts || []).map((sp) => `
@@ -546,7 +625,8 @@
           `).join('');
 
           const isArmed = store.dmUnsendingId === m.id;
-          const unsendHtml = m.isSelf
+          const canUnsend = Boolean(m.isSelf && !String(m.id || '').startsWith('opt-'));
+          const unsendHtml = canUnsend
             ? (isArmed
                 ? `
                   <span style="display:inline-flex;align-items:center;gap:4px">
@@ -561,18 +641,21 @@
             ? TCO.FeedView.renderMediaHtml(m.media, m.id, revealed, revealKey, store)
             : '';
 
-          return `
-            <div class="tco-dm-msg ${m.isSelf ? 'self' : 'other'}">
-              <div class="tco-dm-msg-head">
-                <span class="tco-dm-sender">${esc(who)}</span>
-                ${unsendHtml}
+          return {
+            key: `msg:${m.id}`,
+            html: `
+              <div class="tco-dm-msg ${m.isSelf ? 'self' : 'other'}">
+                <div class="tco-dm-msg-head">
+                  <span class="tco-dm-sender">${esc(who)}</span>
+                  ${unsendHtml}
+                </div>
+                ${m.text ? `<div class="tco-dm-text">${TCO.linkify(m.text)}</div>` : ''}
+                ${mediaMarkup}
+                ${shared}
               </div>
-              ${m.text ? `<div class="tco-dm-text">${TCO.linkify(m.text)}</div>` : ''}
-              ${mediaMarkup}
-              ${shared}
-            </div>
-          `;
-        }).join('');
+            `
+          };
+        });
       };
 
       const bannerHtml = hasDmMedia ? `
@@ -584,7 +667,18 @@
         </div>
       ` : '';
 
-      const listMarkup = buildMsgs();
+      const msgItems = buildMsgItems();
+      const emptyMarkup = `<div class="tco-empty">${store.dmBusy ? rd.dmLoading : rd.dmEmpty}</div>`;
+      const patchListNode = (listEl) => {
+        if (!listEl) return;
+        if (msgs.length > 0 && typeof TCO.Dom?.patchKeyedChildren === 'function') {
+          TCO.Dom.patchKeyedChildren(listEl, msgItems);
+        } else if (msgs.length > 0) {
+          TCO.Dom.setHtml(listEl, msgItems.map((it) => it.html).join(''));
+        } else {
+          TCO.Dom.setHtml(listEl, emptyMarkup);
+        }
+      };
 
       if (existing && existing.dataset.tid === tid) {
         const scroller = existing.querySelector('.tco-dm-scroll');
@@ -592,6 +686,7 @@
         const prevTop = scroller ? scroller.scrollTop : 0;
         const prevH = scroller ? scroller.scrollHeight : 0;
         const prepending = Date.now() < store.dmOlderWindowUntil;
+        const pinBottom = Date.now() < dmPinToBottomUntil;
 
         let detached = false;
         if (ctx.videoMirror?.isActive?.()) {
@@ -601,8 +696,9 @@
 
         const subj = existing.querySelector('.tco-subject-text');
         if (subj) subj.textContent = rd.dmTitle(partner);
+        dmSuppressScrollPull = true;
         TCO.Dom.setHtml(existing.querySelector('.tco-dm-banner'), bannerHtml);
-        TCO.Dom.setHtml(existing.querySelector('.tco-dm-list'), listMarkup);
+        patchListNode(existing.querySelector('.tco-dm-list'));
         const sendBtn = existing.querySelector('.tco-dm-send');
         if (sendBtn) sendBtn.disabled = !canReply;
 
@@ -610,9 +706,31 @@
 
         if (scroller) {
           const dh = scroller.scrollHeight - prevH;
-          if (prepending && dh > 0) scroller.scrollTop = prevTop + dh;
+          if (pinBottom) scroller.scrollTop = scroller.scrollHeight;
+          else if (prepending && dh > 0) scroller.scrollTop = prevTop + dh;
           else if (nearBottom && !prepending) scroller.scrollTop = scroller.scrollHeight;
           else scroller.scrollTop = prevTop;
+        }
+        const finalizeScroll = () => {
+          try {
+            if (scroller && document.contains(scroller) && (pinBottom || (nearBottom && !prepending))) {
+              scroller.scrollTop = scroller.scrollHeight;
+            }
+          } finally {
+            dmSuppressScrollPull = false;
+          }
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(finalizeScroll);
+        } else {
+          setTimeout(finalizeScroll, 0);
+        }
+        if (pinBottom) {
+          setTimeout(() => {
+            if (Date.now() < dmPinToBottomUntil && scroller && document.contains(scroller)) {
+              scroller.scrollTop = scroller.scrollHeight;
+            }
+          }, 120);
         }
         return;
       }
@@ -636,7 +754,7 @@
           </div>
           <div class="tco-dm-banner">${bannerHtml}</div>
           <div class="tco-reading-scroll tco-dm-scroll">
-            <div class="tco-dm-list">${listMarkup}</div>
+            <div class="tco-dm-list"></div>
           </div>
           <div class="tco-dm-composer">
             <textarea id="tco-dm-input" class="tco-dm-input" rows="2" placeholder="${rd.dmReplyPh}">${esc(draft)}</textarea>
@@ -644,12 +762,19 @@
           </div>
         </div>
       `;
+      patchListNode(pane.querySelector('.tco-dm-list'));
 
       const scroller = pane.querySelector('.tco-dm-scroll');
       if (scroller) {
         scroller.scrollTop = scroller.scrollHeight;
         scroller.addEventListener('scroll', () => {
-          if (scroller.scrollTop < 60 && TCO.Nav.getActiveViewId(store) === 'dm' && store.dmActiveThreadId) {
+          if (dmSuppressScrollPull || Date.now() < dmPinToBottomUntil) return;
+          if (
+            scroller.scrollHeight > scroller.clientHeight + 40 &&
+            scroller.scrollTop < 60 &&
+            TCO.Nav.getActiveViewId(store) === 'dm' &&
+            store.dmActiveThreadId
+          ) {
             pullOlderDm(ctx, true);
           }
         });
@@ -708,6 +833,8 @@
       unsendTimer = null;
       clearDmSliceFlush();
       dmAutoFetchAttempted = false;
+      dmPinToBottomUntil = 0;
+      dmSuppressScrollPull = false;
       ctx.store.dmUnsendingId = null;
       lastReadingFp = '';
       ctx.videoMirror?.stop?.();

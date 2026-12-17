@@ -6,6 +6,7 @@
   const FAVICON_URI =
     "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='9' y='5' width='20' height='22' rx='2' fill='%2328a8ea'/%3E%3Cpath d='M9 11l10 7 10-7v14a2 2 0 0 1-2 2H11a2 2 0 0 1-2-2V11z' fill='%231490df'/%3E%3Crect x='2' y='7' width='18' height='18' rx='2.5' fill='%230f6cbd'/%3E%3Ccircle cx='11' cy='16' r='4.8' fill='none' stroke='%23ffffff' stroke-width='2.6'/%3E%3C/svg%3E";
   const STOCK_TITLES = new Set(['Inbox - Mail', '收件匣 - 郵件', '郵件 - 收件匣']);
+  const UNREAD_PREFIX_RE = /^\(\d+\+?\)\s*/;
 
   let config = { ...TCO.DEFAULT_CONFIG };
   let view = null;
@@ -26,7 +27,7 @@
   let suspendedForMessages = false;
 
   const isMessagesPath = () => /^\/messages(\/|$)/i.test(location.pathname || '');
-  const shouldSuspendForMessages = () => Boolean(config.enabled && !TCO.isDevBuild?.() && isMessagesPath());
+  const shouldSuspendForMessages = () => Boolean(config.enabled && !TCO.isBetaActive?.(config) && isMessagesPath());
 
   const hasSyncStorage = () => typeof chrome !== 'undefined' && Boolean(chrome.storage?.sync);
 
@@ -95,10 +96,24 @@
     if (active) html.classList.remove('tco-boot');
   }
 
+  function getDmUnreadCount() {
+    if (!TCO.isBetaActive?.(config)) return 0;
+    const raw = view?.store?.getDmUnreadCount?.();
+    const n = Number(raw || 0);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  }
+
+  function withUnreadPrefix(title) {
+    const clean = String(title || '').replace(UNREAD_PREFIX_RE, '');
+    const unread = getDmUnreadCount();
+    return unread > 0 ? `(${unread}) ${clean}` : clean;
+  }
+
   function enforceTabIdentity() {
-    const title = computedTabTitle();
+    const baseTitle = computedTabTitle();
+    const title = withUnreadPrefix(baseTitle);
     if (document.title !== title) {
-      if (!origTitle || origTitle === title) origTitle = 'Threads';
+      if (!origTitle || origTitle === baseTitle) origTitle = 'Threads';
       document.title = title;
     }
 
@@ -120,6 +135,18 @@
     }
   }
 
+  function syncUnreadTabTitle() {
+    if (!config.enabled || suspendedForMessages) return;
+    if (config.disguiseTab) {
+      enforceTabIdentity();
+      return;
+    }
+    const next = withUnreadPrefix(document.title);
+    if (document.title !== next) {
+      document.title = next;
+    }
+  }
+
   function syncTabIdentity(active) {
     const shouldMask = Boolean(active) && Boolean(config.disguiseTab);
     if (shouldMask) {
@@ -137,13 +164,20 @@
       headObs.disconnect();
       headObs = null;
     }
-    if (origTitle && document.title === computedTabTitle()) {
-      document.title = origTitle;
+    const cleanTitle = String(document.title || '').replace(UNREAD_PREFIX_RE, '');
+    if (origTitle && cleanTitle === computedTabTitle()) {
+      document.title = active ? withUnreadPrefix(origTitle) : origTitle;
+    } else if (!active && document.title !== cleanTitle) {
+      document.title = cleanTitle;
+    } else if (active) {
+      syncUnreadTabTitle();
     }
-    origIcons.forEach(({ el, href }) => {
-      if (el && href) el.setAttribute('href', href);
-    });
-    document.querySelectorAll('link[data-tco-injected="1"]').forEach((el) => el.remove());
+    if (!active || !config.disguiseTab) {
+      origIcons.forEach(({ el, href }) => {
+        if (el && href) el.setAttribute('href', href);
+      });
+      document.querySelectorAll('link[data-tco-injected="1"]').forEach((el) => el.remove());
+    }
   }
 
   function scheduleSync(delayMs = 200) {
@@ -218,6 +252,13 @@
             }
             view.store.setActiveFeedKey?.(pageKind);
           }
+          const detailId = TCO.Extractor?.getPostDetailId?.() || '';
+          if (detailId) {
+            TCO.FeedAdapter?.ensurePermalinkHydrated?.(detailId);
+            scheduleSync(180);
+            scheduleDelayedSync(900);
+            return;
+          }
         }
         scheduleSync(420);
         scheduleDelayedSync(1400);
@@ -244,6 +285,12 @@
     if (dirtySlices.has('chrome')) parts.push('ribbon', 'status');
     if (dirtySlices.has('contacts') && TCO.Nav?.getActiveViewId?.(view.store) === 'contacts') {
       parts.push('list', 'reading', 'status');
+    }
+    if (dirtySlices.has('dm')) {
+      parts.push('rail', 'folders');
+      if (TCO.Nav?.getActiveViewId?.(view.store) === 'dm') {
+        parts.push('list', 'reading', 'status');
+      }
     }
     dirtySlices.clear();
     if (parts.length) {
@@ -281,6 +328,10 @@
     sliceUnsubs.push(view.store.subscribe('reading', () => scheduleSliceFlush('reading')));
     sliceUnsubs.push(view.store.subscribe('chrome', () => scheduleSliceFlush('chrome')));
     sliceUnsubs.push(view.store.subscribe('contacts', () => scheduleSliceFlush('contacts')));
+    sliceUnsubs.push(view.store.subscribe('dm', () => {
+      syncUnreadTabTitle();
+      scheduleSliceFlush('dm');
+    }));
   }
 
   function startBodyWatch() {
@@ -354,6 +405,10 @@
         window.postMessage({ source: 'tco-net-tap-ready' }, '*');
       } catch (_) {}
     }
+    const initialDetailId = TCO.Extractor?.getPostDetailId?.() || '';
+    if (initialDetailId) {
+      TCO.FeedAdapter?.ensurePermalinkHydrated?.(initialDetailId);
+    }
     scheduleSync(120);
   }
 
@@ -391,6 +446,7 @@
         applyRootClasses(true);
         view?.applyConfig(config);
         syncTabIdentity(true);
+        syncUnreadTabTitle();
       }
     } else if (wasOn || suspendedForMessages || document.documentElement.classList.contains('tco-ready')) {
       disable();
@@ -434,6 +490,9 @@
     },
     resync() {
       scheduleSync(30);
+    },
+    syncUnreadTabTitle() {
+      syncUnreadTabTitle();
     },
     getView() {
       return view;

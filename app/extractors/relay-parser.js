@@ -689,39 +689,157 @@
     return cards;
   }
 
+  const loggedDmShapes = new Set();
+  const DM_SHAPE_LOG_MAX = 10;
+  const DM_TEXT_KEYS = new Set([
+    'text_body',
+    'xma_text_body',
+    'threads_post_share_text_body',
+    'threads_post_text_body',
+    'body_text',
+    'text',
+    'body',
+    'plaintext',
+    'plain_text',
+    'message',
+    'snippet',
+    'caption',
+    'title_text'
+  ]);
+  const DM_SKIP_TEXT_SUBTREES = new Set(['xma', 'xma_attachment', 'shared_post']);
+  const DM_HTTP_URL_RE = /^https?:\/\/\S+$/i;
+
+  function collectSlideContentObjects(rawContent) {
+    if (!rawContent || typeof rawContent !== 'object' || Array.isArray(rawContent)) return [];
+    const objs = [];
+    const seen = new Set();
+    const addObj = (o) => {
+      if (!o || typeof o !== 'object' || Array.isArray(o) || seen.has(o)) return;
+      seen.add(o);
+      objs.push(o);
+    };
+    addObj(rawContent);
+    addObj(rawContent.as_micg_interface);
+    for (const [k, v] of Object.entries(rawContent)) {
+      if (!k.startsWith('as_') || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+      addObj(v);
+      addObj(v.as_micg_interface);
+    }
+    return objs;
+  }
+
+  function findNestedSlideText(roots, maxDepth = 4) {
+    const visited = new WeakSet();
+    const walk = (node, depth) => {
+      if (!node || typeof node !== 'object' || depth > maxDepth || visited.has(node)) return '';
+      visited.add(node);
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          const hit = walk(item, depth + 1);
+          if (hit) return hit;
+        }
+        return '';
+      }
+      const entries = Object.entries(node);
+      for (const [k, v] of entries) {
+        if (k === '__typename' || !DM_TEXT_KEYS.has(k) || typeof v !== 'string') continue;
+        const trimmed = v.trim();
+        if (trimmed && !DM_HTTP_URL_RE.test(trimmed)) return trimmed;
+      }
+      if (depth >= maxDepth) return '';
+      for (const [k, v] of entries) {
+        if (k === '__typename' || DM_SKIP_TEXT_SUBTREES.has(k) || !v || typeof v !== 'object') continue;
+        const hit = walk(v, depth + 1);
+        if (hit) return hit;
+      }
+      return '';
+    };
+    for (const root of roots) {
+      const hit = walk(root, 0);
+      if (hit) return hit;
+    }
+    return '';
+  }
+
+  function redactDmShape(val, depth = 0, maxDepth = 4, visited = new WeakSet()) {
+    if (val === null || val === undefined) return val;
+    if (typeof val === 'string') return `<str:${val.length}>`;
+    if (typeof val !== 'object') return typeof val;
+    if (visited.has(val)) return '<circular>';
+    if (depth >= maxDepth) return Array.isArray(val) ? '[Array]' : '{Object}';
+    visited.add(val);
+    if (Array.isArray(val)) {
+      return val.slice(0, 5).map((item) => redactDmShape(item, depth + 1, maxDepth, visited));
+    }
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (k === '__typename' && typeof v === 'string') {
+        out[k] = v;
+      } else {
+        out[k] = redactDmShape(v, depth + 1, maxDepth, visited);
+      }
+    }
+    return out;
+  }
+
   function extractSlideMessageContent(mi, rawMsg) {
     const origin = getBaseOrigin();
-    const content = mi?.content !== undefined ? mi.content : rawMsg?.content;
+    const rawContent = mi?.content !== undefined ? mi.content : rawMsg?.content;
+    const contentObjs = collectSlideContentObjects(rawContent);
 
     let text = '';
-    if (typeof content === 'string') {
-      text = content.trim();
-    } else if (content && typeof content === 'object') {
-      const candidates = [
-        content.text,
-        content.body,
-        content.plaintext,
-        content.plain_text,
-        content.message,
-        content.snippet,
-        content.caption?.text,
-        content.title_text
-      ];
-      for (const c of candidates) {
-        if (typeof c === 'string' && c.trim()) {
-          text = c.trim();
-          break;
+    if (typeof rawContent === 'string') {
+      text = rawContent.trim();
+    } else if (contentObjs.length) {
+      for (const cObj of contentObjs) {
+        const candidates = [
+          cObj.text_body,
+          cObj.xma_text_body,
+          cObj.threads_post_share_text_body,
+          cObj.threads_post_text_body,
+          cObj.body_text,
+          cObj.text,
+          cObj.body,
+          cObj.plaintext,
+          cObj.plain_text,
+          cObj.message,
+          cObj.snippet,
+          cObj.caption?.text,
+          cObj.title_text,
+          cObj.text_body?.text,
+          cObj.xma_text_body?.text,
+          cObj.threads_post_share_text_body?.text,
+          cObj.threads_post_text_body?.text,
+          cObj.body_text?.text,
+          cObj.text?.text,
+          cObj.text?.body,
+          cObj.text_with_entities?.text,
+          cObj.body?.text,
+          cObj.message?.text,
+          cObj.snippet?.text,
+          cObj.rich_text?.text,
+          cObj.formatted_text?.text
+        ];
+        for (const c of candidates) {
+          if (typeof c === 'string' && c.trim()) {
+            text = c.trim();
+            break;
+          }
         }
+        if (text) break;
       }
     }
     if (!text) {
-      const msgCandidates = [mi?.text, mi?.snippet, mi?.body, extractDmItemText(mi)];
+      const msgCandidates = [mi?.text_body, mi?.text, mi?.snippet, mi?.body, extractDmItemText(mi)];
       for (const c of msgCandidates) {
         if (typeof c === 'string' && c.trim()) {
           text = c.trim();
           break;
         }
       }
+    }
+    if (!text && contentObjs.length) {
+      text = findNestedSlideText(contentObjs, 4);
     }
 
     const media = [];
@@ -734,21 +852,44 @@
       media.push(m);
     };
     for (const m of extractDmItemMedia(mi)) pushMediaItem(m);
-    if (content && typeof content === 'object') {
-      for (const m of extractDmItemMedia(content)) pushMediaItem(m);
+    for (const cObj of contentObjs) {
+      for (const m of extractDmItemMedia(cObj)) pushMediaItem(m);
     }
 
     const pushSlideAttachment = (att) => {
       if (!att || typeof att !== 'object') return;
       const a = att.as_micg_interface || att;
-      const vidUrl = String(a.playable_url || a.video_url || a.video_versions?.[0]?.url || '').trim();
+      const isVideoAtt = /video/i.test(String(a.__typename || a.attachment_type || ''));
+      const vidUrl = String(
+        a.playable_url ||
+        a.video_url ||
+        a.video_versions?.[0]?.url ||
+        (isVideoAtt ? (a.attachment_cdn_url || a.attachment_cdn_fallback_url || '') : '')
+      ).trim();
+      const previewCdn = String(a.preview_cdn_url || '').trim();
       const imgUrl = String(
-        a.image_uri ||
-        a.image_url ||
-        a.preview_url ||
-        a.image_versions2?.candidates?.[0]?.url ||
-        a.uri ||
-        (!vidUrl ? (a.url || '') : '')
+        vidUrl
+          ? (
+              previewCdn ||
+              a.image_uri ||
+              a.image_url ||
+              a.preview_url ||
+              a.image_versions2?.candidates?.[0]?.url ||
+              a.uri ||
+              ''
+            )
+          : (
+              a.attachment_cdn_url ||
+              a.image_uri ||
+              a.image_url ||
+              previewCdn ||
+              a.preview_url ||
+              a.image_versions2?.candidates?.[0]?.url ||
+              a.attachment_cdn_fallback_url ||
+              a.uri ||
+              a.url ||
+              ''
+            )
       ).trim();
       if (vidUrl) {
         pushMediaItem({
@@ -760,20 +901,22 @@
           alt: String(a.accessibility_caption || '')
         });
       } else if (imgUrl && /^https?:/i.test(imgUrl)) {
-        pushMediaItem({
+        const item = {
           type: 'image',
           url: imgUrl,
           alt: String(a.accessibility_caption || '')
-        });
+        };
+        if (previewCdn && /^https?:/i.test(previewCdn)) {
+          item.thumbUrl = previewCdn;
+        }
+        pushMediaItem(item);
       }
     };
 
-    const attSources = [
-      content?.attachments,
-      mi?.attachments,
-      content?.media,
-      mi?.media
-    ];
+    const attSources = [mi?.attachments, mi?.media, mi?.images, mi?.videos];
+    for (const cObj of contentObjs) {
+      attSources.push(cObj.attachments, cObj.media, cObj.images, cObj.videos);
+    }
     for (const src of attSources) {
       if (Array.isArray(src)) {
         for (const a of src) pushSlideAttachment(a);
@@ -789,21 +932,60 @@
     const sharedPosts = [];
     const seenShared = new Set();
     const pushSharedCard = (sp) => {
-      if (!sp || !sp.url || seenShared.has(sp.url)) return;
+      if (!sp || !sp.url) return;
+      const postMatch = String(sp.url).match(/\/post\/([A-Za-z0-9_-]+)/);
+      const dedupKey = postMatch ? `post:${postMatch[1]}` : sp.url;
+      if (seenShared.has(sp.url) || seenShared.has(dedupKey)) return;
       seenShared.add(sp.url);
+      seenShared.add(dedupKey);
       sharedPosts.push(sp);
     };
     for (const sp of extractDmItemSharedPosts(mi)) pushSharedCard(sp);
-    if (content && typeof content === 'object') {
-      for (const sp of extractDmItemSharedPosts(content)) pushSharedCard(sp);
+    for (const cObj of contentObjs) {
+      for (const sp of extractDmItemSharedPosts(cObj)) pushSharedCard(sp);
     }
 
-    const xmaSources = [
-      content?.xma_attachment,
-      content?.shared_post,
-      mi?.xma_attachment,
-      mi?.shared_post
-    ];
+    for (const cObj of contentObjs) {
+      if (typeof cObj.threads_post_json !== 'string' || !cObj.threads_post_json.trim()) continue;
+      let parsedJson = null;
+      try {
+        parsedJson = JSON.parse(cObj.threads_post_json);
+      } catch (_) {}
+      if (!parsedJson || typeof parsedJson !== 'object') continue;
+      const postObj = parsedJson.post || parsedJson.media || parsedJson;
+      if (!postObj || typeof postObj !== 'object') continue;
+      const code = String(postObj.code || parsedJson.code || '').trim();
+      const author = String(
+        postObj.user?.username ||
+        parsedJson.user?.username ||
+        cObj.xma?.header_title_text ||
+        ''
+      ).trim();
+      const rawUrl = (author && code)
+        ? `/@${author}/post/${code}`
+        : String(cObj.xma?.action_url || cObj.xma?.target_url || cObj.xma?.url || '').trim();
+      const parsedUrl = rawUrl && U?.safeParseUrl ? U.safeParseUrl(rawUrl, origin) : null;
+      const url = parsedUrl?.href || rawUrl || '';
+      if (!url) continue;
+      const postText = extractTextFromRelayPost(postObj) || String(cObj.xma?.caption_body_text || '').trim();
+      const thumb = String(
+        postObj.image_versions2?.candidates?.[0]?.url ||
+        postObj.carousel_media?.[0]?.image_versions2?.candidates?.[0]?.url ||
+        postObj.user?.profile_pic_url ||
+        ''
+      ).trim();
+      pushSharedCard(TCO.Schema.createDmSharedCard({
+        url,
+        author,
+        text: postText,
+        thumb
+      }));
+    }
+
+    const xmaSources = [mi?.xma, mi?.xma_attachment, mi?.shared_post];
+    for (const cObj of contentObjs) {
+      xmaSources.push(cObj.xma, cObj.xma_attachment, cObj.shared_post);
+    }
     for (const src of xmaSources) {
       const list = Array.isArray(src) ? src : (src && typeof src === 'object' ? [src] : []);
       for (const item of list) {
@@ -818,14 +1000,22 @@
         pushSharedCard(TCO.Schema.createDmSharedCard({
           url,
           author,
-          text: post?.caption?.text || x?.title_text || x?.subtitle_text || x?.preview_text || '',
-          thumb: post?.image_versions2?.candidates?.[0]?.url || x?.preview_url || x?.image_uri || x?.header_icon_url || ''
+          text: post?.caption?.text || x?.caption_body_text || x?.title_text || x?.subtitle_text || x?.preview_text || x?.header_title_text || '',
+          thumb: post?.image_versions2?.candidates?.[0]?.url || x?.preview_media?.image_uri || x?.preview_url || x?.image_uri || x?.header_icon?.uri || x?.header_icon_url || ''
         }));
       }
     }
 
-    if (!text && !media.length && !sharedPosts.length && content && typeof content === 'object' && Object.keys(content).length > 0) {
-      const typeStr = String(content.__typename || '');
+    if (!text && !media.length && !sharedPosts.length && rawContent && typeof rawContent === 'object' && Object.keys(rawContent).length > 0) {
+      if (TCO.isDevBuild?.() && loggedDmShapes.size < DM_SHAPE_LOG_MAX) {
+        const sig = `${rawContent.__typename || ''}|${Object.keys(rawContent).sort().join(',')}`;
+        if (!loggedDmShapes.has(sig)) {
+          loggedDmShapes.add(sig);
+          const contentShape = redactDmShape(rawContent, 0, 4);
+          console.warn('[TCO-DM-SHAPE]', { msgKeys: Object.keys(mi || {}), contentShape });
+        }
+      }
+      const typeStr = contentObjs.map((o) => String(o.__typename || '')).join(' ') || String(rawContent.__typename || '');
       text = /video|photo|image|media|gif|sticker|audio|voice/i.test(typeStr) ? '[Media]' : '[Attachment]';
     }
 
@@ -929,7 +1119,14 @@
       const titleNames = partners.map((p) => p.fullName || p.username).filter(Boolean).join(', ');
       const fallbackTitle = `Thread ${id.slice(-4)}`;
       const name = String(iface.thread_title || node.thread_title || titleNames || partnerUsername || fallbackTitle).trim();
-      const unread = Boolean(iface.is_unread || node.is_unread || Number(iface.unread_count || 0) > 0);
+      const hasExplicitUnread =
+        typeof iface.is_unread === 'boolean' ||
+        typeof node.is_unread === 'boolean' ||
+        iface.unread_count !== undefined ||
+        node.unread_count !== undefined;
+      const explicitUnread = hasExplicitUnread
+        ? Boolean(iface.is_unread || node.is_unread || Number(iface.unread_count ?? node.unread_count ?? 0) > 0)
+        : undefined;
       const lastActivityAt = formatDmTimestampMs(
         iface.timestamp_ms ||
         node.timestamp_ms ||
@@ -962,7 +1159,32 @@
               (viewerFbid && senderFbid && senderFbid === viewerFbid) ||
               (viewerIgid && senderIgid && senderIgid === viewerIgid)
             );
-        const { text, media, sharedPosts } = extractSlideMessageContent(mi, m);
+        let { text, media, sharedPosts } = extractSlideMessageContent(mi, m);
+        if (!text && !media.length && !sharedPosts.length) {
+          const ph = mi.placeholder || m.placeholder || null;
+          const phText = String(
+            (typeof ph === 'string' ? ph : '') ||
+            ph?.message ||
+            ph?.text ||
+            ph?.title ||
+            ph?.subtitle ||
+            mi.action_log?.description ||
+            m.action_log?.description ||
+            ''
+          ).trim();
+          if (phText) {
+            text = phText;
+          } else if (ph && typeof ph === 'object') {
+            text = '[Message unavailable]';
+          } else if (mi.is_unsent || m.is_unsent || mi.unsent_timestamp_ms || m.unsent_timestamp_ms) {
+            text = '[Message unsent]';
+          } else if (
+            (mi.content && typeof mi.content === 'object' && Object.keys(mi.content).length > 0) ||
+            (m.content && typeof m.content === 'object' && Object.keys(m.content).length > 0)
+          ) {
+            text = '[Attachment]';
+          }
+        }
         if (!text && !media.length && !sharedPosts.length) continue;
 
         msgs.push(TCO.Schema.createDmMessageRecord({
@@ -992,6 +1214,9 @@
       const effectiveActivity = lastActivityAt || newestMsg?.timestamp || 0;
 
       const prevThread = batch.entities.dmThreads[id];
+      const mergedUnread = explicitUnread !== undefined
+        ? (explicitUnread || prevThread?.unread === true)
+        : prevThread?.unread;
       const nextThread = TCO.Schema.createDmThreadRecord({
         id,
         name: name !== fallbackTitle ? name : (prevThread?.name || name),
@@ -999,12 +1224,13 @@
         preview: preview || prevThread?.preview || '',
         timeLabel: formatDmTimeLabel(effectiveActivity) || prevThread?.timeLabel || '',
         lastActivityAt: effectiveActivity || prevThread?.lastActivityAt || 0,
-        unread: unread || Boolean(prevThread?.unread),
+        unread: Boolean(mergedUnread),
         isActive: Boolean((activeId && id === activeId) || prevThread?.isActive),
         avatarUrl: primaryPartner?.avatarUrl || prevThread?.avatarUrl || '',
         avatarLetter: (name[0] || prevThread?.avatarLetter || 'M').toUpperCase(),
         avatarColor: TCO.hashColor(name)
       });
+      if (mergedUnread === undefined) nextThread.unread = undefined;
       batch.entities.dmThreads[id] = nextThread;
     };
 
@@ -1026,27 +1252,37 @@
       const lastActivityAt = formatDmTimestampMs(raw.last_activity_at || raw.last_permanent_item?.timestamp || 0);
       const preview = extractDmItemText(raw.last_permanent_item) || '';
 
-      let unread = Boolean(raw.read_state > 0 || raw.has_unread || raw.unread_count > 0);
-      if (!unread && vId && raw.last_seen_at && raw.last_permanent_item?.timestamp) {
+      const hasSeenSignal = Boolean(vId && raw.last_seen_at && raw.last_permanent_item?.timestamp);
+      const hasExplicitUnread =
+        raw.read_state !== undefined ||
+        raw.has_unread !== undefined ||
+        raw.unread_count !== undefined ||
+        hasSeenSignal;
+      let explicitUnread = hasExplicitUnread
+        ? Boolean(raw.read_state > 0 || raw.has_unread || raw.unread_count > 0)
+        : undefined;
+      if (explicitUnread === false && hasSeenSignal) {
         const seenTs = Number(raw.last_seen_at[vId]?.timestamp || 0);
         const lastTs = Number(raw.last_permanent_item.timestamp || 0);
         const lastSender = String(raw.last_permanent_item.user_id || '');
-        if (seenTs > 0 && lastTs > seenTs && lastSender !== vId) unread = true;
+        if (seenTs > 0 && lastTs > seenTs && lastSender !== vId) explicitUnread = true;
       }
 
-      batch.entities.dmThreads[id] = TCO.Schema.createDmThreadRecord({
+      const rawThreadRec = TCO.Schema.createDmThreadRecord({
         id,
         name,
         partnerUsername,
         preview,
         timeLabel: formatDmTimeLabel(lastActivityAt),
         lastActivityAt,
-        unread,
+        unread: Boolean(explicitUnread),
         isActive: Boolean(activeId && id === activeId),
         avatarUrl: String(primaryPartner?.profile_pic_url || ''),
         avatarLetter: (name[0] || 'M').toUpperCase(),
         avatarColor: TCO.hashColor(name)
       });
+      if (explicitUnread === undefined) rawThreadRec.unread = undefined;
+      batch.entities.dmThreads[id] = rawThreadRec;
 
       const rawItems = Array.isArray(raw.items)
         ? raw.items

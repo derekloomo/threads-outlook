@@ -12,12 +12,13 @@
 
 ---
 
-## Features (v1.5.0)
+## Features (v1.6.0)
 
-- **Normalized JSON Feed**: Passive payload interception (`app/net-tap.js`) backed by a normalized Store supports **For You (`/`), Following (`/following`), Liked (`/liked`), Saved (`/saved`), Search, and Quoted Posts**, with DOM scraping kept as fallback.
+- **Normalized JSON Feed & Direct Permalinks**: Passive payload interception (`app/net-tap.js`) backed by a normalized Store supports **For You (`/`), Following (`/following`), Liked (`/liked`), Saved (`/saved`), Search, Quoted Posts**, and direct `/post/<post_id>` permalinks, with DOM scraping kept as fallback.
 - **Zero-Jump Background Replies & Cursor Pagination**: Clicking **Load replies** fetches and expands nested replies in place without page navigation or scroll jumps, with **Load more replies** cursor pagination for long threads.
 - **Reliable Likes & Safe Interactions**: Sends Likes with preserved numeric `pk` (`media_id`), automatic rollback on mutation errors, guest sign-in dialog prevention, and background focus-trap guards.
-- **Seamless Native Composer & Direct Messages Handoff**: Clicking **New email** or pressing `N` switches directly to Threads' native composer; navigating to `/messages` suspends the overlay cleanly for native DM and restores the Classic Mail workspace automatically when returning to feeds.
+- **Direct Messages (Beta) Opt-In Workspace**: Disabled by default; enable **Enable Direct Messages (Beta)** in Settings to parse text, image/video attachments, and shared-post cards into the classic three-pane inbox with quick reply, background tiered unread polling, left-nav unread badges (`1–9` / `9+`), and tab title indicators. When disabled, visiting `/messages` suspends the overlay cleanly for native Threads DM.
+- **Seamless Native Composer Handoff**: Clicking **New email** or pressing `N` switches directly to Threads' native composer.
 - **Classic Mail Disguise & Privacy Controls**:
   - **Style B Branding & Tab Disguise**: Blue mail envelope × `@` icon alongside `disguiseTab` neutral mail tab title and favicon masking.
   - **Safe-Landing Blank Reading Pane**: Starts with a blank reading pane by default so media and post content stay hidden until selected.
@@ -36,7 +37,7 @@
 
 ### Manual / Developer Installation
 
-1. Download the latest `threads-outlook-v1.5.0.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
+1. Download the latest `threads-outlook-v1.6.0.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
 2. Unzip the archive into a **permanent folder that you will not move or delete** (e.g., `C:\Extensions\working-with-threads`).
 3. Open `chrome://extensions/` (Chrome) or `edge://extensions/` (Edge) and enable **Developer mode**.
 4. Click **Load unpacked**, select the unzipped root folder (the folder containing `manifest.json`), and refresh [threads.com](https://www.threads.com/) (`F5`).

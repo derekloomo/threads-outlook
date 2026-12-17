@@ -76,6 +76,7 @@
     const inboxUrl = `${getBaseOrigin()}/messages`;
     const task = fetch(inboxUrl, {
       credentials: 'include',
+      cache: 'no-store',
       headers: { Accept: 'text/html,application/xhtml+xml' }
     })
       .then((resp) => {
@@ -157,6 +158,7 @@
     const tryUrl = (url) =>
       fetch(url, {
         credentials: 'include',
+        cache: 'no-store',
         headers: { Accept: 'text/html,application/xhtml+xml' }
       }).then((resp) => {
         const finalUrl = String(resp?.url || '');
@@ -280,15 +282,18 @@
     return false;
   }
 
-  function openDmThread(threadId) {
+  function openDmThread(threadId, opts = {}) {
     if (!threadId) return false;
     const cached = dmThreadIndex.get(threadId);
     if (cached && document.contains(cached)) { cached.click(); return true; }
-    const fresh = Array.from(document.querySelectorAll(`a[href*="/messages/t/${threadId}"]`))
-      .filter((a) => !isForeign(a))
-      .find((a) => a.getBoundingClientRect().width >= 120);
+    const matches = Array.from(document.querySelectorAll(`a[href*="/messages/t/${threadId}"]`))
+      .filter((a) => !isForeign(a));
+    const fresh = matches.find((a) => a.getBoundingClientRect().width >= 120) || matches[0] || null;
     if (fresh) { dmThreadIndex.set(threadId, fresh); fresh.click(); return true; }
-    if (/^https?:$/i.test(location.protocol)) { location.href = `/messages/t/${encodeURIComponent(threadId)}/`; return true; }
+    if (opts?.allowHardNav === true && /^https?:$/i.test(location.protocol)) {
+      location.href = `/messages/t/${encodeURIComponent(threadId)}/`;
+      return true;
+    }
     return false;
   }
 
@@ -314,23 +319,62 @@
       .find((g) => g.getBoundingClientRect().height >= 80) || null;
   }
 
-  function loadOlderDm() {
+  function findDmScrollTargets() {
     const grid = activeDmGrid();
-    if (!grid) return false;
-    const targets = dmScrollContainers(grid);
-    for (const el of targets) {
-      if (el.scrollTop === 0) el.scrollTop = Math.min(48, el.scrollHeight);
+    if (grid) {
+      const fromGrid = dmScrollContainers(grid).filter((el) => el && el.scrollHeight > el.clientHeight + 10);
+      if (fromGrid.length) return { grid, targets: fromGrid };
     }
-    requestAnimationFrame(() => {
-      for (const el of targets) {
-        el.scrollTop = 0;
-        el.dispatchEvent(new Event('scroll', { bubbles: true }));
+    const scope = document.querySelector('[role="main"]') || document.body;
+    const candidates = Array.from(scope.querySelectorAll('[role="log"], [role="grid"], div'))
+      .filter((el) => !isForeign(el) && !el.closest('[hidden]'))
+      .filter((el) => {
+        if (el.scrollHeight <= el.clientHeight + 20) return false;
+        const oy = getComputedStyle(el).overflowY;
+        if (oy !== 'auto' && oy !== 'scroll') return false;
+        const r = el.getBoundingClientRect();
+        return r.height >= 120 && r.width >= 180;
+      });
+    candidates.sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width);
+    const targets = candidates.length ? [candidates[0]] : (grid ? dmScrollContainers(grid) : []);
+    return { grid: grid || targets[0] || null, targets };
+  }
+
+  function loadOlderDm() {
+    const { grid, targets } = findDmScrollTargets();
+    if (!targets.length) return false;
+
+    const nudgeToOlderEdge = (el, toEdge) => {
+      let colRev = false;
+      try {
+        const st = getComputedStyle(el);
+        const childSt = el.firstElementChild ? getComputedStyle(el.firstElementChild) : null;
+        colRev = st.flexDirection === 'column-reverse' || childSt?.flexDirection === 'column-reverse';
+      } catch (_) {}
+
+      if (colRev) {
+        el.scrollTop = toEdge ? -el.scrollHeight : Math.min(0, -el.scrollHeight + 48);
+      } else {
+        el.scrollTop = toEdge ? 0 : Math.min(48, el.scrollHeight);
       }
-      const spinner = grid.querySelector('[role="status"]');
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      if (toEdge && typeof WheelEvent === 'function') {
+        try {
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY: -600, bubbles: true, cancelable: true }));
+        } catch (_) {}
+      }
+    };
+
+    for (const el of targets) nudgeToOlderEdge(el, false);
+    const triggerOlder = () => {
+      for (const el of targets) nudgeToOlderEdge(el, true);
+      const spinner = grid?.querySelector('[role="status"], [role="progressbar"]');
       if (spinner) {
         try { spinner.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch (_) {}
       }
-    });
+    };
+    requestAnimationFrame(triggerOlder);
+    setTimeout(triggerOlder, 240);
     return true;
   }
 
@@ -373,7 +417,7 @@
         let handedOff = false;
         try {
           if (!document.contains(box)) return;
-          box.focus();
+          try { box.focus({ preventScroll: true }); } catch (_) { box.focus(); }
           const sel = window.getSelection();
           if (sel) {
             const range = document.createRange();
@@ -558,6 +602,135 @@
       });
   }
 
+  const POLL_DM_ACTIVE_MS = 8000;
+  const POLL_BG_VISIBLE_MS = 30000;
+  const POLL_HIDDEN_MS = 60000;
+  const VISIBILITY_RESYNC_GAP_MS = 5000;
+
+  let pollActive = false;
+  let isPolling = false;
+  let pollTimer = null;
+  let pollScheduledMs = 0;
+  let lastPollAt = 0;
+  let pollStateGetter = null;
+  let pollVisBound = false;
+
+  function getPollTarget() {
+    const state = typeof pollStateGetter === 'function' ? (pollStateGetter() || {}) : {};
+    const visible = typeof document === 'undefined' || document.visibilityState === 'visible';
+    if (!visible) {
+      return { intervalMs: POLL_HIDDEN_MS, fetchThread: false, activeThreadId: '' };
+    }
+    if (state.isDmView) {
+      const tid = String(state.activeThreadId || '').trim();
+      return { intervalMs: POLL_DM_ACTIVE_MS, fetchThread: Boolean(tid), activeThreadId: tid };
+    }
+    return { intervalMs: POLL_BG_VISIBLE_MS, fetchThread: false, activeThreadId: '' };
+  }
+
+  function scheduleNextPoll(delayOverride = null) {
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    if (!pollActive) {
+      pollScheduledMs = 0;
+      return;
+    }
+    const target = getPollTarget();
+    const waitMs = typeof delayOverride === 'number' ? delayOverride : target.intervalMs;
+    pollScheduledMs = waitMs;
+    pollTimer = setTimeout(runPollTick, waitMs);
+  }
+
+  function isPollBetaEnabled() {
+    if (typeof pollStateGetter === 'function') {
+      const st = pollStateGetter();
+      if (st && typeof st.betaActive === 'boolean') return st.betaActive;
+    }
+    return Boolean(TCO.isBetaActive?.(TCO.Store?.getActive?.()?.config));
+  }
+
+  function runPollTick() {
+    pollTimer = null;
+    if (!pollActive || !isPollBetaEnabled()) {
+      stopDmPolling();
+      return;
+    }
+    if (isPolling) {
+      scheduleNextPoll();
+      return;
+    }
+
+    const target = getPollTarget();
+    isPolling = true;
+    const tasks = [fetchDmInbox()];
+    if (target.fetchThread && target.activeThreadId) {
+      tasks.push(fetchDmThreadMessages(target.activeThreadId));
+    }
+
+    Promise.all(tasks.map((p) => Promise.resolve(p).catch(() => null)))
+      .finally(() => {
+        isPolling = false;
+        lastPollAt = Date.now();
+        if (pollActive) scheduleNextPoll();
+      });
+  }
+
+  function onPollVisibilityChange() {
+    if (!pollActive) return;
+    if (document.visibilityState === 'visible') {
+      if (Date.now() - lastPollAt > VISIBILITY_RESYNC_GAP_MS) {
+        if (pollTimer !== null) {
+          clearTimeout(pollTimer);
+          pollTimer = null;
+        }
+        runPollTick();
+      } else {
+        scheduleNextPoll();
+      }
+      return;
+    }
+    scheduleNextPoll();
+  }
+
+  function startDmPolling(getState) {
+    pollStateGetter = typeof getState === 'function' ? getState : null;
+    if (!isPollBetaEnabled()) return false;
+    if (pollActive) {
+      pokeDmPolling();
+      return true;
+    }
+    pollActive = true;
+    if (!pollVisBound && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onPollVisibilityChange);
+      pollVisBound = true;
+    }
+    scheduleNextPoll(1500);
+    return true;
+  }
+
+  function pokeDmPolling() {
+    if (!pollActive || isPolling) return;
+    const { intervalMs } = getPollTarget();
+    if (intervalMs !== pollScheduledMs) {
+      scheduleNextPoll();
+    }
+  }
+
+  function stopDmPolling() {
+    pollActive = false;
+    pollScheduledMs = 0;
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    if (pollVisBound && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onPollVisibilityChange);
+      pollVisBound = false;
+    }
+  }
+
   TCO.DmAdapter = {
     isOnMessagesPage,
     getDmThreadId,
@@ -570,6 +743,9 @@
     loadOlderDm,
     scrollDmLatest,
     sendDm,
-    unsendDm
+    unsendDm,
+    startDmPolling,
+    stopDmPolling,
+    pokeDmPolling
   };
 })();
