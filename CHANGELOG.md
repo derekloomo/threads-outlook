@@ -6,6 +6,14 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-17
+
+- **正式開放 Direct Messages（Beta）功能 / Direct Messages (Beta) Opt-In Release**：正式版設定（Popup／檢視選單／說明視窗）開放「啟用私訊 DM（Beta）」開關（`enableBetaFeatures` 預設為 `false`），`TCO.isBetaActive()` 僅控管 DM Beta，不影響其他核心閱讀與動態功能；啟用後提供經典三欄式私訊閱讀與回覆，關閉時立即停止輪詢並清除未讀標題。
+- **Slide DM 全類型訊息解析 / Slide DM Content, Media & Link Card Parsing**：支援 `text_body` 等多種純文字與附言欄位、`THMessageImagesContent` 與 `*_cdn_url` 圖片／影片附件，以及 `THTextPostAppLinkXMA`（`threads_post_json` 與 `MessageStandardXMALayout`）分享貼文卡片；`-dev` 診斷 log（`[TCO-DM-SHAPE]`）嚴格限定於開發建置。
+- **分級背景輪詢與未讀提示 / Tiered DM Polling & Unread Indicators**：改用自適應分級背景輪詢（DM 可見 8s、非 DM 分頁可見 30s、隱藏 60s，具防重入鎖與前景恢復補抓），新增左側導覽列未讀紅點徽章（`1–9`／`9+`）、分頁標題 `(${unreadCount}) ` 動態前綴與樂觀已讀。
+- **DM 穩定性與 `/post/<post_id>` 修復 / DM Reliability & Permalink Fix**：修正 DM 對話排序跳動、新發訊樂觀即時顯示與貼底鎖定、`no-store` 跨分頁更新、防止 `Thread XXXX` 覆蓋真實標題與誤觸整頁重整，並支援 `/post/<post_id>` 與 `/t/<post_id>` 詳情直開渲染。
+- **Chrome Web Store 連結與社群模板 / CWS Link & GitHub Issue Forms**：於雙語 README 加入 Chrome Web Store 一鍵安裝徽章與連結，並新增中英文雙語 `.github/ISSUE_TEMPLATE/` 問題回報與功能建議表單。
+
 ## [1.5.0] - 2026-12-16
 
 - **標準化 JSON 管線與解析重構 / Standardized JSON Pipeline & Relay Parser**：將 Meta 封包解析拆離至 [`app/extractors/relay-parser.js`](app/extractors/relay-parser.js)，於 [`app/net-tap.js`](app/net-tap.js) 加入 ring buffer、`tco-net-tap-ready` 握手及零克隆 `rawText`（支援 `for (;;);` 與多行 NDJSON）橋接，並由 `TCO.Store.ingestBatch()` 統一匯入與驅動 16 項離線測試。

@@ -80,9 +80,8 @@
 
     syncInitialRoute() {
       const kind = TCO.Extractor?.getPageFeedKind?.() || '';
-      const isDev = Boolean(TCO.isDevBuild?.());
       if (kind === 'dm') {
-        if (!isDev) return;
+        if (!TCO.isBetaActive?.(this.store.config)) return;
         this.store.rail = 'mail';
         this.store.folder = 'dm';
       } else if (FEED_KINDS.has(kind)) {
@@ -90,6 +89,20 @@
         this.store.folder = kind;
         this.store.setActiveFeedKey?.(kind, { silent: true });
       }
+    }
+
+    syncDmPolling() {
+      const betaActive = Boolean(TCO.isBetaActive?.(this.store.config));
+      if (betaActive) {
+        TCO.DmAdapter?.startDmPolling?.(() => ({
+          betaActive: Boolean(TCO.isBetaActive?.(this.store.config)),
+          isDmView: this.activeViewId() === 'dm',
+          activeThreadId: this.store.dmActiveThreadId || ''
+        }));
+      } else {
+        TCO.DmAdapter?.stopDmPolling?.();
+      }
+      TCO.Runtime?.syncUnreadTabTitle?.();
     }
 
     mount() {
@@ -109,10 +122,7 @@
       document.addEventListener('keydown', this._onKeydown, { capture: true });
       document.addEventListener('click', this._onDocClick, { capture: true });
       document.addEventListener('focusin', this._onFocusIn, { capture: true });
-      TCO.DmAdapter?.startDmPolling?.(() => ({
-        isDmView: this.activeViewId() === 'dm',
-        activeThreadId: this.store.dmActiveThreadId || ''
-      }));
+      this.syncDmPolling();
       this.renderAll();
     }
 
@@ -137,6 +147,7 @@
       if (!this.store.config.enableBetaFeatures && this.store.readingOverlay === 'compose') {
         this.store.readingOverlay = null;
       }
+      this.syncDmPolling();
       TCO.FeedView?.resetReadingCache?.();
       TCO.DmView?.resetReadingCache?.();
       if (this.root) this.renderAll();
@@ -343,7 +354,6 @@
       const gen = store.nextNavGen();
 
       if (desc.id === 'dm') {
-        if (!isDev) return;
         if (!betaActive) {
           this._pendingNav = null;
           store.dmBusy = false;
@@ -433,7 +443,7 @@
       }
 
       if (snap.pageType === 'dm') {
-        if (!TCO.isDevBuild?.()) return;
+        if (!TCO.isBetaActive?.(store.config)) return;
         const dmView = TCO.ViewRegistry.get('dm');
         let res = { listDirty: false, readingDirty: false };
         try {
@@ -509,7 +519,6 @@
             return;
           }
           if (target === 'dm') {
-            if (!isDev) return;
             this.navigateToFolder('dm');
             return;
           }
@@ -742,27 +751,24 @@
             {
               label: `${store.config.blankReadingOnStart !== false ? '✓ ' : ''}${tr.menus.optBlankStart}`,
               run: () => TCO.Runtime?.setOption?.('blankReadingOnStart', !(store.config.blankReadingOnStart !== false))
-            }
-          ];
-          if (isDev) {
-            viewItems.push({
+            },
+            {
               label: `${store.config.enableBetaFeatures ? '✓ ' : ''}${tr.menus.optBeta} [${tr.betaBadge}]`,
               run: () => TCO.Runtime?.setOption?.('enableBetaFeatures', !store.config.enableBetaFeatures)
-            });
-          }
-          viewItems.push({
-            label: `${store.folderCollapsed ? '' : '✓ '}${tr.menus.optFolders}`,
-            run: () => {
-              store.folderCollapsed = !store.folderCollapsed;
-              this.render(['folders']);
+            },
+            {
+              label: `${store.folderCollapsed ? '' : '✓ '}${tr.menus.optFolders}`,
+              run: () => {
+                store.folderCollapsed = !store.folderCollapsed;
+                this.render(['folders']);
+              }
             }
-          });
+          ];
           this.openMenu(el, viewItems);
           return;
         }
 
         case 'toggle-beta': {
-          if (!isDev) return;
           const nextBeta = !store.config.enableBetaFeatures;
           if (!nextBeta && store.readingOverlay === 'compose') {
             store.readingOverlay = null;
@@ -772,7 +778,6 @@
         }
 
         case 'enable-beta':
-          if (!isDev) return;
           TCO.Runtime?.setOption?.('enableBetaFeatures', true);
           if (store.folder === 'dm') {
             this.navigateToFolder('dm');

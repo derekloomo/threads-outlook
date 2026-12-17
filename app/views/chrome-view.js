@@ -65,9 +65,9 @@
         prof.title = `${name || acct}\n${acct}`;
       }
 
-      const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
+      const devCompose = Boolean(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config));
       root.querySelectorAll('.tco-qat-btn[data-act="compose-reply"]').forEach((btn) => {
-        btn.style.display = betaEnabled ? '' : 'none';
+        btn.style.display = devCompose ? '' : 'none';
       });
     }
 
@@ -80,12 +80,13 @@
       const hasSel = Boolean(sel);
       const isDev = Boolean(TCO.isDevBuild?.());
       const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
+      const devCompose = isDev && betaEnabled;
       const canCompose = isDev ? betaEnabled : true;
-      const canReply = betaEnabled && hasSel;
+      const canReply = devCompose && hasSel;
       const composeNewTitle = isDev && !betaEnabled ? tr.betaDisabledNotice : rb.newEmail.join(' ');
       const composeMenuTitle = isDev && !betaEnabled ? tr.betaDisabledNotice : rb.newItems.join(' ');
-      const replyTitle = isDev && !betaEnabled ? tr.betaDisabledNotice : rb.reply;
-      const replyAllTitle = isDev && !betaEnabled ? tr.betaDisabledNotice : rb.replyAll.join(' ');
+      const replyTitle = devCompose ? rb.reply : (isDev ? tr.betaDisabledNotice : rb.reply);
+      const replyAllTitle = devCompose ? rb.replyAll.join(' ') : (isDev ? tr.betaDisabledNotice : rb.replyAll.join(' '));
       const flagged = Boolean(sel && store.flaggedIds.has(sel.id));
       const esc = TCO.escapeHtml;
       const activeTab = store.activeRibbonTab || 'home';
@@ -374,13 +375,11 @@
                 <div class="tco-shortcut-row"><span>${md.kLight}</span><span class="tco-kbd">← / →</span></div>
                 <div class="tco-shortcut-row"><span>${md.kToggle}</span><span class="tco-kbd">Alt + Shift + O</span></div>
               </div>
-              ${isDev ? `
-                <label class="tco-beta-setting">
-                  <input type="checkbox" data-act="toggle-beta" ${store.config.enableBetaFeatures ? 'checked' : ''} />
-                  <span>${esc(tr.enableBetaFeatures)}</span>
-                  <span class="tco-beta-badge">${esc(tr.betaBadge)}</span>
-                </label>
-              ` : ''}
+              <label class="tco-beta-setting">
+                <input type="checkbox" data-act="toggle-beta" ${store.config.enableBetaFeatures ? 'checked' : ''} />
+                <span>${esc(tr.enableBetaFeatures)}</span>
+                <span class="tco-beta-badge">${esc(tr.betaBadge)}</span>
+              </label>
               <div class="tco-dialog-foot">
                 <span class="tco-build-ver" title="Extension build version">${buildVer ? `v${esc(buildVer)}` : ''}</span>
                 <button class="tco-btn" data-act="close-modal">${md.gotIt}</button>

@@ -89,7 +89,7 @@ threads-outlook/
 - **Optimistic Mutations & Dev-Only Gating**:
   - Preserves numeric `PostRecord.pk` so direct GraphQL Like mutations send exact `media_id`, reconciling/rolling back automatically on failure and auto-dismissing guest sign-in dialogs.
   - Capture-phase `keydown` and `focusin` guards in `shell.js` stop hidden Threads portals/dialogs from trapping shortcuts while preserving native Lexical focus during `-dev` `composeSending` / `dmSending`.
-  - **Dev-Only Gating (`TCO.isDevBuild()` / `TCO.isBetaActive()`)**: Release builds keep `enableBetaFeatures: false` hidden, omit `dm` and `drafts` from the UI, route `New email` / `N` directly to Threads' native composer, and auto-suspend/restore the overlay cleanly on `/messages`. Experimental in-app Compose/Reply and Direct Messages unlock only on `-dev` builds.
+  - **DM & Dev Gating (`TCO.isBetaActive()` / `TCO.isDevBuild()`)**: `enableBetaFeatures` (`false` by default) controls Direct Messages (Beta) opt-in across both release and `-dev` builds (with tiered background polling and unread badges/title indicator), while leaving `/messages` auto-suspended when OFF. In-app Compose/Reply (`drafts`, `N`/`R`) and `[TCO-DM-SHAPE]` diagnostics remain gated to `-dev` builds; release builds route `New email` / `N` directly to Threads' native composer.
 
 ---
 

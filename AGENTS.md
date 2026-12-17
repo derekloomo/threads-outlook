@@ -76,10 +76,10 @@ All extension code lives at the repository root (`manifest.json`, `app/`, `popup
 ### Dev-Only Feature Gate (`TCO.isDevBuild()` & `TCO.isBetaActive()`) / 開發版限定功能門控
 - Defined in `app/config.js`:
   - `TCO.isDevBuild()`: returns `TCO._forceDevBuild` when boolean (for unit tests), otherwise checks `/-dev\b/i.test(TCO.VERSION_DISPLAY || TCO.VERSION || manifest?.version_name || '')`.
-  - `TCO.isBetaActive(cfg)`: returns `Boolean(TCO.isDevBuild() && cfg?.enableBetaFeatures)`.
+  - `TCO.isBetaActive(cfg)`: returns `Boolean(cfg?.enableBetaFeatures)` (controls Direct Messages Beta opt-in across both release and `-dev` builds without affecting core feed/reading features).
 - **Release vs. `-dev` Behavior**:
-  - Release builds (`!TCO.isDevBuild()`) keep `enableBetaFeatures: false` in `DEFAULT_CONFIG` for schema/storage parity while hiding the Beta toggle (`popup/popup.js`, `chrome-view.js`, `shell.js` View menu), hiding `dm` (`rail`/`folder`) and `drafts` (`nav-view.js`), disabling in-app compose/reply actions (`compose-reply`, `R` key), routing `New email` / `N` directly to Threads' native composer, and suspending/auto-resuming the overlay in `app/runtime.js` whenever navigating to/from `/messages`.
-  - `-dev` builds (generated via `npm run bump:dev`) unlock the Beta opt-in toggle to enable DM and in-app Compose/Reply testing.
+  - **Direct Messages (Beta)**: Controlled by `TCO.isBetaActive(cfg)` (`enableBetaFeatures: false` by default). The Beta toggle is available in Popup, View menu, and Help modal; turning it on unlocks the `dm` rail/folder, tiered background DM polling (8s/30s/60s), unread badges, and tab title indicator; turning it off stops DM polling immediately, clears unread title prefixes, and auto-suspends the overlay on `/messages`.
+  - **Dev-Only Features (`TCO.isDevBuild()`)**: Release builds keep `drafts`, in-app `compose-reply` / `N` / `R` shortcuts, and `[TCO-DM-SHAPE]` diagnostic logging strictly disabled, routing `New email` / `N` directly to Threads' native composer. `-dev` builds (via `npm run bump:dev`) unlock in-app Compose/Reply testing and `[TCO-DM-SHAPE]` diagnostics.
 
 ### `DEFAULT_CONFIG` Parity Contract / 預設設定一致契約
 
@@ -97,7 +97,7 @@ All extension code lives at the repository root (`manifest.json`, `app/`, `popup
 | `hoverPeek` | `true` | `boolean` | Slightly reveal blurred media on hover / 滑鼠懸停時微預覽模糊媒體 |
 | `disguiseTab` | `true` | `boolean` | Mask browser tab title & SVG favicon / 偽裝瀏覽器分頁標題與圖示 |
 | `blankReadingOnStart` | `true` | `boolean` | Start with a blank reading pane until a post is selected / 啟動時保持右側閱讀窗格空白 |
-| `enableBetaFeatures` | `false` | `boolean` | Opt-in gate for experimental Posting & DM features (effective on `-dev` builds only; keep key parity everywhere) / 實驗功能開關（僅於 `-dev` 建置生效；三檔鍵值須保持一致） |
+| `enableBetaFeatures` | `false` | `boolean` | Opt-in gate for Direct Messages (Beta) (and in-app Compose/Reply on `-dev` builds; keep key parity everywhere) / 私訊 DM（Beta）功能開關（於 `-dev` 建置同時解鎖內建發文；三檔鍵值須保持一致） |
 | `accountEmail` | `'work@company.com'` | `string` | Mailbox account address shown in folder tree, profile tooltip & stock tab title / 顯示於資料夾樹、個人頭像提示與預設分頁標題的帳號電郵 |
 | `displayName` | `'Current User'` | `string` | Recipient display name in reading pane & profile badge initial / 閱讀窗格收件者顯示名稱與頭像字首 |
 | `tabTitle` | `'Inbox - Mail'` | `string` | Custom tab title (stock titles `'Inbox - Mail'`, `'收件匣 - 郵件'`, `'郵件 - 收件匣'` auto-expand with `accountEmail`) / 自訂分頁標題（內建預設值會自動帶入帳號電郵） |

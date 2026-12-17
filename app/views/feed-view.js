@@ -370,7 +370,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:6px">
             <button type="button" class="tco-pill-btn ${r.viewerState.isLiked ? 'liked' : ''}" data-act="like" data-id="${esc(r.id)}">${r.viewerState.isLiked ? TCO.Icons.get('threadsHeartOn') : TCO.Icons.get('threadsHeart')}${r.metrics.likesLabel ? `<span>${esc(r.metrics.likesLabel)}</span>` : ''}</button>
-            ${TCO.isBetaActive?.(store.config) ? `<button type="button" class="tco-pill-btn" data-act="compose-reply" data-id="${esc(r.id)}" title="${rd.replyAction}">${TCO.Icons.get('threadsComment')}</button>` : ''}
+            ${(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config)) ? `<button type="button" class="tco-pill-btn" data-act="compose-reply" data-id="${esc(r.id)}" title="${rd.replyAction}">${TCO.Icons.get('threadsComment')}</button>` : ''}
             <span class="tco-date-text">${esc(ts.full)}</span>
           </div>
         </div>
@@ -562,7 +562,7 @@
 
   function renderCompose(ctx, pane) {
     const store = ctx.store;
-    if (!TCO.isBetaActive?.(store.config)) {
+    if (!(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config))) {
       store.readingOverlay = null;
       renderPostReading(ctx, pane);
       return;
@@ -838,7 +838,7 @@
       r.thread.expandRepliesLabel,
       revealed,
       store.config.hoverPeek,
-      Boolean(TCO.isBetaActive?.(store.config)),
+      Boolean(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config)),
       Array.from(store.unlockedMediaKeys || []).join(',')
     ].join('§');
   }
@@ -896,7 +896,7 @@
       post.content.media.length, post.content.linkCards.length, Boolean(post.content.quotedPost),
       post.metrics.likesLabel, post.metrics.repliesLabel, post.metrics.repostsLabel,
       post.viewerState.isLiked, revealed, store.config.hoverPeek,
-      summaryOpen, flagged, showInfo, Boolean(TCO.isBetaActive?.(store.config)),
+      summaryOpen, flagged, showInfo, Boolean(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config)),
       Array.from(store.unlockedMediaKeys || []).join(',')
     ].join('§');
 
@@ -1018,7 +1018,7 @@
                 ${TCO.Icons.get('reply')}
                 <span class="tco-thread-btn-label">${threadLabel}</span>
               </button>
-              ${TCO.isBetaActive?.(store.config) ? `
+              ${(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config)) ? `
                 <button type="button" class="tco-btn" data-act="compose-reply" data-id="${esc(post.id)}">
                   ${TCO.Icons.get('threadsComment')}
                   <span>${rd.replyAction}</span>

@@ -27,7 +27,7 @@
   let suspendedForMessages = false;
 
   const isMessagesPath = () => /^\/messages(\/|$)/i.test(location.pathname || '');
-  const shouldSuspendForMessages = () => Boolean(config.enabled && !TCO.isDevBuild?.() && isMessagesPath());
+  const shouldSuspendForMessages = () => Boolean(config.enabled && !TCO.isBetaActive?.(config) && isMessagesPath());
 
   const hasSyncStorage = () => typeof chrome !== 'undefined' && Boolean(chrome.storage?.sync);
 
@@ -97,7 +97,7 @@
   }
 
   function getDmUnreadCount() {
-    if (!TCO.isDevBuild?.()) return 0;
+    if (!TCO.isBetaActive?.(config)) return 0;
     const raw = view?.store?.getDmUnreadCount?.();
     const n = Number(raw || 0);
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
@@ -446,6 +446,7 @@
         applyRootClasses(true);
         view?.applyConfig(config);
         syncTabIdentity(true);
+        syncUnreadTabTitle();
       }
     } else if (wasOn || suspendedForMessages || document.documentElement.classList.contains('tco-ready')) {
       disable();

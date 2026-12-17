@@ -20,10 +20,10 @@
       const tr = store.t();
       const railDict = tr.rail || {};
       const isDev = Boolean(TCO.isDevBuild?.());
-      const dmUnread = isDev && typeof store.getDmUnreadCount === 'function' ? store.getDmUnreadCount() : 0;
+      const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
+      const dmUnread = betaEnabled && typeof store.getDmUnreadCount === 'function' ? store.getDmUnreadCount() : 0;
       const dmUnreadBadge = formatDmUnreadBadge(dmUnread);
       const buttons = (TCO.Nav.RAIL_ITEMS || [])
-        .filter((item) => isDev || item.id !== 'dm')
         .map((item) => {
           const active = typeof item.isActive === 'function' ? Boolean(item.isActive(store)) : false;
           const baseLabel = railDict[item.labelKey] || item.id;
@@ -57,7 +57,7 @@
       const f = tr.folders || {};
       const isDev = Boolean(TCO.isDevBuild?.());
       const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
-      const dmUnread = isDev && typeof store.getDmUnreadCount === 'function' ? store.getDmUnreadCount() : 0;
+      const dmUnread = betaEnabled && typeof store.getDmUnreadCount === 'function' ? store.getDmUnreadCount() : 0;
       const dmUnreadBadge = formatDmUnreadBadge(dmUnread);
       const sections = TCO.Nav.FOLDER_SECTIONS || [];
 
@@ -71,7 +71,7 @@
         const itemsHtml = collapsed
           ? ''
           : (sec.items || [])
-              .filter((item) => isDev || (item.id !== 'dm' && item.id !== 'drafts'))
+              .filter((item) => isDev || item.id !== 'drafts')
               .map((item) => {
               const isCompose = item.isOverlay === 'compose';
               const isBetaItem = item.id === 'dm' || isCompose;

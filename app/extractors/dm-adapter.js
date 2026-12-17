@@ -643,9 +643,17 @@
     pollTimer = setTimeout(runPollTick, waitMs);
   }
 
+  function isPollBetaEnabled() {
+    if (typeof pollStateGetter === 'function') {
+      const st = pollStateGetter();
+      if (st && typeof st.betaActive === 'boolean') return st.betaActive;
+    }
+    return Boolean(TCO.isBetaActive?.(TCO.Store?.getActive?.()?.config));
+  }
+
   function runPollTick() {
     pollTimer = null;
-    if (!pollActive || !TCO.isDevBuild?.()) {
+    if (!pollActive || !isPollBetaEnabled()) {
       stopDmPolling();
       return;
     }
@@ -687,8 +695,8 @@
   }
 
   function startDmPolling(getState) {
-    if (!TCO.isDevBuild?.()) return false;
     pollStateGetter = typeof getState === 'function' ? getState : null;
+    if (!isPollBetaEnabled()) return false;
     if (pollActive) {
       pokeDmPolling();
       return true;

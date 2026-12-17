@@ -1546,7 +1546,8 @@ function runOfflineFixtureTests(tco, errors) {
   try {
     tco._forceDevBuild = false;
     assert(tco.isDevBuild() === false, 'expected isDevBuild() === false in release mode');
-    assert(tco.isBetaActive({ enableBetaFeatures: true }) === false, 'expected isBetaActive() === false in release mode');
+    assert(tco.isBetaActive({ enableBetaFeatures: true }) === true, 'expected isBetaActive(true) === true in release mode');
+    assert(tco.isBetaActive({ enableBetaFeatures: false }) === false, 'expected isBetaActive(false) === false in release mode');
 
     const relRailEl = makeHtmlSlot();
     const relFolderEl = makeHtmlSlot();
@@ -1555,10 +1556,10 @@ function runOfflineFixtureTests(tco, errors) {
     navView.renderFolders(relFolderEl, gateStore);
     chromeView.openHelp(gateStore, relModalSlot);
 
-    assert(!relRailEl.innerHTML.includes('data-rail="dm"'), 'release rail must omit dm button');
-    assert(!relFolderEl.innerHTML.includes('data-folder="dm"'), 'release folders must omit dm folder');
+    assert(relRailEl.innerHTML.includes('data-rail="dm"'), 'release rail must include dm button (Beta opt-in)');
+    assert(relFolderEl.innerHTML.includes('data-folder="dm"'), 'release folders must include dm folder (Beta opt-in)');
     assert(!relFolderEl.innerHTML.includes('data-folder="drafts"'), 'release folders must omit drafts folder');
-    assert(!relModalSlot.innerHTML.includes('data-act="toggle-beta"'), 'release Help modal must omit toggle-beta');
+    assert(relModalSlot.innerHTML.includes('data-act="toggle-beta"'), 'release Help modal must include toggle-beta');
     assert(!relModalSlot.innerHTML.includes('Esc × 2'), 'Help modal must omit Boss Key shortcut');
 
     tco._forceDevBuild = true;
