@@ -446,6 +446,19 @@
   let savedHtmlInFlight = null;
   let savedFallbackTimer = null;
 
+  const SAVED_SCRIPT_INCLUDE_RE = /(BarcelonaSaved|SavedPageViewer|SavedPosts|saved_posts|saved_media|xdt_api__v1__feed__saved|saved_posts_connection|saved_media_connection)/i;
+  const SAVED_SCRIPT_STRONG_RE = /(saved_posts|saved_media|xdt_api__v1__feed__saved)/i;
+  const SAVED_SCRIPT_EXCLUDE_RE = /(BarcelonaRightPanel|BarcelonaLoggedOutRelatedPosts|SuggestedUsers|BarcelonaFeedQuery|BarcelonaForYou|FollowingFeed|BarcelonaLiked)/i;
+
+  function isSavedScriptBlock(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    if (!SAVED_SCRIPT_INCLUDE_RE.test(raw)) return false;
+    if (SAVED_SCRIPT_EXCLUDE_RE.test(raw) && !SAVED_SCRIPT_STRONG_RE.test(raw)) {
+      return false;
+    }
+    return true;
+  }
+
   function fetchSavedFeedFromHtml() {
     if (savedHtmlInFlight) return savedHtmlInFlight;
     if (typeof fetch !== 'function') return Promise.resolve({ ok: false });
@@ -466,14 +479,7 @@
           let firstCommit = true;
           let totalSaved = 0;
           for (const raw of blocks) {
-            if (!raw) continue;
-            if (
-              raw.includes('BarcelonaRightPanel') ||
-              raw.includes('BarcelonaLoggedOutRelatedPosts') ||
-              raw.includes('SuggestedUsers')
-            ) {
-              continue;
-            }
+            if (!isSavedScriptBlock(raw)) continue;
             try {
               const json = JSON.parse(raw);
               const batch = TCO.RelayParser?.normalizeRelayPayload?.(
@@ -514,16 +520,7 @@
     for (const el of scripts) {
       const raw = el?.textContent || '';
       if (!raw || raw.length < 40) continue;
-      if (
-        raw.includes('BarcelonaRightPanel') ||
-        raw.includes('BarcelonaLoggedOutRelatedPosts') ||
-        raw.includes('SuggestedUsers')
-      ) {
-        continue;
-      }
-      if (!/(Saved|saved_posts|saved_media|xdt_api__v1__feed__saved|BarcelonaSaved|"thread_items"|"edges")/.test(raw)) {
-        continue;
-      }
+      if (!isSavedScriptBlock(raw)) continue;
       try {
         const json = JSON.parse(raw);
         const batch = TCO.RelayParser?.normalizeRelayPayload?.(
@@ -1189,6 +1186,16 @@
         ? pendingFeedTarget.key
         : '';
       const hasExplicitTabName = /Liked|BarcelonaLikedPageViewerQuery|LikedPageViewer|BarcelonaSaved|SavedPageViewer|SavedPosts|xdt_api__v1__feed__saved|Saved|Following|Search|ForYou|Profile|UserPosts|RightPanel|Suggested|LoggedOutRelated/i.test(fname);
+      const hasSavedKeys = Boolean(TCO.RelayParser?.hasSavedPayloadKeys?.(payload));
+      const allowSaved = isSavedQuery || hasSavedKeys;
+      if (TCO.isDevBuild?.() && isSavedRoute && (fname || payload?.data)) {
+        console.debug('[TCO-SAVED-TAP]', {
+          friendlyName: fname,
+          dataKeys: Object.keys(payload?.data || {}),
+          isSavedQuery,
+          hasSavedKeys
+        });
+      }
       const opts = {
         targetPostId: detailId,
         focalPostId: detailId,
@@ -1198,18 +1205,17 @@
       };
       if (isLikedQuery) {
         opts.feedKey = 'liked';
-      } else if (isSavedQuery) {
+      } else if (allowSaved) {
         opts.feedKey = 'saved';
-      } else if (freshPendingKey && !hasExplicitTabName) {
+      } else if (freshPendingKey && freshPendingKey !== 'saved' && !hasExplicitTabName) {
         opts.feedKey = freshPendingKey;
       }
       const batch = TCO.RelayParser.normalizeRelayPayload(payload, meta, opts);
-      const hasSavedFeed = (batch?.collections?.feedsByKey?.saved?.length || 0) > 0;
-      const effectiveSavedQuery = isSavedQuery || (!hasExplicitTabName && hasSavedFeed);
+      const blockedOnSaved = (isSavedRoute || freshPendingKey === 'saved') && !allowSaved;
       const shouldCommit = !isSidebarNoise &&
         !(isLikedRoute && !isLikedQuery && hasExplicitTabName) &&
-        !(isSavedRoute && !effectiveSavedQuery && hasExplicitTabName) &&
-        (isOnHomeFeed() || isSearchPage || Boolean(freshPendingKey) || isLikedQuery || effectiveSavedQuery);
+        !blockedOnSaved &&
+        (isOnHomeFeed() || isSearchPage || Boolean(freshPendingKey) || isLikedQuery || allowSaved);
       ingestParsedBatch(batch, {
         commitFeed: shouldCommit,
         detailId

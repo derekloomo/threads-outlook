@@ -997,7 +997,14 @@ function runOfflineFixtureTests(tco, errors) {
     { pathname: '/saved' }
   );
   assert(genericLikedBatch.feedKey === 'liked', `generic TimelineQuery on /liked inferred ${genericLikedBatch.feedKey}`);
-  assert(genericSavedBatch.feedKey === 'saved', `generic TimelineQuery on /saved inferred ${genericSavedBatch.feedKey}`);
+  assert(genericSavedBatch.feedKey === 'other', `generic TimelineQuery on /saved must not infer saved, got ${genericSavedBatch.feedKey}`);
+
+  const nestedSavedPayload = {
+    require: [[['BarcelonaSavedPageViewerQuery', { data: { viewer: { saved_posts: { edges: [{ node: makeFeedPayload('C_ISO_SV_3', '88006', 'Nested saved').data.media }] } } } }]]]
+  };
+  assert(tco.RelayParser.hasSavedPayloadKeys(nestedSavedPayload) === true, 'expected nested BarcelonaSaved/saved_posts payload to pass hasSavedPayloadKeys');
+  const nestedSavedBatch = tco.RelayParser.normalizeRelayPayload(nestedSavedPayload, null, { pathname: '/saved' });
+  assert(nestedSavedBatch.feedKey === 'saved', `nested saved payload expected feedKey=saved, got ${nestedSavedBatch.feedKey}`);
 
   isoStore.ingestBatch(fyBatch);
   isoStore.ingestBatch(lkBatch);

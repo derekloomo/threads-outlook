@@ -35,11 +35,38 @@
 
   function hasSavedPayloadKeys(payload) {
     if (!payload || typeof payload !== 'object') return false;
-    const targets = [payload, payload.data, payload.data?.viewer, payload.data?.user];
-    for (const target of targets) {
-      if (!target || typeof target !== 'object' || Array.isArray(target)) continue;
-      for (const key of Object.keys(target)) {
-        if (SAVED_COLLECTION_KEY_RE.test(key)) return true;
+    const stack = [payload];
+    const visited = new WeakSet();
+    let steps = 0;
+    const MAX_SCAN_NODES = 6000;
+
+    while (stack.length && steps < MAX_SCAN_NODES) {
+      steps++;
+      const cur = stack.pop();
+      if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
+      visited.add(cur);
+
+      if (Array.isArray(cur)) {
+        for (let i = cur.length - 1; i >= 0; i--) {
+          const item = cur[i];
+          if (typeof item === 'string') {
+            if (/BarcelonaSaved/i.test(item)) return true;
+          } else if (item && typeof item === 'object' && !visited.has(item)) {
+            stack.push(item);
+          }
+        }
+        continue;
+      }
+
+      for (const [key, val] of Object.entries(cur)) {
+        if (SAVED_COLLECTION_KEY_RE.test(key) || /BarcelonaSaved/i.test(key)) {
+          return true;
+        }
+        if (typeof val === 'string') {
+          if (/BarcelonaSaved/i.test(val)) return true;
+        } else if (val && typeof val === 'object' && !visited.has(val)) {
+          stack.push(val);
+        }
       }
     }
     return false;
@@ -59,7 +86,7 @@
       pathname || (typeof location !== 'undefined' && location.pathname) || '/'
     );
     if (/^\/liked(\/|$)/i.test(rawPath)) return 'liked';
-    if (/^\/saved(\/|$)/i.test(rawPath)) return 'saved';
+    if (/^\/saved(\/|$)/i.test(rawPath)) return 'other';
     if (/^\/following(\/|$)/i.test(rawPath)) return 'following';
     if (/^\/search(\/|$)/i.test(rawPath)) return 'search';
     if (/^\/@[^/]+\/?$/i.test(rawPath)) return 'profile';
@@ -1458,6 +1485,7 @@
 
   TCO.RelayParser = {
     inferFeedKey,
+    hasSavedPayloadKeys,
     formatApiCount,
     parseTapMessagePayloads,
     relayPostToRecord,
