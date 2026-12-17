@@ -108,13 +108,25 @@
     const post = store.getPost(store.selectedId);
     if (!post) return '';
     const replies = store.getReplies(post.id);
+    const ancestors = store.getAncestors?.(post.id) || [];
+    const repost = post.content?.repostedPost || (post.repostedPostId ? store.getPost(post.repostedPostId) : null);
+    const quote = post.content?.quotedPost || (post.quotedPostId ? store.getPost(post.quotedPostId) : null);
     const pageInfo = store.getReplyPageInfo?.(post.id);
     const replySig = replies
       .map((r) => [r.id, r.content?.text || '', r.metrics?.likesLabel || '', r.viewerState?.isLiked ? '1' : '0'].join(':'))
       .join('|');
+    const ancSig = ancestors
+      .map((a) => [a.id, a.content?.text || '', a.content?.media?.length || 0].join(':'))
+      .join('|');
     return [
       post.id,
       post.content?.text || '',
+      post.replyToAuthor || '',
+      post.replyToPostId || '',
+      repost?.id || '',
+      repost?.content?.text || '',
+      quote?.id || '',
+      quote?.content?.text || '',
       post.metrics?.likesLabel || '',
       post.metrics?.repostsLabel || '',
       post.viewerState?.isLiked ? '1' : '0',
@@ -123,6 +135,7 @@
       pageInfo?.hasNextPage ? '1' : '0',
       pageInfo?.endCursor || '',
       pageInfo?.loadingMore ? '1' : '0',
+      ancSig,
       replySig
     ].join('§');
   }
@@ -279,6 +292,10 @@
     store.readingOverlay = null;
     store.hasUserSelectedPost = true;
     store.selectedId = id;
+    const selectedPost = store.getPost(id);
+    if (selectedPost) {
+      TCO.FeedAdapter?.hydratePostContext?.(selectedPost);
+    }
     if (!store.readIds.has(id)) {
       readDelayTimer = setTimeout(() => {
         readDelayTimer = null;
@@ -361,17 +378,71 @@
     return `<div class="tco-media-grid">${nodes}</div>`;
   }
 
-  function renderQuotedHtml(q, revealed, revealKey, store) {
+  function renderQuotedHtml(q, revealed, revealKey, store, opts = {}) {
     if (!q) return '';
     const rd = store.t().reading;
     const esc = TCO.escapeHtml;
     const ts = TCO.formatTimestamp(q.timestamp, store.lang(), q.rawTime);
+    const label = opts.label || rd.forwardedFrom;
+    const fallbackText = opts.fallbackText || rd.quotedFallback;
     return `
       <div class="tco-quoted">
-        <div class="tco-quoted-meta">${rd.forwardedFrom} <strong>${esc(q.author.username)}</strong> &lt;${esc(q.author.email)}&gt; · ${esc(ts.full)}</div>
+        <div class="tco-embedded-head">
+          <div class="tco-quoted-meta">${esc(label)} <strong>@${esc(q.author.username)}</strong> &lt;${esc(q.author.email)}&gt; · ${esc(ts.full)}</div>
+          <button type="button" class="tco-embedded-open-btn" data-act="open-related-post" data-id="${esc(q.id)}" data-url="${esc(q.url)}">${esc(rd.viewOriginalPost)} ↗</button>
+        </div>
         ${renderTagRow(q.content, esc)}
-        <div class="tco-text">${TCO.linkify(q.content.text || rd.quotedFallback)}</div>
+        <div class="tco-text">${TCO.linkify(q.content.text || fallbackText)}</div>
         ${renderMediaHtml(q.content.media, q.id, revealed, revealKey, store)}
+        ${renderLinkCardsHtml(q.content.linkCards, revealed, store)}
+      </div>
+    `;
+  }
+
+  function renderAncestorsHtml(ancestors, post, revealed, revealKey, store) {
+    const rd = store.t().reading;
+    const esc = TCO.escapeHtml;
+    const lang = store.lang();
+    if (Array.isArray(ancestors) && ancestors.length) {
+      const items = ancestors.map((anc) => {
+        const ts = TCO.formatTimestamp(anc.timestamp, lang, anc.rawTime);
+        return `
+          <div class="tco-ancestor-item">
+            <div class="tco-ancestor-rail" aria-hidden="true">
+              <span class="tco-ancestor-dot"></span>
+              <span class="tco-ancestor-line"></span>
+            </div>
+            <div class="tco-ancestor-card">
+              <div class="tco-ancestor-head">
+                <div class="tco-ancestor-author">
+                  <span class="tco-avatar sm" style="background:${anc.author.avatarColor}">${esc(anc.author.avatarLetter)}</span>
+                  <strong>@${esc(anc.author.username)}</strong>
+                  <span>${esc(ts.full)}</span>
+                </div>
+                <button type="button" class="tco-embedded-open-btn" data-act="open-related-post" data-id="${esc(anc.id)}" data-url="${esc(anc.url)}">${esc(rd.viewOriginalPost)} ↗</button>
+              </div>
+              ${renderTagRow(anc.content, esc)}
+              <div class="tco-text">${anc.content.text ? TCO.linkify(anc.content.text) : `<span style="color:var(--tco-ink-muted)">${rd.noText}</span>`}</div>
+              ${renderMediaHtml(anc.content.media, anc.id, revealed, revealKey, store)}
+              ${renderQuotedHtml(anc.content.quotedPost, revealed, revealKey, store)}
+              ${renderLinkCardsHtml(anc.content.linkCards, revealed, store)}
+            </div>
+          </div>
+        `;
+      }).join('');
+      return `<div class="tco-ancestors-wrap" aria-label="${esc(rd.originalPost)}">${items}</div>`;
+    }
+
+    const replyAuthor = post?.replyToAuthor || post?.thread?.replyToAuthor || '';
+    const replyPostId = post?.replyToPostId || post?.thread?.replyToPostId || '';
+    if (!replyAuthor && !replyPostId) return '';
+    const targetUrl = replyPostId && replyAuthor
+      ? `https://www.threads.com/@${replyAuthor}/post/${replyPostId}`
+      : (replyPostId ? `https://www.threads.com/post/${replyPostId}` : post.url);
+    return `
+      <div class="tco-reply-context-bar">
+        <span>↳ ${esc(rd.replyingTo(replyAuthor || 'Threads'))}</span>
+        ${(replyPostId || post.url) ? `<button type="button" class="tco-embedded-open-btn" data-act="open-related-post" data-id="${esc(replyPostId)}" data-url="${esc(targetUrl)}">${esc(rd.viewOriginalPost)} ↗</button>` : ''}
       </div>
     `;
   }
@@ -932,18 +1003,55 @@
     const summaryOpen = store.summaryIds.has(post.id);
     const flagged = store.flaggedIds.has(post.id);
     const replies = (store.selectedId && post.id === store.selectedId) ? store.getReplies(post.id) : [];
+    const ancestors = store.getAncestors?.(post.id) || [];
+    const repostedPost = post.content?.repostedPost || (post.repostedPostId ? store.getPost(post.repostedPostId) : null);
+    const hasOuterBody = Boolean(
+      String(post.content?.text || '').trim() ||
+      post.content?.media?.length ||
+      post.content?.linkCards?.length
+    );
+    const isPureRepost = Boolean(repostedPost && !hasOuterBody);
+    const displayPost = isPureRepost ? repostedPost : post;
+    const displayTs = isPureRepost
+      ? TCO.formatTimestamp(repostedPost.timestamp, lang, repostedPost.rawTime)
+      : ts;
     const repliesOpen = store.repliesOpenIds.has(post.id);
     const loadingRep = store.loadingReplyId === post.id;
 
-    const imgs = post.content.media.filter((m) => m.type === 'image');
-    const vids = post.content.media.filter((m) => m.type === 'video');
-    const hasLinkThumbs = post.content.linkCards.some((c) => c.thumb);
+    const collectVisualMedia = () => {
+      const list = [];
+      const pushPost = (p) => {
+        if (!p) return;
+        for (const m of p.content?.media || []) list.push(m);
+      };
+      pushPost(displayPost);
+      if (!isPureRepost && repostedPost) pushPost(repostedPost);
+      pushPost(displayPost.content?.quotedPost);
+      for (const anc of ancestors) {
+        pushPost(anc);
+        pushPost(anc.content?.quotedPost);
+      }
+      return list;
+    };
+    const visualMedia = collectVisualMedia();
+    const imgs = visualMedia.filter((m) => m.type === 'image');
+    const vids = visualMedia.filter((m) => m.type === 'video');
+    const hasLinkThumbs =
+      displayPost.content.linkCards.some((c) => c.thumb) ||
+      Boolean(!isPureRepost && repostedPost?.content?.linkCards?.some((c) => c.thumb)) ||
+      Boolean(displayPost.content.quotedPost?.content?.linkCards?.some((c) => c.thumb)) ||
+      ancestors.some((a) => a.content?.linkCards?.some((c) => c.thumb));
     const replyHasVisual = replies.some((r) => r.hasMedia || r.content.linkCards.some((c) => c.thumb));
-    const showInfo = post.hasMedia || hasLinkThumbs || (repliesOpen && replyHasVisual);
+    const showInfo = imgs.length > 0 || vids.length > 0 || hasLinkThumbs || (repliesOpen && replyHasVisual);
 
     const mainFp = [
       lang, post.id, subject, recipient, post.content.text, post.content.topicTag, post.content.firstThread,
-      post.content.media.length, post.content.linkCards.length, Boolean(post.content.quotedPost),
+      post.repostedPostId || '', post.repostedBy || '',
+      repostedPost?.id || '', repostedPost?.content?.text || '',
+      post.replyToAuthor || '', post.replyToPostId || '',
+      ancestors.map((a) => `${a.id}:${a.content?.text || ''}:${a.content?.media?.length || 0}`).join('|'),
+      post.content.media.length, post.content.linkCards.length,
+      post.content.quotedPost?.id || '', post.content.quotedPost?.content?.text || '',
       post.metrics.likesLabel, post.metrics.repliesLabel, post.metrics.repostsLabel,
       post.viewerState.isLiked, revealed, store.config.hoverPeek,
       summaryOpen, flagged, showInfo, Boolean(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config)),
@@ -1048,15 +1156,43 @@
         ` : ''}
       `);
 
+      const repostBannerHtml = (repostedPost || post.repostedBy)
+        ? `
+          <div class="tco-repost-banner">
+            <span class="tco-repost-banner-left">${TCO.Icons.get('threadsRepost')}<span>${esc(rd.repostedBy(post.repostedBy || post.author.username))}</span></span>
+            ${repostedPost ? `<button type="button" class="tco-embedded-open-btn" data-act="open-related-post" data-id="${esc(repostedPost.id)}" data-url="${esc(repostedPost.url)}">${esc(rd.viewOriginalPost)} ↗</button>` : ''}
+          </div>
+        `
+        : '';
+
+      const bodyMarkup = isPureRepost
+        ? `
+            ${renderTagRow(repostedPost.content, esc)}
+            <div class="tco-text">${repostedPost.content.text ? TCO.linkify(repostedPost.content.text) : `<span style="color:var(--tco-ink-muted)">${rd.repostFallback}</span>`}</div>
+            ${renderMediaHtml(repostedPost.content.media, repostedPost.id, revealed, post.id, store)}
+            ${renderQuotedHtml(repostedPost.content.quotedPost, revealed, post.id, store)}
+            ${renderLinkCardsHtml(repostedPost.content.linkCards, revealed, store)}
+          `
+        : `
+            ${renderTagRow(post.content, esc)}
+            <div class="tco-text">${post.content.text ? TCO.linkify(post.content.text) : `<span style="color:var(--tco-ink-muted)">${rd.noText}</span>`}</div>
+            ${renderMediaHtml(post.content.media, post.id, revealed, post.id, store)}
+            ${repostedPost ? renderQuotedHtml(repostedPost, revealed, post.id, store, { label: rd.originalPost, fallbackText: rd.repostFallback }) : ''}
+            ${renderQuotedHtml(post.content.quotedPost, revealed, post.id, store)}
+            ${renderLinkCardsHtml(post.content.linkCards, revealed, store)}
+          `;
+
       TCO.Dom.setHtml(mainEl, `
+        ${renderAncestorsHtml(ancestors, post, revealed, post.id, store)}
         <div class="tco-msg-card">
+          ${repostBannerHtml}
           <div class="tco-sender-row">
             <div class="tco-sender-left">
-              <div class="tco-avatar" style="background:${post.author.avatarColor}">${esc(post.author.avatarLetter)}</div>
+              <div class="tco-avatar" style="background:${displayPost.author.avatarColor}">${esc(displayPost.author.avatarLetter)}</div>
               <div>
                 <div class="tco-sender-name-row">
-                  <button type="button" class="tco-sender-name" data-act="filter-author" data-author="${esc(post.author.username)}">${esc(post.author.username)}</button>
-                  <span class="tco-sender-email">&lt;${esc(post.author.email)}&gt;</span>
+                  <button type="button" class="tco-sender-name" data-act="filter-author" data-author="${esc(displayPost.author.username)}">${esc(displayPost.author.username)}</button>
+                  <span class="tco-sender-email">&lt;${esc(displayPost.author.email)}&gt;</span>
                 </div>
                 <div class="tco-recipient-line"><span>${rd.toLabel}</span><span class="tco-presence"></span><span>${recipient}</span></div>
               </div>
@@ -1067,11 +1203,11 @@
                 <button type="button" class="tco-pill-btn" data-act="load-replies" data-id="${esc(post.id)}">${TCO.Icons.get('threadsComment')}${post.metrics.repliesLabel ? `<span>${esc(post.metrics.repliesLabel)}</span>` : ''}</button>
                 <button type="button" class="tco-pill-btn" data-act="repost" data-id="${esc(post.id)}">${TCO.Icons.get('threadsRepost')}${post.metrics.repostsLabel ? `<span>${esc(post.metrics.repostsLabel)}</span>` : ''}</button>
                 <button type="button" class="tco-pill-btn ${flagged ? 'flagged' : ''}" data-act="flag" data-id="${esc(post.id)}">${flagged ? TCO.Icons.get('threadsBookmarkOn') : TCO.Icons.get('threadsBookmark')}</button>
-                <button type="button" class="tco-pill-btn" data-act="copy-link" data-url="${esc(post.url)}">${TCO.Icons.get('threadsShare')}</button>
+                <button type="button" class="tco-pill-btn" data-act="copy-link" data-url="${esc(displayPost.url || post.url)}">${TCO.Icons.get('threadsShare')}</button>
                 <button type="button" class="tco-pill-btn" data-act="mark-unread" data-id="${esc(post.id)}" title="${esc(rd.markUnread)}">${TCO.Icons.get('railMail')}</button>
                 <button type="button" class="tco-pill-btn" data-act="close-reading" title="${rd.close}">${TCO.Icons.get('close')}</button>
               </div>
-              <div class="tco-date-text">${esc(ts.full)}</div>
+              <div class="tco-date-text">${esc(displayTs.full)}</div>
             </div>
           </div>
 
@@ -1080,17 +1216,13 @@
               <div class="tco-info-left">${TCO.Icons.get('info')}<span>${revealed ? rd.shownMsg(parts.join(sep)) : rd.blockedMsg(parts.join(sep))}</span></div>
               <div class="tco-info-btns">
                 <button type="button" class="tco-btn" data-act="reveal" data-key="${esc(post.id)}">${revealed ? rd.hideContent : rd.downloadPics}</button>
-                ${imgs.length ? `<button type="button" class="tco-btn" data-act="lightbox" data-id="${esc(post.id)}" data-idx="0">${rd.lightbox}</button>` : ''}
+                ${imgs.length ? `<button type="button" class="tco-btn" data-act="lightbox" data-id="${esc(displayPost.id)}" data-idx="0">${rd.lightbox}</button>` : ''}
               </div>
             </div>
           ` : ''}
 
           <div class="tco-body-wrap">
-            ${(post.content.firstThread || post.content.topicTag) ? `<div class="tco-tag-row">${post.content.firstThread ? `<span class="tco-tag"># ${esc(post.content.firstThread)}</span>` : ''}${post.content.topicTag ? `<span class="tco-tag"># ${esc(post.content.topicTag)}</span>` : ''}</div>` : ''}
-            <div class="tco-text">${post.content.text ? TCO.linkify(post.content.text) : `<span style="color:var(--tco-ink-muted)">${rd.noText}</span>`}</div>
-            ${renderMediaHtml(post.content.media, post.id, revealed, post.id, store)}
-            ${renderQuotedHtml(post.content.quotedPost, revealed, post.id, store)}
-            ${renderLinkCardsHtml(post.content.linkCards, revealed, store)}
+            ${bodyMarkup}
 
             <div class="tco-thread-bar">
               <button type="button" class="tco-btn" data-act="load-replies" data-id="${esc(post.id)}">
@@ -1103,7 +1235,7 @@
                   <span>${rd.replyAction}</span>
                 </button>
               ` : ''}
-              <a href="${esc(post.url)}" target="_blank" rel="noopener noreferrer" style="font-size:12px">${rd.openOriginal}</a>
+              <a href="${esc(displayPost.url || post.url)}" target="_blank" rel="noopener noreferrer" style="font-size:12px">${rd.openOriginal}</a>
             </div>
           </div>
         </div>
@@ -1380,9 +1512,15 @@
         const post = store.getSelectedPost();
         if (!post) return false;
         const replies = (store.selectedId && post.id === store.selectedId) ? store.getReplies(post.id) : [];
+        const ancestors = store.getAncestors?.(post.id) || [];
+        const repost = post.content?.repostedPost || (post.repostedPostId ? store.getPost(post.repostedPostId) : null);
+        const quote = post.content?.quotedPost || (post.quotedPostId ? store.getPost(post.quotedPostId) : null);
         const hasVisual =
           post.hasMedia ||
           post.content.linkCards.some((c) => c.thumb) ||
+          Boolean(repost && (repost.hasMedia || repost.content?.linkCards?.some((c) => c.thumb))) ||
+          Boolean(quote && (quote.hasMedia || quote.content?.linkCards?.some((c) => c.thumb))) ||
+          ancestors.some((a) => a.hasMedia || a.content?.linkCards?.some((c) => c.thumb)) ||
           replies.some((r) => r.hasMedia || r.content.linkCards.some((c) => c.thumb));
         if (hasVisual) {
           e.preventDefault();
@@ -1683,12 +1821,44 @@
         const id = el.dataset.id;
         const idx = Number(el.dataset.idx || 0);
         const src =
+          store.getPost?.(id) ||
           store.postsById.get(id) ||
           Array.from(store.repliesById.values()).flat().find((r) => r.id === id) ||
           (store.dmChat?.messages || []).find((m) => m.id === id);
         const imgs = (src?.content?.media || src?.media || []).filter((m) => m.type === 'image');
         if (imgs.length) {
           ctx.openLightbox?.(imgs, idx);
+        }
+      },
+
+      'open-related-post'(ctx, el, e) {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        const store = ctx.store;
+        const targetId = el.dataset.id || '';
+        const targetUrl = el.dataset.url || '';
+        if (targetId && store.getPost?.(targetId)) {
+          selectPost(ctx, targetId, { keepRail: store.rail === 'todo' });
+          return;
+        }
+        if (targetId && typeof TCO.FeedAdapter?.fetchPostDetailReplies === 'function') {
+          TCO.FeedAdapter.fetchPostDetailReplies({ id: targetId, url: targetUrl }, { forAncestors: true })
+            .then((res) => {
+              if (store.getPost?.(targetId) || res?.mainPost?.id === targetId) {
+                selectPost(ctx, targetId, { keepRail: store.rail === 'todo' });
+              } else if (targetUrl && typeof window.open === 'function') {
+                window.open(targetUrl, '_blank', 'noopener,noreferrer');
+              }
+            })
+            .catch(() => {
+              if (targetUrl && typeof window.open === 'function') {
+                window.open(targetUrl, '_blank', 'noopener,noreferrer');
+              }
+            });
+          return;
+        }
+        if (targetUrl && typeof window.open === 'function') {
+          window.open(targetUrl, '_blank', 'noopener,noreferrer');
         }
       },
 

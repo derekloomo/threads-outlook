@@ -899,13 +899,21 @@
             if (!raw) continue;
             if (
               raw.includes('BarcelonaRightPanel') ||
-              raw.includes('BarcelonaPostPageUpwardQuery') ||
               raw.includes('BarcelonaLoggedOutRelatedPosts') ||
               raw.includes('SuggestedUsers')
             ) {
               continue;
             }
-            if (
+            const isUpward = raw.includes('BarcelonaPostPageUpwardQuery');
+            if (isUpward) {
+              const hasUpwardPayload =
+                raw.includes(id) ||
+                (pk && raw.includes(pk)) ||
+                raw.includes('containing_thread') ||
+                raw.includes('thread_items') ||
+                (raw.includes('edges') && raw.includes('media'));
+              if (!hasUpwardPayload) continue;
+            } else if (
               !raw.includes('BarcelonaPostPageDownwardQuery') &&
               !raw.includes('BarcelonaPostPageTargetQuery') &&
               !raw.includes('direct_replies') &&
@@ -925,6 +933,7 @@
                 targetPostId: id,
                 targetPostPk: pk,
                 opAuthor,
+                isUpward,
                 detailOnly: true,
                 source: 'permalink_sjs'
               });
@@ -935,8 +944,19 @@
           }
 
           const hit = apiDetailRepliesCache.get(id);
+          const store = TCO.Store?.getActive?.() || null;
+          const storeAncestors = store?.getAncestors?.(id) || [];
+          const resolvedPost = store?.getPost?.(id) || null;
           if (hit && hit.replies.length > 0) {
-            return { ok: true, mainPost: hit.mainPost, replies: hit.replies };
+            return { ok: true, mainPost: hit.mainPost, replies: hit.replies, ancestors: storeAncestors };
+          }
+          if (opts.forAncestors && (storeAncestors.length > 0 || hit?.mainPost || resolvedPost?.content?.repostedPost)) {
+            return {
+              ok: true,
+              mainPost: hit?.mainPost || resolvedPost,
+              replies: hit?.replies || [],
+              ancestors: storeAncestors
+            };
           }
 
           return Promise.resolve(tryDetailGraphqlFallback()).then((fbRes) => {
@@ -964,6 +984,53 @@
 
     apiFetchInFlight.set(id, task);
     return task;
+  }
+
+  const contextHydrateTs = new Map();
+
+  function hydratePostContext(post) {
+    const id = post?.id;
+    if (!id) return Promise.resolve({ ok: false });
+    const store = TCO.Store?.getActive?.() || null;
+
+    const existingAnc = store?.getAncestors?.(id) || [];
+    const replyRef = String(post.replyToPostId || post.thread?.replyToPostId || '').trim();
+    const replyAuthor = String(post.replyToAuthor || post.thread?.replyToAuthor || '').trim();
+    const needsAncestors = Boolean((replyRef || replyAuthor) && existingAnc.length === 0);
+    if (needsAncestors && replyRef && store) {
+      const cachedParent = store.getPost?.(replyRef);
+      if (cachedParent && cachedParent.id && cachedParent.id !== id) {
+        store.commitAncestors?.(id, [cachedParent.id]);
+        return Promise.resolve({ ok: true, ancestors: [cachedParent] });
+      }
+    }
+
+    const repostId = String(post.repostedPostId || post.content?.repostedPostId || '').trim();
+    const needsRepost = Boolean(
+      repostId &&
+      !post.content?.repostedPost &&
+      !store?.getPost?.(repostId)
+    );
+
+    if (!needsAncestors && !needsRepost) {
+      return Promise.resolve({ ok: true, cached: true });
+    }
+
+    const now = Date.now();
+    const lastTs = contextHydrateTs.get(id) || 0;
+    if (now - lastTs < 8000 || apiFetchInFlight.has(id)) {
+      return Promise.resolve({ ok: false, reason: 'cooldown' });
+    }
+    setBoundedMap(contextHydrateTs, id, now, 120);
+
+    return fetchPostDetailReplies(post, { forAncestors: true })
+      .then((res) => {
+        if (res?.ok) {
+          TCO.Runtime?.resync?.();
+        }
+        return res;
+      })
+      .catch(() => ({ ok: false }));
   }
 
   function fetchMorePostReplies(postId) {
@@ -2008,6 +2075,7 @@
     normalizeRelayPayload: (payload, focalPostId = '') => TCO.RelayParser?.normalizeRelayPayload?.(payload, null, { focalPostId }),
     fetchPostDetailReplies,
     fetchMorePostReplies,
+    hydratePostContext,
     fetchSavedFeedFromHtml,
     ensureSavedFeedHydrated,
     openPostDetail,
