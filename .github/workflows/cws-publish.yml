@@ -1,0 +1,131 @@
+name: Publish to Chrome Web Store
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      auto_publish:
+        description: 'Submit for review automatically after upload (uncheck to upload draft only)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cws-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-'))
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies (if any)
+        shell: bash
+        run: |
+          if [ -f package-lock.json ] && node -e "const p = JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')); const n = Object.keys(p.dependencies || {}).length + Object.keys(p.devDependencies || {}).length; process.exit(n > 0 ? 0 : 1);"; then
+            npm ci
+          else
+            echo "Zero dependencies / no package-lock.json; skipping npm ci."
+          fi
+
+      - name: Strict release version guard
+        id: version
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const semverRe = /^\d+\.\d+\.\d+$/;
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const manifest = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
+            const pkgVer = String(pkg.version || '').trim();
+            const manVer = String(manifest.version || '').trim();
+            if (!semverRe.test(pkgVer)) {
+              console.error('::error::package.json version must be strict X.Y.Z SemVer (got: ' + pkgVer + ')');
+              process.exit(1);
+            }
+            if (!semverRe.test(manVer) || manVer !== pkgVer) {
+              console.error('::error::manifest.json version (' + manVer + ') must be strict X.Y.Z and match package.json (' + pkgVer + ')');
+              process.exit(1);
+            }
+            if (manifest.version_name !== undefined && /-|\bdev\b|dev/i.test(String(manifest.version_name))) {
+              console.error('::error::manifest.json version_name indicates a dev/prerelease build (' + manifest.version_name + ')');
+              process.exit(1);
+            }
+            if (process.env.GITHUB_EVENT_NAME === 'push') {
+              const expectedTag = 'v' + pkgVer;
+              if (process.env.GITHUB_REF_NAME !== expectedTag) {
+                console.error('::error::Push tag (' + process.env.GITHUB_REF_NAME + ') must strictly equal ' + expectedTag);
+                process.exit(1);
+              }
+            }
+            if (process.env.GITHUB_ENV) {
+              fs.appendFileSync(process.env.GITHUB_ENV, 'RELEASE_VERSION=' + pkgVer + '\n', 'utf8');
+            }
+            if (process.env.GITHUB_OUTPUT) {
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, 'release_version=' + pkgVer + '\n', 'utf8');
+            }
+            console.log('Verified strict release version: ' + pkgVer);
+          "
+
+      - name: Verify required CWS secrets
+        shell: bash
+        env:
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+        run: |
+          missing=""
+          for name in CWS_EXTENSION_ID CWS_CLIENT_ID CWS_CLIENT_SECRET CWS_REFRESH_TOKEN; do
+            if [ -z "${!name}" ]; then
+              missing="${missing:+${missing}, }${name}"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required Chrome Web Store secret(s): ${missing}"
+            exit 1
+          fi
+          echo "All required Chrome Web Store secrets are configured."
+
+      - name: Check and build ZIP
+        shell: bash
+        run: |
+          npm run check
+          npm run build
+          ZIP_PATH="dist/threads-outlook-v${RELEASE_VERSION}.zip"
+          if [ ! -f "$ZIP_PATH" ] || [ ! -s "$ZIP_PATH" ]; then
+            echo "::error::Expected non-empty release package not found: ${ZIP_PATH}"
+            exit 1
+          fi
+          echo "Verified release package: ${ZIP_PATH} ($(wc -c < "$ZIP_PATH") bytes)"
+
+      - name: Upload to Chrome Web Store
+        shell: bash
+        env:
+          EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          AUTO_PUBLISH: ${{ inputs.auto_publish }}
+        run: |
+          ZIP_PATH="dist/threads-outlook-v${RELEASE_VERSION}.zip"
+          PUBLISH_FLAG=""
+          if [ "$EVENT_NAME" = "push" ] || [ "$AUTO_PUBLISH" = "true" ]; then
+            PUBLISH_FLAG="--auto-publish"
+          fi
+          echo "Uploading ${ZIP_PATH} to Chrome Web Store (mode: ${PUBLISH_FLAG:-draft-only})..."
+          npx --yes chrome-webstore-upload-cli upload --source "$ZIP_PATH" $PUBLISH_FLAG
