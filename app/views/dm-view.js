@@ -12,6 +12,7 @@
   let dmSliceFlushTimer = null;
   let dmPinToBottomUntil = 0;
   let dmSuppressScrollPull = false;
+  let dmMediaToggleLock = false;
 
   const isFallbackThreadName = (s) => !s || /^Thread\s+\S{1,8}$/i.test(String(s).trim());
 
@@ -42,6 +43,39 @@
       else clearTimeout(dmSliceFlushTimer);
       dmSliceFlushTimer = null;
     }
+  }
+
+  function captureDmMediaHeights(container) {
+    const heights = new Map();
+    if (!container) return heights;
+    container.querySelectorAll('.tco-media-box[data-mkey]').forEach((box) => {
+      const mkey = box.dataset?.mkey;
+      if (!mkey || heights.has(mkey)) return;
+      const h = Math.round(box.getBoundingClientRect?.().height || box.offsetHeight || 0);
+      if (h > 0) heights.set(mkey, h);
+    });
+    return heights;
+  }
+
+  function applyDmMediaHeights(container, heightMap) {
+    if (!container || !heightMap || !heightMap.size) return;
+    container.querySelectorAll('.tco-media-box[data-mkey]').forEach((box) => {
+      const mkey = box.dataset?.mkey;
+      const h = mkey ? heightMap.get(mkey) : 0;
+      if (!h) return;
+      box.style.minHeight = `${h}px`;
+      const img = box.querySelector('img');
+      if (!img || img.complete) {
+        box.style.minHeight = '';
+        return;
+      }
+      const clear = () => {
+        if (box.isConnected) box.style.minHeight = '';
+      };
+      img.addEventListener('load', clear, { once: true });
+      img.addEventListener('error', clear, { once: true });
+      setTimeout(clear, 1200);
+    });
   }
 
   function ensureDmSliceSubscription(ctx) {
@@ -685,8 +719,12 @@
         const nearBottom = scroller ? (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight) < 110 : true;
         const prevTop = scroller ? scroller.scrollTop : 0;
         const prevH = scroller ? scroller.scrollHeight : 0;
-        const prepending = Date.now() < store.dmOlderWindowUntil;
-        const pinBottom = Date.now() < dmPinToBottomUntil;
+        const mediaToggle = dmMediaToggleLock;
+        dmMediaToggleLock = false;
+        const savedMediaHeights = scroller ? captureDmMediaHeights(scroller) : null;
+        const prepending = !mediaToggle && Date.now() < store.dmOlderWindowUntil;
+        const pinBottom = !mediaToggle && Date.now() < dmPinToBottomUntil;
+        const shouldStickBottom = pinBottom || (nearBottom && !prepending);
 
         let detached = false;
         if (ctx.videoMirror?.isActive?.()) {
@@ -698,23 +736,33 @@
         if (subj) subj.textContent = rd.dmTitle(partner);
         dmSuppressScrollPull = true;
         TCO.Dom.setHtml(existing.querySelector('.tco-dm-banner'), bannerHtml);
-        patchListNode(existing.querySelector('.tco-dm-list'));
+        const listEl = existing.querySelector('.tco-dm-list');
+        patchListNode(listEl);
+        if (savedMediaHeights?.size) {
+          applyDmMediaHeights(listEl, savedMediaHeights);
+        }
         const sendBtn = existing.querySelector('.tco-dm-send');
         if (sendBtn) sendBtn.disabled = !canReply;
 
         if (detached) ctx.videoMirror?.reattach?.(existing);
 
+        let targetTop = prevTop;
         if (scroller) {
           const dh = scroller.scrollHeight - prevH;
-          if (pinBottom) scroller.scrollTop = scroller.scrollHeight;
-          else if (prepending && dh > 0) scroller.scrollTop = prevTop + dh;
-          else if (nearBottom && !prepending) scroller.scrollTop = scroller.scrollHeight;
-          else scroller.scrollTop = prevTop;
+          if (shouldStickBottom) {
+            scroller.scrollTop = scroller.scrollHeight;
+          } else if (prepending && dh > 0) {
+            targetTop = prevTop + dh;
+            scroller.scrollTop = targetTop;
+          } else {
+            targetTop = prevTop;
+            scroller.scrollTop = targetTop;
+          }
         }
         const finalizeScroll = () => {
           try {
-            if (scroller && document.contains(scroller) && (pinBottom || (nearBottom && !prepending))) {
-              scroller.scrollTop = scroller.scrollHeight;
+            if (scroller && document.contains(scroller)) {
+              scroller.scrollTop = shouldStickBottom ? scroller.scrollHeight : targetTop;
             }
           } finally {
             dmSuppressScrollPull = false;
@@ -821,7 +869,13 @@
           const key = `dm:${activeDmTid}`;
           if (store.revealedIds.has(key)) store.revealedIds.delete(key);
           else store.revealedIds.add(key);
-          renderParts(ctx, ['reading']);
+          dmPinToBottomUntil = 0;
+          dmMediaToggleLock = true;
+          try {
+            renderParts(ctx, ['reading']);
+          } finally {
+            dmMediaToggleLock = false;
+          }
           return true;
         }
       }
@@ -835,6 +889,7 @@
       dmAutoFetchAttempted = false;
       dmPinToBottomUntil = 0;
       dmSuppressScrollPull = false;
+      dmMediaToggleLock = false;
       ctx.store.dmUnsendingId = null;
       lastReadingFp = '';
       ctx.videoMirror?.stop?.();
@@ -898,12 +953,20 @@
         renderParts(ctx, ['list', 'reading', 'status']);
       },
 
-      reveal(ctx, el) {
+      reveal(ctx, el, e) {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
         const key = el.dataset.key;
         if (!key) return;
         if (ctx.store.revealedIds.has(key)) ctx.store.revealedIds.delete(key);
         else ctx.store.revealedIds.add(key);
-        renderParts(ctx, ['reading']);
+        dmPinToBottomUntil = 0;
+        dmMediaToggleLock = true;
+        try {
+          renderParts(ctx, ['reading']);
+        } finally {
+          dmMediaToggleLock = false;
+        }
       },
 
       lightbox(ctx, el) {

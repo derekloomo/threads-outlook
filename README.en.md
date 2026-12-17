@@ -14,7 +14,7 @@
 
 ---
 
-## Features (v1.6.1)
+## Features (v1.6.2)
 
 - **Normalized JSON Feed & Direct Permalinks**: Passive payload interception (`app/net-tap.js`) backed by a normalized Store supports **For You (`/`), Following (`/following`), Liked (`/liked`), Saved (`/saved`), Search, Quoted Posts**, and direct `/post/<post_id>` permalinks, with DOM scraping kept as fallback.
 - **Zero-Jump Background Replies & Cursor Pagination**: Clicking **Load replies** fetches and expands nested replies in place without page navigation or scroll jumps, with **Load more replies** cursor pagination for long threads.
@@ -39,7 +39,7 @@
 
 ### Manual / Developer Installation
 
-1. Download the latest `threads-outlook-v1.6.1.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
+1. Download the latest `threads-outlook-v1.6.2.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
 2. Unzip the archive into a **permanent folder that you will not move or delete** (e.g., `C:\Extensions\working-with-threads`).
 3. Open `chrome://extensions/` (Chrome) or `edge://extensions/` (Edge) and enable **Developer mode**.
 4. Click **Load unpacked**, select the unzipped root folder (the folder containing `manifest.json`), and refresh [threads.com](https://www.threads.com/) (`F5`).
