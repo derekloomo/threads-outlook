@@ -1185,7 +1185,7 @@
         if (store.loadingReplyId && store.loadingReplyId !== mainId) {
           return { listDirty, readingDirty };
         }
-        if (store.selectedId && mainId !== store.selectedId) {
+        if (store.openedDetailFromFeed && store.selectedId && mainId !== store.selectedId) {
           return { listDirty, readingDirty };
         }
         if (store.registerReplyIds?.((snap.replies || []).map((r) => r.id))) {
@@ -1205,18 +1205,21 @@
         }
         const main = store.resolvePost(candidateMain) || candidateMain;
         store.detailPost = main;
+        const feedIds = store.getFolderFeedIds?.(store.folder) || [];
         if (isKnownReply) {
           if ((!prev || TCO.Schema.hasPostChanged(prev, main)) && store.selectedId === main.id) {
             readingDirty = true;
           }
-        } else if (!authorMismatch && (!prev || TCO.Schema.hasPostChanged(prev, main))) {
+        } else if (!authorMismatch && (!prev || TCO.Schema.hasPostChanged(prev, main) || !feedIds.includes(main.id))) {
           store.commitFeed([main.id], { append: false, feedKind: store.activeFeedKind });
           listDirty = true;
           if (store.selectedId === main.id) readingDirty = true;
         }
-        if (store.loadingReplyId === main.id || (!store.selectedId && store.config.blankReadingOnStart === false)) {
+        const isDirectPermalink = !store.openedDetailFromFeed;
+        if (store.loadingReplyId === main.id || !store.selectedId || (isDirectPermalink && store.selectedId !== main.id)) {
           if (store.selectedId !== main.id) readingDirty = true;
           store.selectedId = main.id;
+          store.repliesOpenIds.add(main.id);
           if (store.hasUserSelectedPost) store.markRead?.(main.id);
         }
         const merged = store.mergeDetailReplies(main.id, snap.replies || []);

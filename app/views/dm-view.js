@@ -230,10 +230,13 @@
     else TCO.Store?.markDmThreadRead?.(tid);
     TCO.Runtime?.syncUnreadTabTitle?.();
     TCO.DmAdapter?.pokeDmPolling?.();
-    const needFetch = getStoreMessages(store, tid).length <= 1 && typeof TCO.DmAdapter?.fetchDmThreadMessages === 'function';
+    const navigated = TCO.Extractor?.isOnMessagesPage?.()
+      ? Boolean(TCO.Extractor?.openDmThread?.(tid))
+      : false;
+    const needFetch = typeof TCO.DmAdapter?.fetchDmThreadMessages === 'function' &&
+      (getStoreMessages(store, tid).length <= 1 || !navigated);
     store.dmBusy = needFetch;
-    if (TCO.Extractor?.isOnMessagesPage?.()) {
-      TCO.Extractor?.openDmThread?.(tid);
+    if (navigated) {
       setTimeout(() => TCO.Runtime?.resync?.(), 350);
     }
     renderParts(ctx, ['rail', 'folders', 'list', 'reading', 'status']);

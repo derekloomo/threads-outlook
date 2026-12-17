@@ -568,6 +568,13 @@
 
     upsertDmData({ threads, messagesByThreadId, activeThreadId, preferPrepend = false, silent = false } = {}) {
       let changed = false;
+      const curActiveTid = activeThreadId ? String(activeThreadId) : String(this.dmActiveThreadId || '');
+      const inDmView = TCO.Nav?.getActiveViewId?.(this) === 'dm';
+      const isReadingThread = (tid) => Boolean(tid && inDmView && curActiveTid && String(tid) === curActiveTid);
+      const prevActivityByTid = new Map();
+      for (const [tid, t] of Object.entries(this.entities.dmThreads || {})) {
+        if (t) prevActivityByTid.set(tid, Number(t.lastActivityAt || 0));
+      }
 
       if (threads !== undefined && threads !== null) {
         const rawList = Array.isArray(threads) ? threads : Object.values(threads || {});
@@ -576,12 +583,23 @@
 
         for (const rawThread of rawList) {
           if (!rawThread || !rawThread.id) continue;
+          const hasExplicitUnread = typeof rawThread.unread === 'boolean';
           const norm = TCO.Schema?.createDmThread ? TCO.Schema.createDmThread(rawThread) : { ...rawThread, id: String(rawThread.id) };
           if (!norm.id || seenIds.has(norm.id)) continue;
           seenIds.add(norm.id);
           nextIds.push(norm.id);
 
           const prev = this.entities.dmThreads[norm.id] || null;
+          const readingThis = isReadingThread(norm.id);
+          let mergedUnread;
+          if (prev) {
+            mergedUnread = prev.unread === true
+              ? !readingThis
+              : Boolean(hasExplicitUnread && rawThread.unread === true && !readingThis);
+          } else {
+            mergedUnread = Boolean(hasExplicitUnread && rawThread.unread === true && !readingThis);
+          }
+
           let merged;
           if (prev) {
             const prevActivity = Number(prev.lastActivityAt || 0);
@@ -595,6 +613,7 @@
               ...prev,
               ...norm,
               name: mergedName,
+              unread: mergedUnread,
               avatarLetter: (mergedName[0] || prev.avatarLetter || norm.avatarLetter || 'M').toUpperCase(),
               avatarColor: typeof TCO.hashColor === 'function' ? TCO.hashColor(mergedName) : (prev.avatarColor || norm.avatarColor),
               partnerUsername: norm.partnerUsername || prev.partnerUsername || '',
@@ -604,7 +623,7 @@
               lastActivityAt: mergedActivity
             };
           } else {
-            merged = norm;
+            merged = { ...norm, unread: mergedUnread };
           }
 
           if (!prev || dmThreadChanged(prev, merged)) {
@@ -742,6 +761,33 @@
               }
             }
             changed = true;
+          }
+
+          const existingThread = this.entities.dmThreads[tid];
+          if (existingThread && !isReadingThread(tid)) {
+            const prevActivity = prevActivityByTid.has(tid)
+              ? prevActivityByTid.get(tid)
+              : Number(existingThread.lastActivityAt || 0);
+            if (prevActivity > 0) {
+              let maxPartnerTs = 0;
+              for (const im of incomingMsgs) {
+                if (!im || im.isSelf) continue;
+                const ts = Number(im.timestamp || 0);
+                if (ts > prevActivity && ts > maxPartnerTs) maxPartnerTs = ts;
+              }
+              if (maxPartnerTs > 0) {
+                const nextActivity = Math.max(Number(existingThread.lastActivityAt || 0), maxPartnerTs);
+                if (!existingThread.unread || nextActivity !== Number(existingThread.lastActivityAt || 0)) {
+                  this.entities.dmThreads[tid] = {
+                    ...existingThread,
+                    unread: true,
+                    lastActivityAt: nextActivity
+                  };
+                  this.dmThreads = this.getDmThreads();
+                  changed = true;
+                }
+              }
+            }
           }
         }
       }

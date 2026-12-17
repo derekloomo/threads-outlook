@@ -1119,7 +1119,14 @@
       const titleNames = partners.map((p) => p.fullName || p.username).filter(Boolean).join(', ');
       const fallbackTitle = `Thread ${id.slice(-4)}`;
       const name = String(iface.thread_title || node.thread_title || titleNames || partnerUsername || fallbackTitle).trim();
-      const unread = Boolean(iface.is_unread || node.is_unread || Number(iface.unread_count || 0) > 0);
+      const hasExplicitUnread =
+        typeof iface.is_unread === 'boolean' ||
+        typeof node.is_unread === 'boolean' ||
+        iface.unread_count !== undefined ||
+        node.unread_count !== undefined;
+      const explicitUnread = hasExplicitUnread
+        ? Boolean(iface.is_unread || node.is_unread || Number(iface.unread_count ?? node.unread_count ?? 0) > 0)
+        : undefined;
       const lastActivityAt = formatDmTimestampMs(
         iface.timestamp_ms ||
         node.timestamp_ms ||
@@ -1207,6 +1214,9 @@
       const effectiveActivity = lastActivityAt || newestMsg?.timestamp || 0;
 
       const prevThread = batch.entities.dmThreads[id];
+      const mergedUnread = explicitUnread !== undefined
+        ? (explicitUnread || prevThread?.unread === true)
+        : prevThread?.unread;
       const nextThread = TCO.Schema.createDmThreadRecord({
         id,
         name: name !== fallbackTitle ? name : (prevThread?.name || name),
@@ -1214,12 +1224,13 @@
         preview: preview || prevThread?.preview || '',
         timeLabel: formatDmTimeLabel(effectiveActivity) || prevThread?.timeLabel || '',
         lastActivityAt: effectiveActivity || prevThread?.lastActivityAt || 0,
-        unread: unread || Boolean(prevThread?.unread),
+        unread: Boolean(mergedUnread),
         isActive: Boolean((activeId && id === activeId) || prevThread?.isActive),
         avatarUrl: primaryPartner?.avatarUrl || prevThread?.avatarUrl || '',
         avatarLetter: (name[0] || prevThread?.avatarLetter || 'M').toUpperCase(),
         avatarColor: TCO.hashColor(name)
       });
+      if (mergedUnread === undefined) nextThread.unread = undefined;
       batch.entities.dmThreads[id] = nextThread;
     };
 
@@ -1241,27 +1252,37 @@
       const lastActivityAt = formatDmTimestampMs(raw.last_activity_at || raw.last_permanent_item?.timestamp || 0);
       const preview = extractDmItemText(raw.last_permanent_item) || '';
 
-      let unread = Boolean(raw.read_state > 0 || raw.has_unread || raw.unread_count > 0);
-      if (!unread && vId && raw.last_seen_at && raw.last_permanent_item?.timestamp) {
+      const hasSeenSignal = Boolean(vId && raw.last_seen_at && raw.last_permanent_item?.timestamp);
+      const hasExplicitUnread =
+        raw.read_state !== undefined ||
+        raw.has_unread !== undefined ||
+        raw.unread_count !== undefined ||
+        hasSeenSignal;
+      let explicitUnread = hasExplicitUnread
+        ? Boolean(raw.read_state > 0 || raw.has_unread || raw.unread_count > 0)
+        : undefined;
+      if (explicitUnread === false && hasSeenSignal) {
         const seenTs = Number(raw.last_seen_at[vId]?.timestamp || 0);
         const lastTs = Number(raw.last_permanent_item.timestamp || 0);
         const lastSender = String(raw.last_permanent_item.user_id || '');
-        if (seenTs > 0 && lastTs > seenTs && lastSender !== vId) unread = true;
+        if (seenTs > 0 && lastTs > seenTs && lastSender !== vId) explicitUnread = true;
       }
 
-      batch.entities.dmThreads[id] = TCO.Schema.createDmThreadRecord({
+      const rawThreadRec = TCO.Schema.createDmThreadRecord({
         id,
         name,
         partnerUsername,
         preview,
         timeLabel: formatDmTimeLabel(lastActivityAt),
         lastActivityAt,
-        unread,
+        unread: Boolean(explicitUnread),
         isActive: Boolean(activeId && id === activeId),
         avatarUrl: String(primaryPartner?.profile_pic_url || ''),
         avatarLetter: (name[0] || 'M').toUpperCase(),
         avatarColor: TCO.hashColor(name)
       });
+      if (explicitUnread === undefined) rawThreadRec.unread = undefined;
+      batch.entities.dmThreads[id] = rawThreadRec;
 
       const rawItems = Array.isArray(raw.items)
         ? raw.items

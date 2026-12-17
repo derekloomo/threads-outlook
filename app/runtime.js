@@ -252,6 +252,13 @@
             }
             view.store.setActiveFeedKey?.(pageKind);
           }
+          const detailId = TCO.Extractor?.getPostDetailId?.() || '';
+          if (detailId) {
+            TCO.FeedAdapter?.ensurePermalinkHydrated?.(detailId);
+            scheduleSync(180);
+            scheduleDelayedSync(900);
+            return;
+          }
         }
         scheduleSync(420);
         scheduleDelayedSync(1400);
@@ -397,6 +404,10 @@
       try {
         window.postMessage({ source: 'tco-net-tap-ready' }, '*');
       } catch (_) {}
+    }
+    const initialDetailId = TCO.Extractor?.getPostDetailId?.() || '';
+    if (initialDetailId) {
+      TCO.FeedAdapter?.ensurePermalinkHydrated?.(initialDetailId);
     }
     scheduleSync(120);
   }

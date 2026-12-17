@@ -282,15 +282,18 @@
     return false;
   }
 
-  function openDmThread(threadId) {
+  function openDmThread(threadId, opts = {}) {
     if (!threadId) return false;
     const cached = dmThreadIndex.get(threadId);
     if (cached && document.contains(cached)) { cached.click(); return true; }
-    const fresh = Array.from(document.querySelectorAll(`a[href*="/messages/t/${threadId}"]`))
-      .filter((a) => !isForeign(a))
-      .find((a) => a.getBoundingClientRect().width >= 120);
+    const matches = Array.from(document.querySelectorAll(`a[href*="/messages/t/${threadId}"]`))
+      .filter((a) => !isForeign(a));
+    const fresh = matches.find((a) => a.getBoundingClientRect().width >= 120) || matches[0] || null;
     if (fresh) { dmThreadIndex.set(threadId, fresh); fresh.click(); return true; }
-    if (/^https?:$/i.test(location.protocol)) { location.href = `/messages/t/${encodeURIComponent(threadId)}/`; return true; }
+    if (opts?.allowHardNav === true && /^https?:$/i.test(location.protocol)) {
+      location.href = `/messages/t/${encodeURIComponent(threadId)}/`;
+      return true;
+    }
     return false;
   }
 

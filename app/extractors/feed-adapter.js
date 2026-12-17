@@ -53,6 +53,8 @@
   const apiMediaPkByCode = new Map();
   const apiCodeByMediaPk = new Map();
   const apiFetchInFlight = new Map();
+  const permalinkHydrateTs = new Map();
+  const POST_DETAIL_PATH_RE = /^(?:\/@([^/]+))?\/(?:post|t)\/([A-Za-z0-9_-]+)\/?$/i;
 
   const relaySessionCache = {
     lsd: null,
@@ -203,7 +205,7 @@
   function getPageFeedKind() {
     const p = location.pathname || '/';
     if (/^\/messages(\/|$)/i.test(p)) return 'dm';
-    if (/\/@[^/]+\/post\/[A-Za-z0-9_-]+/i.test(p)) return 'detail';
+    if (POST_DETAIL_PATH_RE.test(p)) return 'detail';
     if (/^\/following\/?$/i.test(p)) return 'following';
     if (/^\/liked\/?$/i.test(p)) return 'liked';
     if (/^\/saved\/?$/i.test(p)) return 'saved';
@@ -216,9 +218,9 @@
     return FEED_KINDS.has(getPageFeedKind());
   }
 
-  function getPostDetailInfo() {
-    const m = location.pathname.match(/^\/@([^/]+)\/post\/([A-Za-z0-9_-]+)\/?$/);
-    return m ? { detailAuthor: m[1], detailId: m[2] } : null;
+  function getPostDetailInfo(pathname = location.pathname) {
+    const m = String(pathname || '').match(POST_DETAIL_PATH_RE);
+    return m ? { detailAuthor: m[1] || '', detailId: m[2] } : null;
   }
 
   function getPostDetailId() {
@@ -229,8 +231,8 @@
     if (!postId || typeof document === 'undefined') return null;
     const cached = postNodeIndex.get(postId);
     if (cached && document.contains(cached)) return cached;
-    const strictRe = new RegExp('/@[^/]+/post/' + escapeRegex(postId) + '/?(?:$|\\?)');
-    for (const a of document.querySelectorAll('a[href*="/post/"]')) {
+    const strictRe = new RegExp('(?:/@[^/]+)?/(?:post|t)/' + escapeRegex(postId) + '/?(?:$|\\?)', 'i');
+    for (const a of document.querySelectorAll('a[href*="/post/"], a[href*="/t/"]')) {
       if (isForeign(a) || a.closest('[hidden]')) continue;
       if (!strictRe.test(a.getAttribute('href') || '')) continue;
       const host = a.closest('[data-pressable-container="true"]');
@@ -284,7 +286,11 @@
     const store = TCO.Store?.getActive?.() || null;
 
     if (detailId) {
-      const mainPost = store?.getPost?.(detailId) || null;
+      let mainPost = store?.getPost?.(detailId) || null;
+      if (!mainPost) {
+        ensurePermalinkHydrated(detailId);
+        mainPost = store?.getPost?.(detailId) || null;
+      }
       const replies = store?.getReplies?.(detailId) || [];
       return {
         schemaVersion: TCO.Schema.SCHEMA_VERSION,
@@ -582,7 +588,7 @@
 
   function buildCleanPostUrl(rawUrl, fallbackAuthor, postId) {
     const origin = getBaseOrigin();
-    const m = String(rawUrl || '').match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+    const m = String(rawUrl || '').match(/(?:\/@([^/]+))?\/(?:post|t)\/([A-Za-z0-9_-]+)/i);
     const author = m?.[1] || fallbackAuthor || '';
     const id = m?.[2] || postId || '';
     if (author && id) return `${origin}/@${author}/post/${id}`;
@@ -593,7 +599,63 @@
         return `${parsed.origin}${cleanedPath}`;
       }
     }
+    if (id) return `${origin}/post/${id}`;
     return '';
+  }
+
+  function ensurePermalinkHydrated(detailId) {
+    const id = String(detailId || '').trim();
+    if (!id) return false;
+    const store = TCO.Store?.getActive?.() || null;
+    if (store?.getPost?.(id)) return true;
+
+    if (typeof document !== 'undefined' && TCO.RelayParser?.normalizeRelayPayload) {
+      const scripts = document.querySelectorAll('script[type="application/json"]');
+      for (const s of scripts) {
+        const raw = s.textContent || '';
+        if (!raw) continue;
+        const mentionsId = raw.includes(id);
+        const isTargetQuery = raw.includes('BarcelonaPostPageTargetQuery') || raw.includes('BarcelonaPostPageDownwardQuery');
+        if (!mentionsId && !isTargetQuery) continue;
+        if (
+          !mentionsId &&
+          (raw.includes('BarcelonaRightPanel') || raw.includes('SearchTypeaheadNullstate'))
+        ) {
+          continue;
+        }
+        try {
+          const json = JSON.parse(raw);
+          const batch = TCO.RelayParser.normalizeRelayPayload(
+            json,
+            { source: 'permalink_dom', targetPostId: id },
+            {
+              targetPostId: id,
+              focalPostId: id,
+              isPermalink: true,
+              pathname: typeof location !== 'undefined' ? location.pathname : ''
+            }
+          );
+          ingestParsedBatch(batch, { commitFeed: false, detailId: id });
+        } catch (_) {}
+      }
+    }
+
+    if (store?.getPost?.(id)) return true;
+
+    const now = Date.now();
+    const lastAttempt = permalinkHydrateTs.get(id) || 0;
+    if (now - lastAttempt < 8000 || apiFetchInFlight.has(id)) return false;
+    setBoundedMap(permalinkHydrateTs, id, now, 100);
+
+    const url = typeof location !== 'undefined' && /^https?:$/i.test(location.protocol)
+      ? location.href
+      : `${getBaseOrigin()}/post/${id}`;
+    fetchPostDetailReplies({ id, url })
+      .then((res) => {
+        if (res?.ok) TCO.Runtime?.resync?.();
+      })
+      .catch(() => {});
+    return false;
   }
 
   function fetchPostDetailReplies(post, opts = {}) {
@@ -988,7 +1050,9 @@
         : '';
       const hasExplicitTabName = /Liked|BarcelonaLikedPageViewerQuery|LikedPageViewer|Saved|Following|Search|ForYou|Profile|UserPosts|RightPanel|Suggested|LoggedOutRelated/i.test(fname);
       const opts = {
+        targetPostId: detailId,
         focalPostId: detailId,
+        isPermalink: Boolean(detailId),
         source: 'relay',
         pathname: location.pathname
       };
@@ -1779,6 +1843,7 @@
     getPageFeedKind,
     isOnHomeFeed,
     getPostDetailId,
+    ensurePermalinkHydrated,
     readActions,
     readFeedOrDetailSnapshot,
     triggerPostAction,
