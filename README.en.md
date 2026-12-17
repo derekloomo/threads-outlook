@@ -2,6 +2,8 @@
 
 [繁體中文](README.md) | **English**
 
+[![Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-Working_with_Threads-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/working-with-threads/naimijgbnpollekohkcjfcohkndjokeo)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-0f6cbd.svg)](LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-107c10.svg)](manifest.json)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-424242.svg)](package.json)
@@ -27,11 +29,17 @@
 
 ## Installation (Chrome / Edge)
 
+### Chrome Web Store One-Click Install (Recommended)
+
+1. Open **[Chrome Web Store — Working with Threads](https://chromewebstore.google.com/detail/working-with-threads/naimijgbnpollekohkcjfcohkndjokeo)** and click **Add to Chrome** (also works on Microsoft Edge and other Chromium browsers).
+2. Sign in normally on [threads.com](https://www.threads.com/) and press `F5` to activate (press `Alt+Shift+O` or click the toolbar icon anytime to toggle).
+
+### Manual / Developer Installation
+
 1. Download the latest `threads-outlook-v1.5.0.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
-2. Unzip the archive into a **permanent folder that you will not move or delete** (e.g., `C:\Extensions\threads-outlook`).
+2. Unzip the archive into a **permanent folder that you will not move or delete** (e.g., `C:\Extensions\working-with-threads`).
 3. Open `chrome://extensions/` (Chrome) or `edge://extensions/` (Edge) and enable **Developer mode**.
-4. Click **Load unpacked** and select the unzipped root folder (the folder containing `manifest.json`).
-5. Sign in normally on [threads.com](https://www.threads.com/) and press `F5` to activate (press `Alt+Shift+O` or click the toolbar icon anytime to toggle).
+4. Click **Load unpacked**, select the unzipped root folder (the folder containing `manifest.json`), and refresh [threads.com](https://www.threads.com/) (`F5`).
 
 ---
 

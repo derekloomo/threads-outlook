@@ -2,6 +2,8 @@
 
 **繁體中文** | [English](README.en.md)
 
+[![Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-Working_with_Threads-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/working-with-threads/naimijgbnpollekohkcjfcohkndjokeo)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-0f6cbd.svg)](LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-107c10.svg)](manifest.json)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-424242.svg)](package.json)
@@ -27,11 +29,17 @@
 
 ## 安裝教學（Chrome / Edge）
 
+### Chrome Web Store 一鍵安裝（推薦）
+
+1. 前往 **[Chrome Web Store — Working with Threads](https://chromewebstore.google.com/detail/working-with-threads/naimijgbnpollekohkcjfcohkndjokeo)**，點擊「**加到 Chrome**」（同樣適用於 Microsoft Edge 及其他 Chromium 瀏覽器）。
+2. 於瀏覽器如常登入 [threads.com](https://www.threads.com/)，按 `F5` 重新整理分頁即可使用（按 `Alt+Shift+O` 或點擊工具列圖示可隨時開關）。
+
+### 手動／開發人員安裝
+
 1. 前往 **[GitHub Releases](../../releases)** 下載最新版 `threads-outlook-v1.5.0.zip`（或直接複製儲存庫）。
-2. 將壓縮檔解壓縮至一個**不會刪除或移動的固定資料夾**（例如 `C:\Extensions\threads-outlook`）。
-3. 開啟 `chrome://extensions/`（Chrome）或 `edge://extensions/`（Edge），開啟右上角／左側「**開發人員模式**」。
-4. 點擊「**載入未封裝項目**」，直接選取解壓縮後的根目錄（包含 `manifest.json` 的資料夾）。
-5. 於瀏覽器如常登入 [threads.com](https://www.threads.com/)，按 `F5` 重新整理分頁即可使用（按 `Alt+Shift+O` 或點擊工具列圖示可隨時開關）。
+2. 將壓縮檔解壓縮至一個**不會刪除或移動的固定資料夾**（例如 `C:\Extensions\working-with-threads`）。
+3. 開啟 `chrome://extensions/`（Chrome）或 `edge://extensions/`（Edge），開啟「**開發人員模式**」。
+4. 點擊「**載入未封裝項目**」，選取解壓縮後的根目錄（包含 `manifest.json` 的資料夾），再於 [threads.com](https://www.threads.com/) 按 `F5` 啟用。
 
 ---
 
