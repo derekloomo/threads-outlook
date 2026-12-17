@@ -6,6 +6,11 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-17
+
+- **修復切換媒體模糊時閱讀窗格跳回頂部 / Preserve Scroll Position on Media Blur Toggle**：修復在貼文（[`app/views/feed-view.js`](app/views/feed-view.js)）與 DM（[`app/views/dm-view.js`](app/views/dm-view.js)）閱讀窗格中，按 `Space` 或點擊顯示／隱藏媒體按鈕切換模糊時捲動條跳回頂部的問題，重繪前後與 `requestAnimationFrame` 皆保留原捲動位置並防止圖片高度塌陷與誤觸載入舊訊息。
+- **README 視覺展示更新 / README Visual Updates**：於 [`README.md`](README.md) 與 [`README.en.md`](README.en.md) 頂部補上擴充功能圖示並同步 `v1.6.2` 版本說明。
+
 ## [1.6.1] - 2026-12-17
 
 - **修復正式版 DM（Beta）入口無法進入問題 / Fix Release Build DM Navigation Gate**：移除 [`app/views/shell.js`](app/views/shell.js) `navigateToFolder` 殘留的 dev-build 閘門攔截，確保 `1.6.x` 正式版可隨時點擊進入 Direct Messages（Beta）頁面；開啟 Beta 後立即拉取收件匣並同步刷新左側導覽列未讀徽章（[nav-view.js](app/views/nav-view.js)、[dm-view.js](app/views/dm-view.js)）。
