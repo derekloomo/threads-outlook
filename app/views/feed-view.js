@@ -136,16 +136,54 @@
   }
 
   function preserveReadingScroll(ctx, postId, fn) {
-    const scroller = ctx.root?.querySelector('.tco-reading-scroll');
-    const savedTop = scroller ? scroller.scrollTop : 0;
+    const prevScroller = ctx.root?.querySelector('.tco-reading-scroll');
+    const savedTop = prevScroller ? prevScroller.scrollTop : 0;
     const result = typeof fn === 'function' ? fn() : undefined;
     const restore = () => {
       if (postId && ctx.store?.selectedId !== postId) return;
-      if (scroller) scroller.scrollTop = savedTop;
+      const curScroller = ctx.root?.querySelector('.tco-reading-scroll') || prevScroller;
+      if (curScroller && curScroller.isConnected) {
+        curScroller.scrollTop = savedTop;
+      }
     };
     restore();
-    requestAnimationFrame(restore);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(restore);
+    }
     return result;
+  }
+
+  function captureMediaBoxHeights(container) {
+    const heights = new Map();
+    if (!container) return heights;
+    container.querySelectorAll('.tco-media-box[data-mkey]').forEach((box) => {
+      const mkey = box.dataset?.mkey;
+      if (!mkey || heights.has(mkey)) return;
+      const h = Math.round(box.getBoundingClientRect?.().height || box.offsetHeight || 0);
+      if (h > 0) heights.set(mkey, h);
+    });
+    return heights;
+  }
+
+  function applyMediaBoxHeights(container, heightMap) {
+    if (!container || !heightMap || !heightMap.size) return;
+    container.querySelectorAll('.tco-media-box[data-mkey]').forEach((box) => {
+      const mkey = box.dataset?.mkey;
+      const h = mkey ? heightMap.get(mkey) : 0;
+      if (!h) return;
+      box.style.minHeight = `${h}px`;
+      const img = box.querySelector('img');
+      if (!img || img.complete) {
+        box.style.minHeight = '';
+        return;
+      }
+      const clear = () => {
+        if (box.isConnected) box.style.minHeight = '';
+      };
+      img.addEventListener('load', clear, { once: true });
+      img.addEventListener('error', clear, { once: true });
+      setTimeout(clear, 1200);
+    });
   }
 
   function renderTagRow(content, esc) {
@@ -903,10 +941,17 @@
     pane.classList.remove('empty');
     lastReadingFp = `detail:${post.id}`;
 
-    let shell = pane.querySelector('.tco-detail-shell');
+    const existing = pane.querySelector('.tco-detail-shell');
+    const existingPostId = existing?.dataset?.postId || lastRenderedId || '';
+    const samePost = Boolean(existing && existingPostId === post.id);
+    const prevScroller = existing?.querySelector('.tco-reading-scroll') || pane.querySelector('.tco-reading-scroll');
+    const prevScrollTop = samePost && prevScroller ? prevScroller.scrollTop : 0;
+    const savedMediaHeights = samePost && prevScroller ? captureMediaBoxHeights(prevScroller) : null;
+
+    let shell = existing;
     if (!shell) {
       pane.innerHTML = `
-        <div class="tco-card tco-detail-shell">
+        <div class="tco-card tco-detail-shell" data-post-id="${esc(post.id)}">
           <div class="tco-subject-bar"></div>
           <div class="tco-reading-scroll">
             <div class="tco-detail-main"></div>
@@ -918,14 +963,36 @@
       lastMainFp = '';
       lastRepliesFp = '';
       replyRenderCache.clear();
+    } else if (shell.dataset.postId !== post.id) {
+      shell.dataset.postId = post.id;
     }
 
     const subjectEl = shell.querySelector('.tco-subject-bar');
     const scroller = shell.querySelector('.tco-reading-scroll');
     const mainEl = shell.querySelector('.tco-detail-main');
     const repliesEl = shell.querySelector('.tco-replies-list');
-    const samePost = lastRenderedId === post.id;
-    const savedTop = scroller && samePost ? scroller.scrollTop : 0;
+    const targetTop = samePost ? prevScrollTop : 0;
+    const restoreReadingScroll = () => {
+      if (!scroller) return;
+      scroller.scrollTop = targetTop;
+      const syncLater = () => {
+        const curShell = pane.querySelector('.tco-detail-shell');
+        const curScroller = curShell?.querySelector('.tco-reading-scroll');
+        if (
+          ctx.store?.selectedId === post.id &&
+          curScroller &&
+          curScroller.isConnected &&
+          curShell?.dataset?.postId === post.id
+        ) {
+          curScroller.scrollTop = targetTop;
+        }
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(syncLater);
+      } else {
+        setTimeout(syncLater, 0);
+      }
+    };
     const threadLabel = loadingRep
       ? rd.loadingReplies
       : repliesOpen && replies.length
@@ -1030,18 +1097,14 @@
         </div>
       `);
 
-      if (scroller && !samePost) {
-        scroller.scrollTop = 0;
-        requestAnimationFrame(() => {
-          if (ctx.store?.selectedId === post.id && scroller.isConnected) {
-            scroller.scrollTop = 0;
-          }
-        });
+      if (samePost && savedMediaHeights?.size) {
+        applyMediaBoxHeights(mainEl, savedMediaHeights);
       }
       if (detached) {
         ctx.videoMirror?.reattach?.(pane);
       }
     } else {
+      lastRenderedId = post.id;
       const btnLabelEl = mainEl.querySelector('.tco-thread-btn-label');
       if (btnLabelEl && btnLabelEl.textContent !== threadLabel) {
         btnLabelEl.textContent = threadLabel;
@@ -1049,6 +1112,7 @@
     }
 
     if (!repliesEl) {
+      if (mutatedDom || !samePost) restoreReadingScroll();
       lastRenderedReadingSig = computeReadingSnapSig(store);
       return;
     }
@@ -1060,14 +1124,7 @@
         replyRenderCache.clear();
         mutatedDom = true;
       }
-      if (samePost && scroller && mutatedDom) {
-        scroller.scrollTop = savedTop;
-        requestAnimationFrame(() => {
-          if (ctx.store?.selectedId === post.id && scroller.isConnected) {
-            scroller.scrollTop = savedTop;
-          }
-        });
-      }
+      if (mutatedDom || !samePost) restoreReadingScroll();
       lastRenderedReadingSig = computeReadingSnapSig(store);
       return;
     }
@@ -1133,18 +1190,14 @@
 
     if (lastRepliesFp !== repliesFp) {
       mutatedDom = true;
-      TCO.Dom.preserveScroll(scroller, () => {
-        TCO.Dom.patchKeyedChildren(repliesEl, items);
-      });
+      TCO.Dom.patchKeyedChildren(repliesEl, items);
+      if (samePost && savedMediaHeights?.size) {
+        applyMediaBoxHeights(repliesEl, savedMediaHeights);
+      }
       lastRepliesFp = repliesFp;
     }
-    if (samePost && scroller && mutatedDom) {
-      scroller.scrollTop = savedTop;
-      requestAnimationFrame(() => {
-        if (ctx.store?.selectedId === post.id && scroller.isConnected) {
-          scroller.scrollTop = savedTop;
-        }
-      });
+    if (mutatedDom || !samePost) {
+      restoreReadingScroll();
     }
     lastRenderedReadingSig = computeReadingSnapSig(store);
   }
@@ -1323,7 +1376,9 @@
           e.preventDefault();
           if (store.revealedIds.has(post.id)) store.revealedIds.delete(post.id);
           else store.revealedIds.add(post.id);
-          renderParts(ctx, ['reading']);
+          preserveReadingScroll(ctx, post.id, () => {
+            renderParts(ctx, ['reading']);
+          });
           return true;
         }
       }
@@ -1496,6 +1551,7 @@
       },
 
       'unlock-media'(ctx, el, e) {
+        e?.preventDefault?.();
         e?.stopPropagation?.();
         const store = ctx.store;
         const mkey = el.dataset.mkey;
@@ -1514,7 +1570,9 @@
             img.setAttribute('src', nextSrc);
           }
         });
-        renderParts(ctx, ['reading']);
+        preserveReadingScroll(ctx, store.selectedId, () => {
+          renderParts(ctx, ['reading']);
+        });
         ctx.toast?.(unlocked ? store.t().status.mediaUnlocked : store.t().status.mediaReblurred);
       },
 
@@ -1584,7 +1642,9 @@
         renderParts(ctx, ['reading']);
       },
 
-      reveal(ctx, el) {
+      reveal(ctx, el, e) {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
         const store = ctx.store;
         const tr = store.t();
         const key = el.dataset.key;
@@ -1595,7 +1655,9 @@
           store.revealedIds.add(key);
           isRevealed = true;
         }
-        renderParts(ctx, ['reading']);
+        preserveReadingScroll(ctx, store.selectedId || key, () => {
+          renderParts(ctx, ['reading']);
+        });
         const btn = el?.isConnected ? el : ctx.root?.querySelector('[data-act="reveal"]');
         TCO.Dom?.flashButtonState?.(
           btn,
