@@ -176,7 +176,7 @@
   }
 
   const loggedParentShapes = new Set();
-  const PARENT_SHAPE_LOG_MAX = 8;
+  const PARENT_SHAPE_LOG_MAX = 10;
 
   function maybeLogParentShape(rawPost, appInfo) {
     if (!TCO.isDevBuild?.() || loggedParentShapes.size >= PARENT_SHAPE_LOG_MAX) return;

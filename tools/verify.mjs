@@ -1589,6 +1589,106 @@ function runOfflineFixtureTests(tco, errors) {
     delete tco._forceDevBuild;
   }
 
+  // 17. Repost / Ancestor / Quote parsing + reading navigation history
+  casesRun++;
+  const repostRaw = {
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    code: 'RP_WRAP_1',
+                    pk: '71001',
+                    taken_at: 1710000100,
+                    user: { username: 'reposter_u' },
+                    is_repost: true,
+                    text_post_app_info: {
+                      share_info: {
+                        reposted_post: {
+                          code: 'RP_ORIG_1',
+                          pk: '71002',
+                          taken_at: 1710000050,
+                          user: { username: 'orig_u' },
+                          caption: { text: 'Original reposted content' }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  };
+  const repostBatch = tco.RelayParser.normalizeRelayPayload(repostRaw, { friendlyName: 'ForYouFeedQuery' });
+  assert(
+    repostBatch.entities.posts.RP_WRAP_1?.repostedPostId === 'RP_ORIG_1',
+    `expected repostedPostId=RP_ORIG_1, got ${repostBatch.entities.posts.RP_WRAP_1?.repostedPostId}`
+  );
+  assert(
+    Boolean(repostBatch.entities.posts.RP_ORIG_1),
+    'expected RP_ORIG_1 stored in entities.posts'
+  );
+  assert(
+    JSON.stringify(repostBatch.collections.feedsByKey.for_you) === '["RP_WRAP_1"]',
+    `expected only RP_WRAP_1 in feedsByKey.for_you, got ${JSON.stringify(repostBatch.collections.feedsByKey.for_you)}`
+  );
+
+  const detailAncRaw = {
+    data: {
+      containing_thread: {
+        thread_items: [
+          { post: { code: 'ANC_1', pk: '72001', taken_at: 1710000010, user: { username: 'u1' }, caption: { text: 'Root topic' } } },
+          { post: { code: 'ANC_2', pk: '72002', taken_at: 1710000020, user: { username: 'u2' }, caption: { text: 'Parent reply' } } },
+          { post: { code: 'FOCAL_1', pk: '72003', taken_at: 1710000030, user: { username: 'u3' }, caption: { text: 'Focal reply' } } }
+        ]
+      },
+      reply_threads: [
+        {
+          thread_items: [
+            { post: { code: 'CHILD_1', pk: '72004', taken_at: 1710000040, user: { username: 'u4' }, caption: { text: 'Child reply' } } }
+          ]
+        }
+      ]
+    }
+  };
+  const detailAncBatch = tco.RelayParser.normalizeRelayPayload(
+    detailAncRaw,
+    { source: 'permalink_sjs', targetPostId: 'FOCAL_1' },
+    { targetPostId: 'FOCAL_1', focalPostId: 'FOCAL_1', isPermalink: true }
+  );
+  assert(
+    JSON.stringify(detailAncBatch.collections.ancestorsByPostId.FOCAL_1) === '["ANC_1","ANC_2"]',
+    `expected ancestorsByPostId.FOCAL_1=["ANC_1","ANC_2"], got ${JSON.stringify(detailAncBatch.collections.ancestorsByPostId.FOCAL_1)}`
+  );
+  assert(
+    JSON.stringify(detailAncBatch.collections.repliesByPostId.FOCAL_1) === '["CHILD_1"]',
+    `expected repliesByPostId.FOCAL_1=["CHILD_1"] without ancestors, got ${JSON.stringify(detailAncBatch.collections.repliesByPostId.FOCAL_1)}`
+  );
+
+  const ctxStore = new tco.Store();
+  ctxStore.ingestBatch(repostBatch);
+  ctxStore.ingestBatch(detailAncBatch, { commitFeed: false });
+  assert(ctxStore.getPost('RP_ORIG_1')?.content?.text === 'Original reposted content', 'expected Store.getPost(RP_ORIG_1) resolved');
+  assert(
+    JSON.stringify(ctxStore.getAncestors('FOCAL_1').map((a) => a.id)) === '["ANC_1","ANC_2"]',
+    'expected Store.getAncestors(FOCAL_1) to preserve [ANC_1, ANC_2]'
+  );
+
+  ctxStore.selectedId = 'FOCAL_1';
+  assert(ctxStore.pushReadingPost('ANC_2') === true && ctxStore.selectedId === 'ANC_2', 'expected pushReadingPost(ANC_2)');
+  assert(ctxStore.pushReadingPost('ANC_1') === true && ctxStore.selectedId === 'ANC_1', 'expected pushReadingPost(ANC_1)');
+  assert(JSON.stringify(ctxStore.readingHistory) === '["FOCAL_1","ANC_2"]', 'expected readingHistory stack');
+  assert(ctxStore.popReadingPost() === 'ANC_2' && ctxStore.selectedId === 'ANC_2', 'expected popReadingPost -> ANC_2');
+  assert(ctxStore.popReadingPost() === 'FOCAL_1' && ctxStore.selectedId === 'FOCAL_1', 'expected popReadingPost -> FOCAL_1');
+  ctxStore.clearReadingHistory();
+  assert(ctxStore.readingHistory.length === 0, 'expected clearReadingHistory to empty stack');
+
   return casesRun;
 }
 

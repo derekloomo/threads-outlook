@@ -12,6 +12,7 @@
   const MAX_PROTECTED_FEED_HEAD = 80;
   const MAX_PROTECTED_DM_TAIL = 30;
   const MAX_READ_IDS = 500;
+  const MAX_READING_HISTORY = 20;
   const MAX_EARLY_OPS = 100;
   const READ_IDS_STORAGE_KEY = 'tco-read-post-ids';
 
@@ -245,6 +246,7 @@
       this.loadingMore = false;
       this.openedDetailFromFeed = false;
       this.lastPageType = '';
+      this.readingHistory = [];
 
       activeStore = this;
       while (earlyRelayOps.length) {
@@ -280,17 +282,22 @@
     }
 
     setActiveFeedKey(feedKey, { silent = false } = {}) {
+      const prevKey = this.getActiveFeedKey();
       const nextKey = normalizeFeedKey(feedKey);
       if (!Array.isArray(this.collections.feedsByKey[nextKey])) {
         this.collections.feedsByKey[nextKey] = [];
       }
       this.ui.activeFeedKey = nextKey;
       this.activeFeedKind = nextKey;
+      if (prevKey !== nextKey) {
+        this.readingHistory = [];
+      }
       const nextIds = this.collections.feedsByKey[nextKey];
       this.collections.feedIds = nextIds.slice();
       if (this.ui.selectedId && !nextIds.includes(this.ui.selectedId)) {
         this.ui.selectedId = null;
         this.ui.hasUserSelectedPost = false;
+        this.readingHistory = [];
         this.detailPost = null;
         this.detailReplies = [];
       }
@@ -298,6 +305,38 @@
         this.notifySlices(['feed', 'reading'], { immediate: true });
       }
       return nextKey;
+    }
+
+    pushReadingPost(targetPostId) {
+      const nextId = String(targetPostId || '').trim();
+      if (!nextId) return false;
+      const curId = this.ui.selectedId ? String(this.ui.selectedId) : '';
+      if (curId === nextId) return false;
+      if (curId && this.readingHistory[this.readingHistory.length - 1] !== curId) {
+        this.readingHistory.push(curId);
+        while (this.readingHistory.length > MAX_READING_HISTORY) {
+          this.readingHistory.shift();
+        }
+      }
+      this.ui.selectedId = nextId;
+      this.ui.hasUserSelectedPost = true;
+      this.ui.readingOverlay = null;
+      this.notifySlices(['reading', 'chrome']);
+      return true;
+    }
+
+    popReadingPost() {
+      if (!this.readingHistory.length) return null;
+      const prevId = this.readingHistory.pop();
+      this.ui.selectedId = prevId || null;
+      this.ui.hasUserSelectedPost = Boolean(prevId);
+      this.ui.readingOverlay = null;
+      this.notifySlices(['reading', 'chrome']);
+      return prevId || null;
+    }
+
+    clearReadingHistory() {
+      this.readingHistory = [];
     }
 
     applyConfig(patch) {

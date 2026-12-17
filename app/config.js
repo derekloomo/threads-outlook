@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.7.0.2';
-  TCO.VERSION_DISPLAY = '1.7.0-dev.2 (1217-1726)';
+  TCO.VERSION = '1.7.0.3';
+  TCO.VERSION_DISPLAY = '1.7.0-dev.3 (1217-1732)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -318,6 +318,7 @@
         replyingTo: (u) => `Replying to @${u}`,
         originalPost: 'Original post',
         viewOriginalPost: 'View original post',
+        backToPreviousPost: '← Back to previous post',
         repostFallback: '(Reposted message)',
         imgBadge: (i) => `Image #${i} (Click to show)`,
         vidBadge: (i) => `Video #${i} (Muted)`,
@@ -592,6 +593,7 @@
         replyingTo: (u) => `回覆 @${u}`,
         originalPost: '原貼文',
         viewOriginalPost: '檢視原貼文',
+        backToPreviousPost: '← 返回上一篇',
         repostFallback: '（轉發內容）',
         imgBadge: (i) => `圖片附件 #${i}（點擊顯示）`,
         vidBadge: (i) => `影片附件 #${i}（預設靜音）`,

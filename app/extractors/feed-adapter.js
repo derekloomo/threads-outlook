@@ -328,11 +328,13 @@
   function cacheDetailRepliesFromBatch(batch, detailId) {
     if (!detailId || !batch) return null;
     const replyIds = batch.collections?.repliesByPostId?.[detailId] || [];
+    const ancIds = batch.collections?.ancestorsByPostId?.[detailId] || [];
     const mainPost = batch.entities?.posts?.[detailId] || null;
     const replies = replyIds.map((rid) => batch.entities?.posts?.[rid]).filter(Boolean);
+    const ancestors = ancIds.map((aid) => batch.entities?.posts?.[aid]).filter(Boolean);
     const pageInfo = batch.collections?.replyPageInfoByPostId?.[detailId] || null;
 
-    if (mainPost || replies.length > 0 || pageInfo) {
+    if (mainPost || replies.length > 0 || ancestors.length > 0 || pageInfo) {
       const prev = apiDetailRepliesCache.get(detailId);
       const mergedMap = new Map();
       for (const r of prev?.replies || []) {
@@ -342,9 +344,20 @@
         if (r?.id) mergedMap.set(r.id, r);
       }
       const mergedReplies = Array.from(mergedMap.values());
+
+      const ancMap = new Map();
+      for (const a of prev?.ancestors || []) {
+        if (a?.id) ancMap.set(a.id, a);
+      }
+      for (const a of ancestors) {
+        if (a?.id) ancMap.set(a.id, a);
+      }
+      const mergedAncestors = Array.from(ancMap.values());
+
       const entry = {
         mainPost: mainPost || prev?.mainPost || null,
         replies: mergedReplies,
+        ancestors: mergedAncestors,
         pageInfo: pageInfo || prev?.pageInfo || null,
         fetchedAt: Date.now()
       };
@@ -749,15 +762,21 @@
       for (const s of scripts) {
         const raw = s.textContent || '';
         if (!raw) continue;
-        const mentionsId = raw.includes(id);
-        const isTargetQuery = raw.includes('BarcelonaPostPageTargetQuery') || raw.includes('BarcelonaPostPageDownwardQuery');
-        if (!mentionsId && !isTargetQuery) continue;
         if (
-          !mentionsId &&
-          (raw.includes('BarcelonaRightPanel') || raw.includes('SearchTypeaheadNullstate'))
+          raw.includes('BarcelonaRightPanel') ||
+          raw.includes('BarcelonaLoggedOutRelatedPosts') ||
+          raw.includes('SuggestedUsers') ||
+          raw.includes('SearchTypeaheadNullstate')
         ) {
           continue;
         }
+        const mentionsId = raw.includes(id);
+        const isUpwardQuery = raw.includes('BarcelonaPostPageUpwardQuery');
+        const isTargetQuery =
+          raw.includes('BarcelonaPostPageTargetQuery') ||
+          raw.includes('BarcelonaPostPageDownwardQuery') ||
+          isUpwardQuery;
+        if (!mentionsId && !isTargetQuery) continue;
         try {
           const json = JSON.parse(raw);
           const batch = TCO.RelayParser.normalizeRelayPayload(
@@ -766,6 +785,7 @@
             {
               targetPostId: id,
               focalPostId: id,
+              isUpward: isUpwardQuery,
               isPermalink: true,
               pathname: typeof location !== 'undefined' ? location.pathname : ''
             }
@@ -804,10 +824,22 @@
       for (const r of cached.replies) {
         if (r?.id) batch.entities.posts[r.id] = r;
       }
+      for (const a of cached.ancestors || []) {
+        if (a?.id) batch.entities.posts[a.id] = a;
+      }
       batch.collections.repliesByPostId[id] = cached.replies.map((r) => r.id);
+      if (cached.ancestors?.length) {
+        batch.collections.ancestorsByPostId[id] = cached.ancestors.map((a) => a.id).filter(Boolean);
+      }
       if (cached.pageInfo) batch.collections.replyPageInfoByPostId[id] = cached.pageInfo;
       TCO.Store?.ingestBatch?.(batch, { commitFeed: false });
-      return Promise.resolve({ ok: true, mainPost: cached.mainPost, replies: cached.replies, fromCache: true });
+      return Promise.resolve({
+        ok: true,
+        mainPost: cached.mainPost,
+        replies: cached.replies,
+        ancestors: cached.ancestors || [],
+        fromCache: true
+      });
     }
 
     if (apiFetchInFlight.has(id)) {

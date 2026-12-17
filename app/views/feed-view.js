@@ -121,6 +121,7 @@
     return [
       post.id,
       post.content?.text || '',
+      store.readingHistory?.length || 0,
       post.replyToAuthor || '',
       post.replyToPostId || '',
       repost?.id || '',
@@ -289,6 +290,7 @@
       TCO.Extractor.navigateBack();
     }
     if (!opts.keepRail) store.rail = 'mail';
+    if (!opts.preserveHistory) store.clearReadingHistory?.();
     store.readingOverlay = null;
     store.hasUserSelectedPost = true;
     store.selectedId = id;
@@ -386,7 +388,7 @@
     const label = opts.label || rd.forwardedFrom;
     const fallbackText = opts.fallbackText || rd.quotedFallback;
     return `
-      <div class="tco-quoted">
+      <div class="tco-quoted tco-clickable-card" data-act="open-related-post" data-id="${esc(q.id)}" data-url="${esc(q.url)}">
         <div class="tco-embedded-head">
           <div class="tco-quoted-meta">${esc(label)} <strong>@${esc(q.author.username)}</strong> &lt;${esc(q.author.email)}&gt; · ${esc(ts.full)}</div>
           <button type="button" class="tco-embedded-open-btn" data-act="open-related-post" data-id="${esc(q.id)}" data-url="${esc(q.url)}">${esc(rd.viewOriginalPost)} ↗</button>
@@ -412,7 +414,7 @@
               <span class="tco-ancestor-dot"></span>
               <span class="tco-ancestor-line"></span>
             </div>
-            <div class="tco-ancestor-card">
+            <div class="tco-ancestor-card tco-clickable-card" data-act="open-related-post" data-id="${esc(anc.id)}" data-url="${esc(anc.url)}">
               <div class="tco-ancestor-head">
                 <div class="tco-ancestor-author">
                   <span class="tco-avatar sm" style="background:${anc.author.avatarColor}">${esc(anc.author.avatarLetter)}</span>
@@ -1046,6 +1048,7 @@
 
     const mainFp = [
       lang, post.id, subject, recipient, post.content.text, post.content.topicTag, post.content.firstThread,
+      store.readingHistory?.length || 0,
       post.repostedPostId || '', post.repostedBy || '',
       repostedPost?.id || '', repostedPost?.content?.text || '',
       post.replyToAuthor || '', post.replyToPostId || '',
@@ -1182,7 +1185,12 @@
             ${renderLinkCardsHtml(post.content.linkCards, revealed, store)}
           `;
 
+      const backBarHtml = (store.readingHistory?.length > 0)
+        ? `<div class="tco-reading-backbar"><button type="button" class="tco-reading-back-btn" data-act="reading-back">${esc(rd.backToPreviousPost)}</button></div>`
+        : '';
+
       TCO.Dom.setHtml(mainEl, `
+        ${backBarHtml}
         ${renderAncestorsHtml(ancestors, post, revealed, post.id, store)}
         <div class="tco-msg-card">
           ${repostBannerHtml}
@@ -1538,6 +1546,7 @@
     onLeave(ctx) {
       cancelReadTimer();
       ctx.store.clearUnlockedMedia?.();
+      ctx.store.clearReadingHistory?.();
       clearDetailCache();
       ctx.videoMirror?.stop?.();
       if (ctx.store.openedDetailFromFeed && TCO.Extractor?.getPostDetailId?.()) {
@@ -1633,6 +1642,7 @@
         }
         store.selectedId = null;
         store.hasUserSelectedPost = false;
+        store.clearReadingHistory?.();
         clearDetailCache(true);
         renderParts(ctx, ['ribbon', 'list', 'reading', 'status']);
       },
@@ -1831,21 +1841,56 @@
         }
       },
 
+      'reading-back'(ctx, _el, e) {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        const store = ctx.store;
+        if (!store.popReadingPost?.()) return;
+        cancelReadTimer();
+        store.clearUnlockedMedia?.();
+        const curPost = store.getSelectedPost?.();
+        if (curPost) {
+          TCO.FeedAdapter?.hydratePostContext?.(curPost);
+        }
+        renderParts(ctx, ['reading', 'status']);
+      },
+
       'open-related-post'(ctx, el, e) {
+        if (
+          el.classList?.contains('tco-clickable-card') &&
+          e?.target?.closest?.('a[href], .tco-link-card, .tco-media-box, .tco-live-video, button:not([data-act="open-related-post"])')
+        ) {
+          return;
+        }
         e?.preventDefault?.();
         e?.stopPropagation?.();
         const store = ctx.store;
         const targetId = el.dataset.id || '';
         const targetUrl = el.dataset.url || '';
-        if (targetId && store.getPost?.(targetId)) {
-          selectPost(ctx, targetId, { keepRail: store.rail === 'todo' });
+        const openInPlace = (id, postObj) => {
+          cancelReadTimer();
+          store.clearUnlockedMedia?.();
+          if (store.selectedId !== id) {
+            store.pushReadingPost?.(id);
+          }
+          const target = postObj || store.getPost?.(id);
+          if (target) {
+            TCO.FeedAdapter?.openPostDetail?.(target);
+            TCO.FeedAdapter?.hydratePostContext?.(target);
+          }
+          renderParts(ctx, ['reading', 'status']);
+        };
+        const existing = targetId ? store.getPost?.(targetId) : null;
+        if (existing) {
+          openInPlace(targetId, existing);
           return;
         }
         if (targetId && typeof TCO.FeedAdapter?.fetchPostDetailReplies === 'function') {
           TCO.FeedAdapter.fetchPostDetailReplies({ id: targetId, url: targetUrl }, { forAncestors: true })
             .then((res) => {
-              if (store.getPost?.(targetId) || res?.mainPost?.id === targetId) {
-                selectPost(ctx, targetId, { keepRail: store.rail === 'todo' });
+              const resolved = store.getPost?.(targetId) || res?.mainPost || null;
+              if (resolved?.id) {
+                openInPlace(resolved.id, resolved);
               } else if (targetUrl && typeof window.open === 'function') {
                 window.open(targetUrl, '_blank', 'noopener,noreferrer');
               }
