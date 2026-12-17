@@ -126,20 +126,53 @@
       if (!silent) ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
+    if (store.dmLoadingOlder) return;
+    const tid = store.dmActiveThreadId || store.dmChat?.threadId || '';
+    if (!tid) return;
     const now = Date.now();
     if (silent && now - lastOlderPull < 1300) return;
     lastOlderPull = now;
     store.dmOlderWindowUntil = now + 4500;
     store.dmLoadingOlder = true;
-    TCO.Extractor?.loadOlderDm?.(store.dmActiveThreadId);
-    if (!silent) ctx.toast?.(store.t().toasts.loadingOlder);
-    setTimeout(() => TCO.Runtime?.resync?.(), 450);
-    setTimeout(() => TCO.Runtime?.resync?.(), 1100);
-    setTimeout(() => {
-      store.dmLoadingOlder = false;
-      TCO.Runtime?.resync?.();
-      renderParts(ctx, ['status']);
-    }, 2000);
+    renderParts(ctx, ['status']);
+
+    Promise.resolve(TCO.Extractor?.loadOlderDm?.(tid))
+      .then((res) => {
+        const ok = res === true || res?.ok === true;
+        if (!ok) {
+          store.dmLoadingOlder = false;
+          store.dmOlderWindowUntil = 0;
+          renderParts(ctx, ['status']);
+          if (!silent) {
+            ctx.toast?.(
+              store.lang() === 'zh-Hant'
+                ? '無法同步原對話以載入較早訊息 — 請按「同步」或 Alt+Shift+O'
+                : 'Could not load older messages — sync or press Alt+Shift+O'
+            );
+          }
+          return;
+        }
+        if (!silent) ctx.toast?.(store.t().toasts.loadingOlder);
+        setTimeout(() => TCO.Runtime?.resync?.(), 450);
+        setTimeout(() => TCO.Runtime?.resync?.(), 1100);
+        setTimeout(() => {
+          store.dmLoadingOlder = false;
+          TCO.Runtime?.resync?.();
+          renderParts(ctx, ['status']);
+        }, 2000);
+      })
+      .catch(() => {
+        store.dmLoadingOlder = false;
+        store.dmOlderWindowUntil = 0;
+        renderParts(ctx, ['status']);
+        if (!silent) {
+          ctx.toast?.(
+            store.lang() === 'zh-Hant'
+              ? '無法同步原對話以載入較早訊息 — 請按「同步」或 Alt+Shift+O'
+              : 'Could not load older messages — sync or press Alt+Shift+O'
+          );
+        }
+      });
   }
 
   function sendActiveDm(ctx, btnEl) {
@@ -267,6 +300,15 @@
     const navigated = TCO.Extractor?.isOnMessagesPage?.()
       ? Boolean(TCO.Extractor?.openDmThread?.(tid))
       : false;
+    if (typeof TCO.DmAdapter?.ensureNativeDmThread === 'function') {
+      Promise.resolve(TCO.DmAdapter.ensureNativeDmThread(tid))
+        .then((ok) => {
+          if (ok && store.dmActiveThreadId === tid) {
+            TCO.Runtime?.resync?.();
+          }
+        })
+        .catch(() => {});
+    }
     const needFetch = typeof TCO.DmAdapter?.fetchDmThreadMessages === 'function' &&
       (getStoreMessages(store, tid).length <= 1 || !navigated);
     store.dmBusy = needFetch;

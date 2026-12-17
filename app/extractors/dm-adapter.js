@@ -270,31 +270,243 @@
   }
 
   // ---- DM Action Drivers ----
-  function navigateMessages() {
-    const links = Array.from(document.querySelectorAll('a[href="/messages/"], a[href="/messages"], a[href^="/messages/t/"]'))
-      .filter((a) => !isForeign(a) && !a.closest('[hidden]'));
-    const pick =
-      links.find((a) => /^\/messages\/?$/i.test(a.getAttribute('href') || '') && a.getBoundingClientRect().width > 0) ||
-      links.find((a) => { const r = a.getBoundingClientRect(); return r.width > 0 && r.width < 160 && r.height > 0; }) ||
-      links[0];
-    if (pick) { pick.click(); return true; }
-    if (/^https?:$/i.test(location.protocol)) { location.href = '/messages/'; return true; }
-    return false;
+  let dmPageNavInFlight = null;
+  let dmThreadNavSeq = 0;
+
+  const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function clickWithoutWindowScroll(el) {
+    if (!el || typeof el.click !== 'function') return;
+    const prevActive = (
+      document.activeElement &&
+      document.activeElement !== document.body &&
+      document.activeElement.closest?.('#tco-app-root')
+    ) ? document.activeElement : null;
+    const sx = window.scrollX || 0;
+    const sy = window.scrollY || 0;
+    try {
+      el.click();
+    } catch (_) {}
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo(sx, sy);
+    }
+    const restore = () => {
+      if (typeof window.scrollTo === 'function') {
+        window.scrollTo(sx, sy);
+      }
+      if (prevActive && (!document.contains || document.contains(prevActive)) && typeof prevActive.focus === 'function') {
+        try { prevActive.focus({ preventScroll: true }); } catch (_) {}
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(restore);
+    } else {
+      setTimeout(restore, 0);
+    }
   }
 
-  function openDmThread(threadId, opts = {}) {
-    if (!threadId) return false;
-    const cached = dmThreadIndex.get(threadId);
-    if (cached && document.contains(cached)) { cached.click(); return true; }
-    const matches = Array.from(document.querySelectorAll(`a[href*="/messages/t/${threadId}"]`))
-      .filter((a) => !isForeign(a));
-    const fresh = matches.find((a) => a.getBoundingClientRect().width >= 120) || matches[0] || null;
-    if (fresh) { dmThreadIndex.set(threadId, fresh); fresh.click(); return true; }
-    if (opts?.allowHardNav === true && /^https?:$/i.test(location.protocol)) {
-      location.href = `/messages/t/${encodeURIComponent(threadId)}/`;
+  function extractAnchorPath(a) {
+    const rawHref = (a?.getAttribute?.('href') || '').trim();
+    if (!rawHref) return '';
+    try {
+      const base = /^https?:$/i.test(location.protocol) ? location.origin : 'https://www.threads.com';
+      const u = new URL(rawHref, base);
+      return u.pathname || '';
+    } catch (_) {
+      return rawHref.split('?')[0].split('#')[0];
+    }
+  }
+
+  function isVisibleNavControl(el) {
+    if (!el || isForeign(el) || el.closest('[hidden], [aria-hidden="true"]')) return false;
+    const r = el.getBoundingClientRect?.();
+    return Boolean(r && r.width > 0 && r.height > 0);
+  }
+
+  function findMessagesNavControl() {
+    const anchors = Array.from(document.querySelectorAll('a[href]'))
+      .filter((a) => !isForeign(a) && !a.closest('[data-pressable-container="true"], [role="dialog"]'))
+      .filter((a) => /^\/messages(?:\/|$)/i.test(extractAnchorPath(a)));
+
+    const exactLinks = anchors.filter((a) => /^\/messages\/?$/i.test(extractAnchorPath(a)));
+    const visibleExact = exactLinks.filter(isVisibleNavControl);
+    const inNav = (el) => Boolean(el.closest('nav, [role="navigation"], [role="tablist"], aside, header'));
+    const pick =
+      visibleExact.find(inNav) ||
+      visibleExact[0] ||
+      exactLinks.find(inNav) ||
+      exactLinks[0] ||
+      anchors.find((a) => isVisibleNavControl(a) && inNav(a)) ||
+      anchors.find(isVisibleNavControl) ||
+      anchors.find(inNav) ||
+      anchors[0] ||
+      null;
+    if (pick) return pick;
+
+    const msgLabelPat = /^(Messages|Direct|Chat|Inbox|訊息|私訊|聊天室)$/i;
+    return Array.from(document.querySelectorAll('button, [role="button"], [role="link"]'))
+      .filter((el) => isVisibleNavControl(el) && !el.closest('[data-pressable-container="true"], [role="dialog"]'))
+      .find((el) => {
+        const lbl = (controlLabel(el) || el.textContent || '').trim();
+        return Boolean(lbl && msgLabelPat.test(lbl));
+      }) || null;
+  }
+
+  function escapeRegex(s) {
+    return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function findNativeDmThreadEl(threadId) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return null;
+
+    const cached = dmThreadIndex.get(tid);
+    if (cached && document.contains(cached) && !isForeign(cached)) {
+      return cached;
+    }
+
+    const threadPathRe = new RegExp(`^/messages/t/${escapeRegex(tid)}(?:/|$)`, 'i');
+    const links = Array.from(document.querySelectorAll('a[href]'))
+      .filter((a) => !isForeign(a) && !a.closest('[hidden]'))
+      .filter((a) => {
+        const p = extractAnchorPath(a);
+        return threadPathRe.test(p) || String(a.getAttribute('href') || '').includes(`/messages/t/${tid}`);
+      });
+    const freshLink =
+      links.find((a) => {
+        const r = a.getBoundingClientRect?.();
+        return Boolean(r && r.width >= 120 && r.height > 0);
+      }) ||
+      links.find(isVisibleNavControl) ||
+      links[0] ||
+      null;
+    if (freshLink) {
+      dmThreadIndex.set(tid, freshLink);
+      return freshLink;
+    }
+
+    const rowCached = dmRowIndex?.get?.(tid);
+    if (rowCached && document.contains(rowCached) && !isForeign(rowCached)) {
+      return rowCached;
+    }
+
+    const threads = TCO.Store?.getDmThreads?.() || [];
+    const matched = threads.find((t) => String(t?.id || '') === tid);
+    const nameTargets = [matched?.name, matched?.partnerUsername]
+      .map((s) => String(s || '').trim())
+      .filter((s) => s.length >= 2 && !/^Thread\s+\S+$/i.test(s) && !/^Direct Message$/i.test(s));
+    if (!nameTargets.length) return null;
+
+    const scope = document.querySelector('[role="main"]') || document.body;
+    const rows = Array.from(scope.querySelectorAll('[role="row"], [role="listitem"], [role="link"], [role="button"], a[href^="/messages"]'))
+      .filter((el) => !isForeign(el) && !el.closest('[hidden], [role="grid"]'));
+    for (const targetName of nameTargets) {
+      const lower = targetName.toLowerCase();
+      const hit = rows.find((el) => {
+        const txt = String(el.textContent || '').trim().toLowerCase();
+        if (!txt) return false;
+        return txt === lower || txt.startsWith(lower) || txt.includes(lower);
+      });
+      if (hit) {
+        dmRowIndex?.set?.(tid, hit);
+        return hit;
+      }
+    }
+    return null;
+  }
+
+  function navigateMessages() {
+    if (isOnMessagesPage()) return true;
+    const pick = findMessagesNavControl();
+    if (pick) {
+      clickWithoutWindowScroll(pick);
       return true;
     }
     return false;
+  }
+
+  function openDmThread(threadId, _opts = {}) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return false;
+    if (getDmThreadId() === tid) return true;
+    const el = findNativeDmThreadEl(tid);
+    if (el) {
+      clickWithoutWindowScroll(el);
+      return true;
+    }
+    return false;
+  }
+
+  async function ensureNativeDmPage({ timeoutMs = 2500 } = {}) {
+    if (isOnMessagesPage()) return true;
+    if (dmPageNavInFlight) return dmPageNavInFlight;
+
+    const task = (async () => {
+      const deadline = Date.now() + timeoutMs;
+      let clickedAt = 0;
+      const tryClick = () => {
+        const ctrl = findMessagesNavControl();
+        if (ctrl) {
+          clickWithoutWindowScroll(ctrl);
+          clickedAt = Date.now();
+          return true;
+        }
+        return false;
+      };
+      tryClick();
+
+      while (Date.now() < deadline) {
+        if (isOnMessagesPage()) return true;
+        if (!clickedAt || Date.now() - clickedAt >= 450) {
+          tryClick();
+        }
+        await waitMs(80);
+      }
+      return isOnMessagesPage();
+    })().finally(() => {
+      dmPageNavInFlight = null;
+    });
+
+    dmPageNavInFlight = task;
+    return task;
+  }
+
+  async function ensureNativeDmThread(threadId, { timeoutMs = 3000 } = {}) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return ensureNativeDmPage({ timeoutMs });
+
+    const seq = ++dmThreadNavSeq;
+    if (getDmThreadId() === tid && findDmScrollTargets().targets.length > 0) {
+      return true;
+    }
+
+    const onDmPage = await ensureNativeDmPage({ timeoutMs: Math.min(2500, timeoutMs) });
+    if (seq !== dmThreadNavSeq || !onDmPage) return false;
+
+    const deadline = Date.now() + timeoutMs;
+    let lastClickAt = 0;
+    while (Date.now() < deadline) {
+      if (seq !== dmThreadNavSeq || !isOnMessagesPage()) return false;
+      const curTid = getDmThreadId();
+      if (curTid === tid) {
+        const { targets } = findDmScrollTargets();
+        if (targets.length > 0) return true;
+      } else if (!lastClickAt || Date.now() - lastClickAt >= 700) {
+        const el = findNativeDmThreadEl(tid);
+        if (el) {
+          clickWithoutWindowScroll(el);
+          lastClickAt = Date.now();
+        }
+      }
+      await waitMs(100);
+    }
+
+    return Boolean(
+      seq === dmThreadNavSeq &&
+      isOnMessagesPage() &&
+      getDmThreadId() === tid &&
+      findDmScrollTargets().targets.length > 0
+    );
   }
 
   function dmScrollContainers(grid) {
@@ -340,8 +552,21 @@
     return { grid: grid || targets[0] || null, targets };
   }
 
-  function loadOlderDm() {
-    const { grid, targets } = findDmScrollTargets();
+  async function loadOlderDm(threadId) {
+    const tid = String(
+      threadId ||
+      getDmThreadId() ||
+      TCO.Store?.getActive?.()?.dmActiveThreadId ||
+      ''
+    ).trim();
+    let { grid, targets } = findDmScrollTargets();
+    if (!targets.length || (tid && getDmThreadId() !== tid)) {
+      const ready = tid
+        ? await ensureNativeDmThread(tid)
+        : await ensureNativeDmPage();
+      if (!ready) return false;
+      ({ grid, targets } = findDmScrollTargets());
+    }
     if (!targets.length) return false;
 
     const nudgeToOlderEdge = (el, toEdge) => {
@@ -739,6 +964,8 @@
     fetchDmInbox,
     fetchDmThreadMessages,
     navigateMessages,
+    ensureNativeDmPage,
+    ensureNativeDmThread,
     openDmThread,
     loadOlderDm,
     scrollDmLatest,
