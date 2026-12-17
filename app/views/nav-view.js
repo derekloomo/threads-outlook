@@ -3,6 +3,12 @@
 
   const TCO = (window.TCO = window.TCO || {});
 
+  function formatDmUnreadBadge(count) {
+    const n = Number(count || 0);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    return n > 9 ? '9+' : String(Math.floor(n));
+  }
+
   class NavView {
     constructor(store) {
       this.store = store || null;
@@ -14,15 +20,21 @@
       const tr = store.t();
       const railDict = tr.rail || {};
       const isDev = Boolean(TCO.isDevBuild?.());
+      const dmUnread = isDev && typeof store.getDmUnreadCount === 'function' ? store.getDmUnreadCount() : 0;
+      const dmUnreadBadge = formatDmUnreadBadge(dmUnread);
       const buttons = (TCO.Nav.RAIL_ITEMS || [])
         .filter((item) => isDev || item.id !== 'dm')
         .map((item) => {
           const active = typeof item.isActive === 'function' ? Boolean(item.isActive(store)) : false;
           const baseLabel = railDict[item.labelKey] || item.id;
           const label = item.id === 'dm' ? `${baseLabel} (${tr.betaBadge})` : baseLabel;
+          const railBadge = item.id === 'dm' && dmUnreadBadge
+            ? `<span class="tco-rail-badge" aria-label="${dmUnread} unread">${esc(dmUnreadBadge)}</span>`
+            : '';
           return `
             <button type="button" class="tco-rail-btn ${active ? 'active' : ''}" data-act="rail" data-rail="${esc(item.id)}" title="${esc(label)}">
               ${TCO.Icons.get(item.icon)}
+              ${railBadge}
             </button>
           `;
         }).join('');
@@ -45,6 +57,8 @@
       const f = tr.folders || {};
       const isDev = Boolean(TCO.isDevBuild?.());
       const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
+      const dmUnread = isDev && typeof store.getDmUnreadCount === 'function' ? store.getDmUnreadCount() : 0;
+      const dmUnreadBadge = formatDmUnreadBadge(dmUnread);
       const sections = TCO.Nav.FOLDER_SECTIONS || [];
 
       const sectionsHtml = sections.map((sec, idx) => {
@@ -68,6 +82,9 @@
                 ? ''
                 : (typeof item.getBadge === 'function' ? item.getBadge(store) : '');
               const badge = rawBadge === 0 || rawBadge === null || rawBadge === undefined ? '' : String(rawBadge);
+              const rightBadgeHtml = (item.id === 'dm' && dmUnreadBadge)
+                ? `<span class="tco-dm-unread-badge" aria-label="${dmUnread} unread">${esc(dmUnreadBadge)}</span>`
+                : `<span class="tco-folder-badge ${item.mutedBadge ? 'muted' : ''}">${esc(badge)}</span>`;
               const itemLabel = TCO.Nav.getFolderLabel(item, store);
               const act = isCompose ? 'new-mail' : 'folder';
 
@@ -76,7 +93,7 @@
                   ${TCO.Icons.get(item.icon)}
                   <span class="tco-folder-name">${esc(itemLabel)}</span>
                   ${isBetaItem ? `<span class="tco-beta-badge">${esc(tr.betaBadge)}</span>` : ''}
-                  <span class="tco-folder-badge ${item.mutedBadge ? 'muted' : ''}">${esc(badge)}</span>
+                  ${rightBadgeHtml}
                 </button>
               `;
             }).join('');

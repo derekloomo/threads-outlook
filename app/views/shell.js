@@ -109,11 +109,16 @@
       document.addEventListener('keydown', this._onKeydown, { capture: true });
       document.addEventListener('click', this._onDocClick, { capture: true });
       document.addEventListener('focusin', this._onFocusIn, { capture: true });
+      TCO.DmAdapter?.startDmPolling?.(() => ({
+        isDmView: this.activeViewId() === 'dm',
+        activeThreadId: this.store.dmActiveThreadId || ''
+      }));
       this.renderAll();
     }
 
     unmount() {
       const ctx = this.buildCtx();
+      TCO.DmAdapter?.stopDmPolling?.();
       this.activeView()?.onLeave?.(ctx);
       this.videoMirror.stop();
       this.chromeView.dispose();
@@ -866,6 +871,9 @@
       }
       if (set.has('menu')) {
         this.chromeView.renderMenu(this.root.querySelector('#tco-menu-slot'));
+      }
+      if (set.has('rail') || set.has('folders') || set.has('list')) {
+        TCO.DmAdapter?.pokeDmPolling?.();
       }
     }
 

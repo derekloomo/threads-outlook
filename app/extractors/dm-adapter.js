@@ -597,6 +597,127 @@
       });
   }
 
+  const POLL_DM_ACTIVE_MS = 8000;
+  const POLL_BG_VISIBLE_MS = 30000;
+  const POLL_HIDDEN_MS = 60000;
+  const VISIBILITY_RESYNC_GAP_MS = 5000;
+
+  let pollActive = false;
+  let isPolling = false;
+  let pollTimer = null;
+  let pollScheduledMs = 0;
+  let lastPollAt = 0;
+  let pollStateGetter = null;
+  let pollVisBound = false;
+
+  function getPollTarget() {
+    const state = typeof pollStateGetter === 'function' ? (pollStateGetter() || {}) : {};
+    const visible = typeof document === 'undefined' || document.visibilityState === 'visible';
+    if (!visible) {
+      return { intervalMs: POLL_HIDDEN_MS, fetchThread: false, activeThreadId: '' };
+    }
+    if (state.isDmView) {
+      const tid = String(state.activeThreadId || '').trim();
+      return { intervalMs: POLL_DM_ACTIVE_MS, fetchThread: Boolean(tid), activeThreadId: tid };
+    }
+    return { intervalMs: POLL_BG_VISIBLE_MS, fetchThread: false, activeThreadId: '' };
+  }
+
+  function scheduleNextPoll(delayOverride = null) {
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    if (!pollActive) {
+      pollScheduledMs = 0;
+      return;
+    }
+    const target = getPollTarget();
+    const waitMs = typeof delayOverride === 'number' ? delayOverride : target.intervalMs;
+    pollScheduledMs = waitMs;
+    pollTimer = setTimeout(runPollTick, waitMs);
+  }
+
+  function runPollTick() {
+    pollTimer = null;
+    if (!pollActive || !TCO.isDevBuild?.()) {
+      stopDmPolling();
+      return;
+    }
+    if (isPolling) {
+      scheduleNextPoll();
+      return;
+    }
+
+    const target = getPollTarget();
+    isPolling = true;
+    const tasks = [fetchDmInbox()];
+    if (target.fetchThread && target.activeThreadId) {
+      tasks.push(fetchDmThreadMessages(target.activeThreadId));
+    }
+
+    Promise.all(tasks.map((p) => Promise.resolve(p).catch(() => null)))
+      .finally(() => {
+        isPolling = false;
+        lastPollAt = Date.now();
+        if (pollActive) scheduleNextPoll();
+      });
+  }
+
+  function onPollVisibilityChange() {
+    if (!pollActive) return;
+    if (document.visibilityState === 'visible') {
+      if (Date.now() - lastPollAt > VISIBILITY_RESYNC_GAP_MS) {
+        if (pollTimer !== null) {
+          clearTimeout(pollTimer);
+          pollTimer = null;
+        }
+        runPollTick();
+      } else {
+        scheduleNextPoll();
+      }
+      return;
+    }
+    scheduleNextPoll();
+  }
+
+  function startDmPolling(getState) {
+    if (!TCO.isDevBuild?.()) return false;
+    pollStateGetter = typeof getState === 'function' ? getState : null;
+    if (pollActive) {
+      pokeDmPolling();
+      return true;
+    }
+    pollActive = true;
+    if (!pollVisBound && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onPollVisibilityChange);
+      pollVisBound = true;
+    }
+    scheduleNextPoll(1500);
+    return true;
+  }
+
+  function pokeDmPolling() {
+    if (!pollActive || isPolling) return;
+    const { intervalMs } = getPollTarget();
+    if (intervalMs !== pollScheduledMs) {
+      scheduleNextPoll();
+    }
+  }
+
+  function stopDmPolling() {
+    pollActive = false;
+    pollScheduledMs = 0;
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    if (pollVisBound && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onPollVisibilityChange);
+      pollVisBound = false;
+    }
+  }
+
   TCO.DmAdapter = {
     isOnMessagesPage,
     getDmThreadId,
@@ -609,6 +730,9 @@
     loadOlderDm,
     scrollDmLatest,
     sendDm,
-    unsendDm
+    unsendDm,
+    startDmPolling,
+    stopDmPolling,
+    pokeDmPolling
   };
 })();

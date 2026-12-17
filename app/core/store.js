@@ -774,6 +774,26 @@
       return this.dmHistoryByThread.get(tid) || [];
     }
 
+    getDmUnreadCount() {
+      const list = this.getDmThreads();
+      let count = 0;
+      for (const t of list) {
+        if (t && t.unread) count++;
+      }
+      return count;
+    }
+
+    markDmThreadRead(threadId) {
+      const tid = String(threadId || '').trim();
+      if (!tid) return false;
+      const prev = this.entities.dmThreads[tid];
+      if (!prev || !prev.unread) return false;
+      this.entities.dmThreads[tid] = { ...prev, unread: false };
+      this.dmThreads = this.getDmThreads();
+      this.notifySlices(['dm']);
+      return true;
+    }
+
     commitFeed(orderedIds, { append = false, feedKind = null, silent = false } = {}) {
       const rawKey = feedKind || this.getActiveFeedKey();
       const normKey = normalizeFeedKey(rawKey);
@@ -1504,6 +1524,8 @@
   );
   Store.getDmThreads = () => (activeStore ? activeStore.getDmThreads() : []);
   Store.getDmMessages = (threadId) => (activeStore ? activeStore.getDmMessages(threadId) : []);
+  Store.getDmUnreadCount = () => (activeStore ? activeStore.getDmUnreadCount() : 0);
+  Store.markDmThreadRead = (threadId) => (activeStore ? activeStore.markDmThreadRead(threadId) : false);
   Store.commitFeed = (orderedIds, opts) => (
     activeStore ? activeStore.commitFeed(orderedIds, opts) : queueEarlyOp('commitFeed', [orderedIds, opts])
   );

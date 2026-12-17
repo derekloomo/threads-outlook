@@ -52,8 +52,8 @@
         const activeCtx = dmSliceCtx;
         if (!activeCtx?.root || !document.contains(activeCtx.root)) return;
         const parts = TCO.Nav?.getActiveViewId?.(store) === 'dm'
-          ? ['folders', 'list', 'reading', 'status']
-          : ['folders'];
+          ? ['rail', 'folders', 'list', 'reading', 'status']
+          : ['rail', 'folders'];
         renderParts(activeCtx, parts);
       };
       if (typeof requestAnimationFrame === 'function') {
@@ -217,13 +217,17 @@
     store.readingOverlay = null;
     store.dmActiveThreadId = tid;
     lastReadingFp = '';
+    if (typeof store.markDmThreadRead === 'function') store.markDmThreadRead(tid);
+    else TCO.Store?.markDmThreadRead?.(tid);
+    TCO.Runtime?.syncUnreadTabTitle?.();
+    TCO.DmAdapter?.pokeDmPolling?.();
     const needFetch = getStoreMessages(store, tid).length <= 1 && typeof TCO.DmAdapter?.fetchDmThreadMessages === 'function';
     store.dmBusy = needFetch;
     if (TCO.Extractor?.isOnMessagesPage?.()) {
       TCO.Extractor?.openDmThread?.(tid);
       setTimeout(() => TCO.Runtime?.resync?.(), 350);
     }
-    renderParts(ctx, ['list', 'reading', 'status']);
+    renderParts(ctx, ['rail', 'folders', 'list', 'reading', 'status']);
     if (needFetch) {
       Promise.resolve(TCO.DmAdapter.fetchDmThreadMessages(tid))
         .then((res) => {

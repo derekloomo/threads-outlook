@@ -303,6 +303,25 @@ html.tco-ready::before {
   background: var(--tco-accent);
 }
 
+.tco-rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #d13438;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  border: 1.5px solid var(--tco-chrome);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
 .tco-rail-spacer {
   flex: 1;
 }
@@ -700,6 +719,29 @@ html.tco-ready::before {
 .tco-folder-badge.muted {
   color: var(--tco-ink-muted);
   font-weight: 400;
+}
+
+.tco-dm-unread-badge {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #d13438;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+@media (prefers-color-scheme: dark) {
+  .tco-rail-badge,
+  .tco-dm-unread-badge {
+    background: #e74856;
+    color: #ffffff;
+  }
 }
 
 /* ---------- Mail List Pane ---------- */
