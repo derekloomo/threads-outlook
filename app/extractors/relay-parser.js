@@ -1152,7 +1152,32 @@
               (viewerFbid && senderFbid && senderFbid === viewerFbid) ||
               (viewerIgid && senderIgid && senderIgid === viewerIgid)
             );
-        const { text, media, sharedPosts } = extractSlideMessageContent(mi, m);
+        let { text, media, sharedPosts } = extractSlideMessageContent(mi, m);
+        if (!text && !media.length && !sharedPosts.length) {
+          const ph = mi.placeholder || m.placeholder || null;
+          const phText = String(
+            (typeof ph === 'string' ? ph : '') ||
+            ph?.message ||
+            ph?.text ||
+            ph?.title ||
+            ph?.subtitle ||
+            mi.action_log?.description ||
+            m.action_log?.description ||
+            ''
+          ).trim();
+          if (phText) {
+            text = phText;
+          } else if (ph && typeof ph === 'object') {
+            text = '[Message unavailable]';
+          } else if (mi.is_unsent || m.is_unsent || mi.unsent_timestamp_ms || m.unsent_timestamp_ms) {
+            text = '[Message unsent]';
+          } else if (
+            (mi.content && typeof mi.content === 'object' && Object.keys(mi.content).length > 0) ||
+            (m.content && typeof m.content === 'object' && Object.keys(m.content).length > 0)
+          ) {
+            text = '[Attachment]';
+          }
+        }
         if (!text && !media.length && !sharedPosts.length) continue;
 
         msgs.push(TCO.Schema.createDmMessageRecord({

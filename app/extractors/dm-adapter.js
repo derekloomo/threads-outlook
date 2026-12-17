@@ -314,23 +314,62 @@
       .find((g) => g.getBoundingClientRect().height >= 80) || null;
   }
 
-  function loadOlderDm() {
+  function findDmScrollTargets() {
     const grid = activeDmGrid();
-    if (!grid) return false;
-    const targets = dmScrollContainers(grid);
-    for (const el of targets) {
-      if (el.scrollTop === 0) el.scrollTop = Math.min(48, el.scrollHeight);
+    if (grid) {
+      const fromGrid = dmScrollContainers(grid).filter((el) => el && el.scrollHeight > el.clientHeight + 10);
+      if (fromGrid.length) return { grid, targets: fromGrid };
     }
-    requestAnimationFrame(() => {
-      for (const el of targets) {
-        el.scrollTop = 0;
-        el.dispatchEvent(new Event('scroll', { bubbles: true }));
+    const scope = document.querySelector('[role="main"]') || document.body;
+    const candidates = Array.from(scope.querySelectorAll('[role="log"], [role="grid"], div'))
+      .filter((el) => !isForeign(el) && !el.closest('[hidden]'))
+      .filter((el) => {
+        if (el.scrollHeight <= el.clientHeight + 20) return false;
+        const oy = getComputedStyle(el).overflowY;
+        if (oy !== 'auto' && oy !== 'scroll') return false;
+        const r = el.getBoundingClientRect();
+        return r.height >= 120 && r.width >= 180;
+      });
+    candidates.sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width);
+    const targets = candidates.length ? [candidates[0]] : (grid ? dmScrollContainers(grid) : []);
+    return { grid: grid || targets[0] || null, targets };
+  }
+
+  function loadOlderDm() {
+    const { grid, targets } = findDmScrollTargets();
+    if (!targets.length) return false;
+
+    const nudgeToOlderEdge = (el, toEdge) => {
+      let colRev = false;
+      try {
+        const st = getComputedStyle(el);
+        const childSt = el.firstElementChild ? getComputedStyle(el.firstElementChild) : null;
+        colRev = st.flexDirection === 'column-reverse' || childSt?.flexDirection === 'column-reverse';
+      } catch (_) {}
+
+      if (colRev) {
+        el.scrollTop = toEdge ? -el.scrollHeight : Math.min(0, -el.scrollHeight + 48);
+      } else {
+        el.scrollTop = toEdge ? 0 : Math.min(48, el.scrollHeight);
       }
-      const spinner = grid.querySelector('[role="status"]');
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      if (toEdge && typeof WheelEvent === 'function') {
+        try {
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY: -600, bubbles: true, cancelable: true }));
+        } catch (_) {}
+      }
+    };
+
+    for (const el of targets) nudgeToOlderEdge(el, false);
+    const triggerOlder = () => {
+      for (const el of targets) nudgeToOlderEdge(el, true);
+      const spinner = grid?.querySelector('[role="status"], [role="progressbar"]');
       if (spinner) {
         try { spinner.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch (_) {}
       }
-    });
+    };
+    requestAnimationFrame(triggerOlder);
+    setTimeout(triggerOlder, 240);
     return true;
   }
 

@@ -92,7 +92,7 @@
     lastOlderPull = now;
     store.dmOlderWindowUntil = now + 4500;
     store.dmLoadingOlder = true;
-    TCO.Extractor?.loadOlderDm?.();
+    TCO.Extractor?.loadOlderDm?.(store.dmActiveThreadId);
     if (!silent) ctx.toast?.(store.t().toasts.loadingOlder);
     setTimeout(() => TCO.Runtime?.resync?.(), 450);
     setTimeout(() => TCO.Runtime?.resync?.(), 1100);
@@ -127,7 +127,60 @@
 
     if (res?.ok) {
       input.value = '';
+      const tid = store.dmActiveThreadId || store.dmChat?.threadId || TCO.DmAdapter?.getDmThreadId?.() || '';
       if (store.dmActiveThreadId) store.dmDraftByThread.delete(store.dmActiveThreadId);
+
+      if (tid) {
+        const now = Date.now();
+        const optMsg = TCO.Schema?.createDmMessageRecord
+          ? TCO.Schema.createDmMessageRecord({
+              id: `opt-${now}`,
+              kind: 'message',
+              isSelf: true,
+              text,
+              timestamp: now,
+              media: [],
+              sharedPosts: [],
+              hasMedia: false
+            })
+          : {
+              id: `opt-${now}`,
+              kind: 'message',
+              isSelf: true,
+              text,
+              timestamp: now,
+              media: [],
+              sharedPosts: [],
+              hasMedia: false
+            };
+        const timeLabel = typeof TCO.formatTimestamp === 'function'
+          ? (TCO.formatTimestamp(now, store.lang?.() || 'en')?.short || '')
+          : '';
+        const prevThread = getStoreThreads(store).find((t) => t.id === tid) || null;
+        const threadPatch = {
+          ...(prevThread || { id: tid }),
+          id: tid,
+          preview: text,
+          lastActivityAt: now,
+          timeLabel: timeLabel || prevThread?.timeLabel || ''
+        };
+        store.dmOlderWindowUntil = 0;
+        const upsertTarget = typeof store.upsertDmData === 'function'
+          ? store
+          : (typeof TCO.Store?.upsertDmData === 'function' ? TCO.Store : null);
+        if (upsertTarget) {
+          upsertTarget.upsertDmData({
+            threads: [threadPatch],
+            messagesByThreadId: { [tid]: [optMsg] },
+            activeThreadId: tid
+          });
+        }
+        renderParts(ctx, ['list', 'reading', 'status']);
+        setTimeout(() => {
+          TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
+        }, 1200);
+      }
+
       setTimeout(() => {
         const liveBtn = sendBtn?.isConnected ? sendBtn : ctx.root?.querySelector('.tco-dm-send');
         TCO.Dom?.flashButtonState?.(liveBtn, tr.feedback.sent, {
@@ -291,11 +344,12 @@
   }
 
   function filteredThreads(store) {
-    let list = getStoreThreads(store);
+    let list = getStoreThreads(store).slice();
     const q = String(store.searchQuery || '').trim().toLowerCase();
     if (q) {
       list = list.filter((t) => `${t.name || ''} ${t.preview || ''}`.toLowerCase().includes(q));
     }
+    list.sort((a, b) => (Number(b?.lastActivityAt || 0) - Number(a?.lastActivityAt || 0)) || String(a?.id || '').localeCompare(String(b?.id || '')));
     return list;
   }
 
@@ -546,7 +600,8 @@
           `).join('');
 
           const isArmed = store.dmUnsendingId === m.id;
-          const unsendHtml = m.isSelf
+          const canUnsend = Boolean(m.isSelf && !String(m.id || '').startsWith('opt-'));
+          const unsendHtml = canUnsend
             ? (isArmed
                 ? `
                   <span style="display:inline-flex;align-items:center;gap:4px">

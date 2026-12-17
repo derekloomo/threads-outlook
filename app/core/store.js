@@ -62,6 +62,14 @@
     } catch (_) {}
   }
 
+  function compareDmThreads(a, b) {
+    return (Number(b?.lastActivityAt || 0) - Number(a?.lastActivityAt || 0)) || String(a?.id || '').localeCompare(String(b?.id || ''));
+  }
+
+  function compareDmMessages(a, b) {
+    return (Number(a?.timestamp || 0) - Number(b?.timestamp || 0)) || String(a?.id || '').localeCompare(String(b?.id || ''));
+  }
+
   function dmThreadChanged(prev, next) {
     if (!prev || !next) return true;
     return (
@@ -572,17 +580,24 @@
           nextIds.push(norm.id);
 
           const prev = this.entities.dmThreads[norm.id] || null;
-          const merged = prev
-            ? {
-                ...prev,
-                ...norm,
-                partnerUsername: norm.partnerUsername || prev.partnerUsername || '',
-                avatarUrl: norm.avatarUrl || prev.avatarUrl || '',
-                preview: norm.preview || prev.preview || '',
-                timeLabel: norm.timeLabel || prev.timeLabel || '',
-                lastActivityAt: norm.lastActivityAt || prev.lastActivityAt || 0
-              }
-            : norm;
+          let merged;
+          if (prev) {
+            const prevActivity = Number(prev.lastActivityAt || 0);
+            const nextActivity = Number(norm.lastActivityAt || 0);
+            const mergedActivity = Math.max(prevActivity, nextActivity);
+            const isNewerOrEqual = nextActivity >= prevActivity;
+            merged = {
+              ...prev,
+              ...norm,
+              partnerUsername: norm.partnerUsername || prev.partnerUsername || '',
+              avatarUrl: norm.avatarUrl || prev.avatarUrl || '',
+              preview: (isNewerOrEqual && norm.preview) ? norm.preview : (prev.preview || norm.preview || ''),
+              timeLabel: (isNewerOrEqual && norm.timeLabel) ? norm.timeLabel : (prev.timeLabel || norm.timeLabel || ''),
+              lastActivityAt: mergedActivity
+            };
+          } else {
+            merged = norm;
+          }
 
           if (!prev || dmThreadChanged(prev, merged)) {
             this.entities.dmThreads[norm.id] = merged;
@@ -597,6 +612,7 @@
               nextIds.push(existingId);
             }
           }
+          nextIds.sort((a, b) => compareDmThreads(this.entities.dmThreads[a], this.entities.dmThreads[b]));
           const prevIds = this.collections.dmThreadIds;
           if (nextIds.length !== prevIds.length || nextIds.some((id, i) => prevIds[i] !== id)) {
             this.collections.dmThreadIds = nextIds;
@@ -624,9 +640,57 @@
           }
 
           const prevMsgs = this.getDmMessages(tid);
-          const merged = TCO.Schema?.mergeDmHistory
-            ? TCO.Schema.mergeDmHistory(prevMsgs, incomingMsgs, Boolean(preferPrepend))
-            : incomingMsgs.slice();
+          const byId = new Map();
+          for (const pm of prevMsgs) {
+            if (pm && pm.id) byId.set(pm.id, pm);
+          }
+
+          const incomingRealSelf = [];
+          for (const im of incomingMsgs) {
+            if (!im || !im.id) continue;
+            if (!String(im.id).startsWith('opt-') && im.isSelf) {
+              incomingRealSelf.push(im);
+            }
+            const existing = byId.get(im.id);
+            if (existing) {
+              const nextMedia = (im.media && im.media.length) ? im.media : (existing.media || []);
+              const nextShared = (im.sharedPosts && im.sharedPosts.length) ? im.sharedPosts : (existing.sharedPosts || []);
+              byId.set(im.id, {
+                ...existing,
+                ...im,
+                text: im.text || existing.text || '',
+                timestamp: Number(im.timestamp || 0) || Number(existing.timestamp || 0),
+                media: nextMedia,
+                sharedPosts: nextShared,
+                hasMedia: Boolean(nextMedia.length > 0 || im.hasMedia || existing.hasMedia)
+              });
+            } else {
+              byId.set(im.id, im);
+            }
+          }
+
+          if (incomingRealSelf.length) {
+            for (const [optId, optMsg] of Array.from(byId.entries())) {
+              if (!String(optId).startsWith('opt-') || !optMsg?.isSelf) continue;
+              const optText = String(optMsg.text || '').trim();
+              const optTs = Number(optMsg.timestamp || 0);
+              const matchedReal = incomingRealSelf.some((real) => {
+                const realText = String(real.text || '').trim();
+                const realTs = Number(real.timestamp || 0);
+                return optText && realText === optText && Math.abs(realTs - optTs) <= 30000;
+              });
+              if (matchedReal) {
+                byId.delete(optId);
+                delete this.entities.dmMessages[optId];
+                this._dmMsgOrder.delete(optId);
+              }
+            }
+          }
+
+          const merged = Array.from(byId.values());
+          if (merged.length > 1) {
+            merged.sort(compareDmMessages);
+          }
 
           let msgsChanged = merged.length !== prevMsgs.length;
           if (!msgsChanged) {
@@ -641,13 +705,8 @@
           const nextMsgIds = [];
           const seenMsgIds = new Set();
           for (let i = 0; i < merged.length; i++) {
-            let msg = merged[i];
-            if (!msg || !msg.id) continue;
-            if (seenMsgIds.has(msg.id)) {
-              const uniqueId = `${msg.id}#${i}`;
-              msg = { ...msg, id: uniqueId };
-              merged[i] = msg;
-            }
+            const msg = merged[i];
+            if (!msg || !msg.id || seenMsgIds.has(msg.id)) continue;
             seenMsgIds.add(msg.id);
             nextMsgIds.push(msg.id);
             if (this._dmMsgOrder.has(msg.id)) this._dmMsgOrder.delete(msg.id);
@@ -695,12 +754,14 @@
 
     getDmThreads() {
       const ids = this.collections.dmThreadIds || [];
+      let list;
       if (ids.length) {
-        return ids.map((id) => this.entities.dmThreads[id]).filter(Boolean);
+        list = ids.map((id) => this.entities.dmThreads[id]).filter(Boolean);
+      } else {
+        const vals = Object.values(this.entities.dmThreads || {});
+        list = vals.length ? vals.slice() : (this.dmThreads || []).slice();
       }
-      const vals = Object.values(this.entities.dmThreads || {});
-      if (vals.length) return vals;
-      return this.dmThreads || [];
+      return list.sort(compareDmThreads);
     }
 
     getDmMessages(threadId) {
