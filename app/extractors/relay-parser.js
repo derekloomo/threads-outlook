@@ -690,8 +690,23 @@
   }
 
   const loggedDmShapes = new Set();
-  const DM_SHAPE_LOG_MAX = 5;
-  const DM_TEXT_KEYS = new Set(['text', 'body', 'plaintext', 'plain_text', 'message', 'snippet', 'caption', 'title_text']);
+  const DM_SHAPE_LOG_MAX = 10;
+  const DM_TEXT_KEYS = new Set([
+    'text_body',
+    'xma_text_body',
+    'threads_post_share_text_body',
+    'threads_post_text_body',
+    'body_text',
+    'text',
+    'body',
+    'plaintext',
+    'plain_text',
+    'message',
+    'snippet',
+    'caption',
+    'title_text'
+  ]);
+  const DM_SKIP_TEXT_SUBTREES = new Set(['xma', 'xma_attachment', 'shared_post']);
   const DM_HTTP_URL_RE = /^https?:\/\/\S+$/i;
 
   function collectSlideContentObjects(rawContent) {
@@ -733,7 +748,7 @@
       }
       if (depth >= maxDepth) return '';
       for (const [k, v] of entries) {
-        if (k === '__typename' || !v || typeof v !== 'object') continue;
+        if (k === '__typename' || DM_SKIP_TEXT_SUBTREES.has(k) || !v || typeof v !== 'object') continue;
         const hit = walk(v, depth + 1);
         if (hit) return hit;
       }
@@ -778,6 +793,11 @@
     } else if (contentObjs.length) {
       for (const cObj of contentObjs) {
         const candidates = [
+          cObj.text_body,
+          cObj.xma_text_body,
+          cObj.threads_post_share_text_body,
+          cObj.threads_post_text_body,
+          cObj.body_text,
           cObj.text,
           cObj.body,
           cObj.plaintext,
@@ -786,6 +806,11 @@
           cObj.snippet,
           cObj.caption?.text,
           cObj.title_text,
+          cObj.text_body?.text,
+          cObj.xma_text_body?.text,
+          cObj.threads_post_share_text_body?.text,
+          cObj.threads_post_text_body?.text,
+          cObj.body_text?.text,
           cObj.text?.text,
           cObj.text?.body,
           cObj.text_with_entities?.text,
@@ -805,7 +830,7 @@
       }
     }
     if (!text) {
-      const msgCandidates = [mi?.text, mi?.snippet, mi?.body, extractDmItemText(mi)];
+      const msgCandidates = [mi?.text_body, mi?.text, mi?.snippet, mi?.body, extractDmItemText(mi)];
       for (const c of msgCandidates) {
         if (typeof c === 'string' && c.trim()) {
           text = c.trim();
@@ -834,14 +859,37 @@
     const pushSlideAttachment = (att) => {
       if (!att || typeof att !== 'object') return;
       const a = att.as_micg_interface || att;
-      const vidUrl = String(a.playable_url || a.video_url || a.video_versions?.[0]?.url || '').trim();
+      const isVideoAtt = /video/i.test(String(a.__typename || a.attachment_type || ''));
+      const vidUrl = String(
+        a.playable_url ||
+        a.video_url ||
+        a.video_versions?.[0]?.url ||
+        (isVideoAtt ? (a.attachment_cdn_url || a.attachment_cdn_fallback_url || '') : '')
+      ).trim();
+      const previewCdn = String(a.preview_cdn_url || '').trim();
       const imgUrl = String(
-        a.image_uri ||
-        a.image_url ||
-        a.preview_url ||
-        a.image_versions2?.candidates?.[0]?.url ||
-        a.uri ||
-        (!vidUrl ? (a.url || '') : '')
+        vidUrl
+          ? (
+              previewCdn ||
+              a.image_uri ||
+              a.image_url ||
+              a.preview_url ||
+              a.image_versions2?.candidates?.[0]?.url ||
+              a.uri ||
+              ''
+            )
+          : (
+              a.attachment_cdn_url ||
+              a.image_uri ||
+              a.image_url ||
+              previewCdn ||
+              a.preview_url ||
+              a.image_versions2?.candidates?.[0]?.url ||
+              a.attachment_cdn_fallback_url ||
+              a.uri ||
+              a.url ||
+              ''
+            )
       ).trim();
       if (vidUrl) {
         pushMediaItem({
@@ -853,17 +901,21 @@
           alt: String(a.accessibility_caption || '')
         });
       } else if (imgUrl && /^https?:/i.test(imgUrl)) {
-        pushMediaItem({
+        const item = {
           type: 'image',
           url: imgUrl,
           alt: String(a.accessibility_caption || '')
-        });
+        };
+        if (previewCdn && /^https?:/i.test(previewCdn)) {
+          item.thumbUrl = previewCdn;
+        }
+        pushMediaItem(item);
       }
     };
 
-    const attSources = [mi?.attachments, mi?.media];
+    const attSources = [mi?.attachments, mi?.media, mi?.images, mi?.videos];
     for (const cObj of contentObjs) {
-      attSources.push(cObj.attachments, cObj.media);
+      attSources.push(cObj.attachments, cObj.media, cObj.images, cObj.videos);
     }
     for (const src of attSources) {
       if (Array.isArray(src)) {
@@ -880,8 +932,12 @@
     const sharedPosts = [];
     const seenShared = new Set();
     const pushSharedCard = (sp) => {
-      if (!sp || !sp.url || seenShared.has(sp.url)) return;
+      if (!sp || !sp.url) return;
+      const postMatch = String(sp.url).match(/\/post\/([A-Za-z0-9_-]+)/);
+      const dedupKey = postMatch ? `post:${postMatch[1]}` : sp.url;
+      if (seenShared.has(sp.url) || seenShared.has(dedupKey)) return;
       seenShared.add(sp.url);
+      seenShared.add(dedupKey);
       sharedPosts.push(sp);
     };
     for (const sp of extractDmItemSharedPosts(mi)) pushSharedCard(sp);
@@ -889,9 +945,46 @@
       for (const sp of extractDmItemSharedPosts(cObj)) pushSharedCard(sp);
     }
 
-    const xmaSources = [mi?.xma_attachment, mi?.shared_post];
     for (const cObj of contentObjs) {
-      xmaSources.push(cObj.xma_attachment, cObj.shared_post);
+      if (typeof cObj.threads_post_json !== 'string' || !cObj.threads_post_json.trim()) continue;
+      let parsedJson = null;
+      try {
+        parsedJson = JSON.parse(cObj.threads_post_json);
+      } catch (_) {}
+      if (!parsedJson || typeof parsedJson !== 'object') continue;
+      const postObj = parsedJson.post || parsedJson.media || parsedJson;
+      if (!postObj || typeof postObj !== 'object') continue;
+      const code = String(postObj.code || parsedJson.code || '').trim();
+      const author = String(
+        postObj.user?.username ||
+        parsedJson.user?.username ||
+        cObj.xma?.header_title_text ||
+        ''
+      ).trim();
+      const rawUrl = (author && code)
+        ? `/@${author}/post/${code}`
+        : String(cObj.xma?.action_url || cObj.xma?.target_url || cObj.xma?.url || '').trim();
+      const parsedUrl = rawUrl && U?.safeParseUrl ? U.safeParseUrl(rawUrl, origin) : null;
+      const url = parsedUrl?.href || rawUrl || '';
+      if (!url) continue;
+      const postText = extractTextFromRelayPost(postObj) || String(cObj.xma?.caption_body_text || '').trim();
+      const thumb = String(
+        postObj.image_versions2?.candidates?.[0]?.url ||
+        postObj.carousel_media?.[0]?.image_versions2?.candidates?.[0]?.url ||
+        postObj.user?.profile_pic_url ||
+        ''
+      ).trim();
+      pushSharedCard(TCO.Schema.createDmSharedCard({
+        url,
+        author,
+        text: postText,
+        thumb
+      }));
+    }
+
+    const xmaSources = [mi?.xma, mi?.xma_attachment, mi?.shared_post];
+    for (const cObj of contentObjs) {
+      xmaSources.push(cObj.xma, cObj.xma_attachment, cObj.shared_post);
     }
     for (const src of xmaSources) {
       const list = Array.isArray(src) ? src : (src && typeof src === 'object' ? [src] : []);
@@ -907,8 +1000,8 @@
         pushSharedCard(TCO.Schema.createDmSharedCard({
           url,
           author,
-          text: post?.caption?.text || x?.title_text || x?.subtitle_text || x?.preview_text || '',
-          thumb: post?.image_versions2?.candidates?.[0]?.url || x?.preview_url || x?.image_uri || x?.header_icon_url || ''
+          text: post?.caption?.text || x?.caption_body_text || x?.title_text || x?.subtitle_text || x?.preview_text || x?.header_title_text || '',
+          thumb: post?.image_versions2?.candidates?.[0]?.url || x?.preview_media?.image_uri || x?.preview_url || x?.image_uri || x?.header_icon?.uri || x?.header_icon_url || ''
         }));
       }
     }
