@@ -1,3 +1,5 @@
+<img src="./assets/icon-128.png" alt="Working with Threads" width="96" height="96" />
+
 # Working with Threads
 
 **繁體中文** | [English](README.en.md)
