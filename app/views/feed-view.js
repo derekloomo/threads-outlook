@@ -776,16 +776,8 @@
       return;
     }
 
-    const order = ['today', 'yesterday', 'week', 'older'];
-    const bucketMap = new Map(order.map((b) => [b, []]));
-    for (const p of posts) {
-      const b = TCO.computeBucket(p.timestamp);
-      (bucketMap.get(b) || bucketMap.get('older')).push(p);
-    }
-    const groups = order
-      .map((b) => ({ bucket: b, items: bucketMap.get(b) }))
-      .filter((g) => g.items.length > 0);
-
+    const isApiOrderedFeed = activeKey === 'saved' || activeKey === 'liked';
+    const skipDateBuckets = isApiOrderedFeed && (!store.sortOrder || store.sortOrder === 'default');
     const selId = store.selectedId;
     const offFeed = allowLoadMore && isOffActiveFeed(store);
     const blocks = [];
@@ -802,40 +794,60 @@
       });
     }
 
-    for (const { bucket, items } of groups) {
-      blocks.push({
-        key: `grp:${bucket}`,
-        html: `<div class="tco-bucket">${TCO.Icons.get('chevDown')}<span>${tr.buckets[bucket] || bucket}</span></div>`
-      });
-      for (const p of items) {
-        const unread = !store.readIds.has(p.id);
-        const flagged = store.flaggedIds.has(p.id);
-        const subj = TCO.deriveSubject(p, store.config);
-        const prev = TCO.derivePreview(p, store.lang());
-        const ts = TCO.formatTimestamp(p.timestamp, store.lang(), p.rawTime);
+    const pushPostRow = (p) => {
+      const unread = !store.readIds.has(p.id);
+      const flagged = store.flaggedIds.has(p.id);
+      const subj = TCO.deriveSubject(p, store.config);
+      const prev = TCO.derivePreview(p, store.lang());
+      const ts = TCO.formatTimestamp(p.timestamp, store.lang(), p.rawTime);
 
-        blocks.push({
-          key: `p:${p.id}`,
-          html: `
-            <div class="tco-row ${unread ? 'unread' : ''} ${p.id === selId ? 'selected' : ''}" data-act="select-mail" data-id="${esc(p.id)}" data-post-id="${esc(p.id)}">
-              <div class="tco-row-chev">${TCO.Icons.get('chevRight')}</div>
-              <div class="tco-row-main">
-                <div class="tco-row-top">
-                  <span class="tco-row-sender">${esc(p.author.username)}</span>
-                  <span class="tco-row-badges">
-                    ${unread ? '' : `<button type="button" class="tco-row-unread-btn" data-act="toggle-unread-row" data-id="${esc(p.id)}" title="${esc(store.t().reading.markUnread)}">${TCO.Icons.get('railMail')}</button>`}
-                    ${p.hasMedia ? TCO.Icons.get('clip') : ''}${flagged ? TCO.Icons.get('flagOn') : ''}
-                  </span>
-                </div>
-                <div class="tco-row-mid">
-                  <span class="tco-row-subject">${esc(subj)}</span>
-                  <span class="tco-row-time">${esc(ts.short)}</span>
-                </div>
-                <div class="tco-row-preview">${esc(prev)}</div>
+      blocks.push({
+        key: `p:${p.id}`,
+        html: `
+          <div class="tco-row ${unread ? 'unread' : ''} ${p.id === selId ? 'selected' : ''}" data-act="select-mail" data-id="${esc(p.id)}" data-post-id="${esc(p.id)}">
+            <div class="tco-row-chev">${TCO.Icons.get('chevRight')}</div>
+            <div class="tco-row-main">
+              <div class="tco-row-top">
+                <span class="tco-row-sender">${esc(p.author.username)}</span>
+                <span class="tco-row-badges">
+                  ${unread ? '' : `<button type="button" class="tco-row-unread-btn" data-act="toggle-unread-row" data-id="${esc(p.id)}" title="${esc(store.t().reading.markUnread)}">${TCO.Icons.get('railMail')}</button>`}
+                  ${p.hasMedia ? TCO.Icons.get('clip') : ''}${flagged ? TCO.Icons.get('flagOn') : ''}
+                </span>
               </div>
+              <div class="tco-row-mid">
+                <span class="tco-row-subject">${esc(subj)}</span>
+                <span class="tco-row-time">${esc(ts.short)}</span>
+              </div>
+              <div class="tco-row-preview">${esc(prev)}</div>
             </div>
-          `
+          </div>
+        `
+      });
+    };
+
+    if (skipDateBuckets) {
+      for (const p of posts) {
+        pushPostRow(p);
+      }
+    } else {
+      const order = ['today', 'yesterday', 'week', 'older'];
+      const bucketMap = new Map(order.map((b) => [b, []]));
+      for (const p of posts) {
+        const b = TCO.computeBucket(p.timestamp);
+        (bucketMap.get(b) || bucketMap.get('older')).push(p);
+      }
+      const groups = order
+        .map((b) => ({ bucket: b, items: bucketMap.get(b) }))
+        .filter((g) => g.items.length > 0);
+
+      for (const { bucket, items } of groups) {
+        blocks.push({
+          key: `grp:${bucket}`,
+          html: `<div class="tco-bucket">${TCO.Icons.get('chevDown')}<span>${tr.buckets[bucket] || bucket}</span></div>`
         });
+        for (const p of items) {
+          pushPostRow(p);
+        }
       }
     }
 

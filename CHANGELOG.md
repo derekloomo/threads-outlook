@@ -6,6 +6,12 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.6.3] - 2026-12-17
+
+- **修復 `/saved` 空白與非收藏貼文汙染 / Fix `/saved` Empty State & Feed Contamination**：放寬 [`app/net-tap.js`](app/net-tap.js) 對 Saved query／鍵名的攔截並於 [`app/extractors/relay-parser.js`](app/extractors/relay-parser.js) 支援深度掃描與 `saved_posts`／`saved_media` 抽取；於 [`app/extractors/feed-adapter.js`](app/extractors/feed-adapter.js) 與 [`app/runtime.js`](app/runtime.js) 收緊 `saved_sjs` 過濾、禁止僅憑 pathname 盲目歸類，並在 SPA 切換或重整後自動背景補抓 `/saved`。
+- **保留 `/saved` 與 `/liked` 原生 API 順序 / Preserve Native API Order for `/saved` & `/liked`**：於 [`app/core/store.js`](app/core/store.js) 與 [`app/views/feed-view.js`](app/views/feed-view.js) 取消預設模式下的發布時間分組與舊 ID 重排，嚴格依 Threads 原生收藏／按讚順序呈現。
+- **回歸測試補齊 / Saved Classification Regression Tests**：於 [`tools/verify.mjs`](tools/verify.mjs) 補齊 `/saved` 嚴格分類與巢狀 `BarcelonaSaved`／`saved_posts` 測試。
+
 ## [1.6.2] - 2026-12-17
 
 - **修復切換媒體模糊時閱讀窗格跳回頂部 / Preserve Scroll Position on Media Blur Toggle**：修復在貼文（[`app/views/feed-view.js`](app/views/feed-view.js)）與 DM（[`app/views/dm-view.js`](app/views/dm-view.js)）閱讀窗格中，按 `Space` 或點擊顯示／隱藏媒體按鈕切換模糊時捲動條跳回頂部的問題，重繪前後與 `requestAnimationFrame` 皆保留原捲動位置並防止圖片高度塌陷與誤觸載入舊訊息。

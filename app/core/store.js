@@ -867,6 +867,7 @@
         cleanIds.push(id);
       }
 
+      const isApiOrderFeed = normKey === 'saved' || normKey === 'liked';
       let changed = false;
       if (append) {
         for (const id of cleanIds) {
@@ -877,9 +878,11 @@
           }
         }
       } else {
-        for (const existingId of existingList) {
-          if (!seenIncoming.has(existingId)) {
-            cleanIds.push(existingId);
+        if (!isApiOrderFeed) {
+          for (const existingId of existingList) {
+            if (!seenIncoming.has(existingId)) {
+              cleanIds.push(existingId);
+            }
           }
         }
         if (cleanIds.length !== existingList.length || cleanIds.some((id, i) => existingList[i] !== id)) {

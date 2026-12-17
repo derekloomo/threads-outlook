@@ -252,6 +252,9 @@
             }
             view.store.setActiveFeedKey?.(pageKind);
           }
+          if (pageKind === 'saved') {
+            TCO.FeedAdapter?.ensureSavedFeedHydrated?.({ delayMs: 600 });
+          }
           const detailId = TCO.Extractor?.getPostDetailId?.() || '';
           if (detailId) {
             TCO.FeedAdapter?.ensurePermalinkHydrated?.(detailId);
@@ -408,6 +411,8 @@
     const initialDetailId = TCO.Extractor?.getPostDetailId?.() || '';
     if (initialDetailId) {
       TCO.FeedAdapter?.ensurePermalinkHydrated?.(initialDetailId);
+    } else if (TCO.Extractor?.getPageFeedKind?.() === 'saved') {
+      TCO.FeedAdapter?.ensureSavedFeedHydrated?.({ delayMs: 350 });
     }
     scheduleSync(120);
   }

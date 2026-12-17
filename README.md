@@ -14,7 +14,7 @@
 
 ---
 
-## 功能一覽（v1.6.2）
+## 功能一覽（v1.6.3）
 
 - **標準化 JSON 動態牆與詳情直開**：透過被動攔截（`app/net-tap.js`）結合標準化 Store，支援 **為你推薦（`/`）**、**追蹤中（`/following`）**、**已讚好（`/liked`）**、**已儲存（`/saved`）**、**搜尋**、**引用貼文**與直接開啟 `/post/<post_id>` 詳情頁，並自動以 DOM 擷取作後備。
 - **免跳轉即時回覆與分頁載入**：點擊「**載入回覆**」於背景擷取同源回覆並原地展開，不切換頁面或跳動捲軸；長串文支援「**載入更多回覆**」分頁（cursor pagination）。
@@ -39,7 +39,7 @@
 
 ### 手動／開發人員安裝
 
-1. 前往 **[GitHub Releases](../../releases)** 下載最新版 `threads-outlook-v1.6.2.zip`（或直接複製儲存庫）。
+1. 前往 **[GitHub Releases](../../releases)** 下載最新版 `threads-outlook-v1.6.3.zip`（或直接複製儲存庫）。
 2. 將壓縮檔解壓縮至一個**不會刪除或移動的固定資料夾**（例如 `C:\Extensions\working-with-threads`）。
 3. 開啟 `chrome://extensions/`（Chrome）或 `edge://extensions/`（Edge），開啟「**開發人員模式**」。
 4. 點擊「**載入未封裝項目**」，選取解壓縮後的根目錄（包含 `manifest.json` 的資料夾），再於 [threads.com](https://www.threads.com/) 按 `F5` 啟用。

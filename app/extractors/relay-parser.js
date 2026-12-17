@@ -31,20 +31,62 @@
     return k;
   }
 
-  function inferFeedKey(meta = null, pathname = '') {
+  const SAVED_COLLECTION_KEY_RE = /^(saved_posts|saved_media|saved_posts_connection|saved_media_connection|xdt_api__v1__feed__saved)$/i;
+
+  function hasSavedPayloadKeys(payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    const stack = [payload];
+    const visited = new WeakSet();
+    let steps = 0;
+    const MAX_SCAN_NODES = 6000;
+
+    while (stack.length && steps < MAX_SCAN_NODES) {
+      steps++;
+      const cur = stack.pop();
+      if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
+      visited.add(cur);
+
+      if (Array.isArray(cur)) {
+        for (let i = cur.length - 1; i >= 0; i--) {
+          const item = cur[i];
+          if (typeof item === 'string') {
+            if (/BarcelonaSaved/i.test(item)) return true;
+          } else if (item && typeof item === 'object' && !visited.has(item)) {
+            stack.push(item);
+          }
+        }
+        continue;
+      }
+
+      for (const [key, val] of Object.entries(cur)) {
+        if (SAVED_COLLECTION_KEY_RE.test(key) || /BarcelonaSaved/i.test(key)) {
+          return true;
+        }
+        if (typeof val === 'string') {
+          if (/BarcelonaSaved/i.test(val)) return true;
+        } else if (val && typeof val === 'object' && !visited.has(val)) {
+          stack.push(val);
+        }
+      }
+    }
+    return false;
+  }
+
+  function inferFeedKey(meta = null, pathname = '', rawPayload = null) {
     const fname = String(meta?.friendlyName || '');
     if (/BarcelonaLikedPageViewerQuery|LikedPageViewer|Liked/i.test(fname)) return 'liked';
-    if (/Saved/i.test(fname)) return 'saved';
+    if (/BarcelonaSavedPageViewerQuery|BarcelonaSaved|SavedPageViewer|SavedPosts|saved_posts|saved_media|xdt_api__v1__feed__saved|Saved/i.test(fname)) return 'saved';
     if (/Following/i.test(fname)) return 'following';
     if (/Search/i.test(fname)) return 'search';
     if (/ForYou/i.test(fname)) return 'for_you';
     if (/Profile|UserPosts/i.test(fname)) return 'profile';
+    if (hasSavedPayloadKeys(rawPayload)) return 'saved';
 
     const rawPath = String(
       pathname || (typeof location !== 'undefined' && location.pathname) || '/'
     );
     if (/^\/liked(\/|$)/i.test(rawPath)) return 'liked';
-    if (/^\/saved(\/|$)/i.test(rawPath)) return 'saved';
+    if (/^\/saved(\/|$)/i.test(rawPath)) return 'other';
     if (/^\/following(\/|$)/i.test(rawPath)) return 'following';
     if (/^\/search(\/|$)/i.test(rawPath)) return 'search';
     if (/^\/@[^/]+\/?$/i.test(rawPath)) return 'profile';
@@ -193,7 +235,7 @@
     const source = String(meta?.source || opts.source || 'relay');
     const isPermalink = source === 'permalink_sjs' || Boolean(meta?.targetPostId || opts.targetPostId || opts.detailOnly);
     const focalPostId = targetPostId;
-    const feedKey = normalizeFeedKey(opts.feedKey || inferFeedKey(meta, opts.pathname || ''));
+    const feedKey = normalizeFeedKey(opts.feedKey || inferFeedKey(meta, opts.pathname || '', rawPayload));
     const batch = TCO.Schema.createStandardBatch(source, feedKey);
     if (!rawPayload || typeof rawPayload !== 'object') return batch;
 
@@ -277,19 +319,33 @@
 
     const extractListContainer = (arr, isEdgeList = false) => {
       for (const entry of arr) {
-        const item = isEdgeList ? (entry?.node || entry) : entry;
+        const item = (entry?.node && typeof entry.node === 'object') ? entry.node : entry;
         if (!item || typeof item !== 'object') continue;
-        if (Array.isArray(item.thread_items) && item.thread_items.length) {
-          const recs = parseThreadItems(item.thread_items);
+        const threadItems = Array.isArray(item.thread_items) && item.thread_items.length
+          ? item.thread_items
+          : (Array.isArray(item.thread?.thread_items) && item.thread.thread_items.length
+            ? item.thread.thread_items
+            : (Array.isArray(item.text_post_app_thread?.thread_items) && item.text_post_app_thread.thread_items.length
+              ? item.text_post_app_thread.thread_items
+              : null));
+        if (threadItems) {
+          const recs = parseThreadItems(threadItems);
           if (recs.length) {
             chains.push(recs);
             if (recs[0]?.id) orderedFeedIds.push(recs[0].id);
           }
         } else if (item.media && typeof item.media === 'object') {
-          const rec = recordPost(item.media);
+          const rawMedia = item.media.post && typeof item.media.post === 'object' ? item.media.post : item.media;
+          const rec = recordPost(rawMedia);
           if (rec?.id) orderedFeedIds.push(rec.id);
         } else if (item.post && typeof item.post === 'object') {
           const rec = recordPost(item.post);
+          if (rec?.id) orderedFeedIds.push(rec.id);
+        } else if (item.saved_post && typeof item.saved_post === 'object') {
+          const rec = recordPost(item.saved_post);
+          if (rec?.id) orderedFeedIds.push(rec.id);
+        } else if (item.saved_media && typeof item.saved_media === 'object') {
+          const rec = recordPost(item.saved_media);
           if (rec?.id) orderedFeedIds.push(rec.id);
         } else if (isRawPostLike(item)) {
           const rec = recordPost(item);
@@ -319,6 +375,12 @@
       }
       if (Array.isArray(cur.results) && cur.results.length) {
         extractListContainer(cur.results, false);
+      }
+      if (Array.isArray(cur.saved_posts) && cur.saved_posts.length) {
+        extractListContainer(cur.saved_posts, false);
+      }
+      if (Array.isArray(cur.saved_media) && cur.saved_media.length) {
+        extractListContainer(cur.saved_media, false);
       }
 
       if (Array.isArray(cur.thread_items) && cur.thread_items.length) {
@@ -1423,6 +1485,7 @@
 
   TCO.RelayParser = {
     inferFeedKey,
+    hasSavedPayloadKeys,
     formatApiCount,
     parseTapMessagePayloads,
     relayPostToRecord,
