@@ -6,6 +6,10 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-17
+
+- **修復正式版 DM（Beta）入口無法進入問題 / Fix Release Build DM Navigation Gate**：移除 [`app/views/shell.js`](app/views/shell.js) `navigateToFolder` 殘留的 dev-build 閘門攔截，確保 `1.6.x` 正式版可隨時點擊進入 Direct Messages（Beta）頁面；開啟 Beta 後立即拉取收件匣並同步刷新左側導覽列未讀徽章（[nav-view.js](app/views/nav-view.js)、[dm-view.js](app/views/dm-view.js)）。
+
 ## [1.6.0] - 2026-12-17
 
 - **正式開放 Direct Messages（Beta）功能 / Direct Messages (Beta) Opt-In Release**：正式版設定（Popup／檢視選單／說明視窗）開放「啟用私訊 DM（Beta）」開關（`enableBetaFeatures` 預設為 `false`），`TCO.isBetaActive()` 僅控管 DM Beta，不影響其他核心閱讀與動態功能；啟用後提供經典三欄式私訊閱讀與回覆，關閉時立即停止輪詢並清除未讀標題。
