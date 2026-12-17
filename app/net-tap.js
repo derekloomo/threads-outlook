@@ -9,7 +9,7 @@
   const MAX_BUFFER_SIZE = 30;
   const GRAPHQL_RE = /\/(?:api\/graphql|graphql\/query)(?:\/|\?|$)/i;
   const DIRECT_API_RE = /\/(?:api\/v1\/direct_v2|direct_v2)(?:\/|\?|$)/i;
-  const RELEVANT_FRIENDLY_RE = /LikeMutation|UnlikeMutation|CreateReplyMutation|ReplyMutation|Feed|Timeline|Following|Liked|BarcelonaLikedPageViewerQuery|LikedPageViewer|Saved|PostPage|Thread|Replies|Search|Profile|Direct|Inbox|Message|BarcelonaMessages|SlideMailbox|SlideThread|SlideMessage|THMessaging|THViewer|Messaging/i;
+  const RELEVANT_FRIENDLY_RE = /LikeMutation|UnlikeMutation|CreateReplyMutation|ReplyMutation|Feed|Timeline|Following|Liked|BarcelonaLikedPageViewerQuery|LikedPageViewer|BarcelonaSavedPageViewerQuery|BarcelonaSaved|SavedPageViewer|SavedPosts|saved_posts|saved_media|xdt_api__v1__feed__saved|Saved|PostPage|Thread|Replies|Search|Profile|Direct|Inbox|Message|BarcelonaMessages|SlideMailbox|SlideThread|SlideMessage|THMessaging|THViewer|Messaging/i;
   const NOISE_FRIENDLY_RE = /Logger|Logging|Telemetry|Analytics|QPL|Falco|Heartbeat|Presence|Typing|Experiment|Bootloader|WebBloks/i;
   const seenScripts = new WeakSet();
   const ringBuffer = [];
@@ -36,6 +36,12 @@
       text.includes('BarcelonaLikedPageViewerQuery') ||
       text.includes('LikedPageViewer') ||
       text.includes('Saved') ||
+      text.includes('saved_posts') ||
+      text.includes('saved_media') ||
+      text.includes('BarcelonaSaved') ||
+      text.includes('SavedPageViewer') ||
+      text.includes('SavedPosts') ||
+      text.includes('xdt_api__v1__feed__saved') ||
       text.includes('ForYou') ||
       text.includes('Timeline') ||
       text.includes('BarcelonaMessages') ||
