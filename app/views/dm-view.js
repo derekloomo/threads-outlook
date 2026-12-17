@@ -10,6 +10,8 @@
   const dmSliceStores = new WeakSet();
   let dmSliceCtx = null;
   let dmSliceFlushTimer = null;
+  let dmPinToBottomUntil = 0;
+  let dmSuppressScrollPull = false;
 
   function safeStringify(val) {
     try {
@@ -127,6 +129,8 @@
 
     if (res?.ok) {
       input.value = '';
+      dmPinToBottomUntil = Date.now() + 2600;
+      store.dmOlderWindowUntil = 0;
       const tid = store.dmActiveThreadId || store.dmChat?.threadId || TCO.DmAdapter?.getDmThreadId?.() || '';
       if (store.dmActiveThreadId) store.dmDraftByThread.delete(store.dmActiveThreadId);
 
@@ -192,7 +196,9 @@
       ctx.toast?.(tr.toasts.dmSent);
       setTimeout(() => {
         const box = ctx.root?.querySelector('#tco-dm-input');
-        if (box && document.contains(box)) box.focus();
+        if (box && document.contains(box)) {
+          try { box.focus({ preventScroll: true }); } catch (_) { box.focus(); }
+        }
       }, 180);
       setTimeout(() => TCO.Runtime?.resync?.(), 380);
       setTimeout(() => TCO.Runtime?.resync?.(), 1000);
@@ -651,6 +657,7 @@
         const prevTop = scroller ? scroller.scrollTop : 0;
         const prevH = scroller ? scroller.scrollHeight : 0;
         const prepending = Date.now() < store.dmOlderWindowUntil;
+        const pinBottom = Date.now() < dmPinToBottomUntil;
 
         let detached = false;
         if (ctx.videoMirror?.isActive?.()) {
@@ -660,6 +667,7 @@
 
         const subj = existing.querySelector('.tco-subject-text');
         if (subj) subj.textContent = rd.dmTitle(partner);
+        dmSuppressScrollPull = true;
         TCO.Dom.setHtml(existing.querySelector('.tco-dm-banner'), bannerHtml);
         TCO.Dom.setHtml(existing.querySelector('.tco-dm-list'), listMarkup);
         const sendBtn = existing.querySelector('.tco-dm-send');
@@ -669,9 +677,24 @@
 
         if (scroller) {
           const dh = scroller.scrollHeight - prevH;
-          if (prepending && dh > 0) scroller.scrollTop = prevTop + dh;
+          if (pinBottom) scroller.scrollTop = scroller.scrollHeight;
+          else if (prepending && dh > 0) scroller.scrollTop = prevTop + dh;
           else if (nearBottom && !prepending) scroller.scrollTop = scroller.scrollHeight;
           else scroller.scrollTop = prevTop;
+        }
+        const finalizeScroll = () => {
+          try {
+            if (scroller && document.contains(scroller) && (pinBottom || (nearBottom && !prepending))) {
+              scroller.scrollTop = scroller.scrollHeight;
+            }
+          } finally {
+            dmSuppressScrollPull = false;
+          }
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(finalizeScroll);
+        } else {
+          setTimeout(finalizeScroll, 0);
         }
         return;
       }
@@ -708,7 +731,13 @@
       if (scroller) {
         scroller.scrollTop = scroller.scrollHeight;
         scroller.addEventListener('scroll', () => {
-          if (scroller.scrollTop < 60 && TCO.Nav.getActiveViewId(store) === 'dm' && store.dmActiveThreadId) {
+          if (dmSuppressScrollPull || Date.now() < dmPinToBottomUntil) return;
+          if (
+            scroller.scrollHeight > scroller.clientHeight + 40 &&
+            scroller.scrollTop < 60 &&
+            TCO.Nav.getActiveViewId(store) === 'dm' &&
+            store.dmActiveThreadId
+          ) {
             pullOlderDm(ctx, true);
           }
         });
@@ -767,6 +796,8 @@
       unsendTimer = null;
       clearDmSliceFlush();
       dmAutoFetchAttempted = false;
+      dmPinToBottomUntil = 0;
+      dmSuppressScrollPull = false;
       ctx.store.dmUnsendingId = null;
       lastReadingFp = '';
       ctx.videoMirror?.stop?.();
