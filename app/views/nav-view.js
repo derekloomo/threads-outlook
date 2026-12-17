@@ -19,7 +19,6 @@
       const esc = TCO.escapeHtml;
       const tr = store.t();
       const railDict = tr.rail || {};
-      const isDev = Boolean(TCO.isDevBuild?.());
       const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
       const dmUnread = betaEnabled && typeof store.getDmUnreadCount === 'function' ? store.getDmUnreadCount() : 0;
       const dmUnreadBadge = formatDmUnreadBadge(dmUnread);

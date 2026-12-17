@@ -338,8 +338,6 @@
         return;
       }
 
-      if (desc.id === 'dm' && !isDev) return;
-
       this.leaveActiveView();
       TCO.FeedView?.cancelReadTimer?.();
       store.clearUnlockedMedia?.();
@@ -360,16 +358,26 @@
           this.renderAll();
           return;
         }
+        const needInboxFetch = (store.getDmThreads?.() || []).length === 0 && typeof TCO.DmAdapter?.fetchDmInbox === 'function';
         this._pendingNav = { targetKind: 'dm', navGen: gen, until: Date.now() + 4000 };
         if (!TCO.Extractor?.isOnMessagesPage?.()) {
-          store.dmBusy = true;
+          store.dmBusy = needInboxFetch;
           this.renderAll();
           TCO.Extractor?.navigateMessages?.();
           this.scheduleResyncs([450, 1200, 2400]);
         } else {
+          store.dmBusy = needInboxFetch;
           this._pendingNav = null;
           TCO.Runtime?.resync?.();
           this.renderAll();
+        }
+        if (needInboxFetch) {
+          Promise.resolve(TCO.DmAdapter.fetchDmInbox())
+            .catch(() => {})
+            .finally(() => {
+              store.dmBusy = false;
+              this.render(['rail', 'folders', 'list', 'reading', 'status']);
+            });
         }
         return;
       }

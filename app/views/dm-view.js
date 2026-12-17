@@ -498,7 +498,7 @@
             .catch(() => {})
             .finally(() => {
               store.dmBusy = false;
-              renderParts(ctx, ['folders', 'list', 'status']);
+              renderParts(ctx, ['rail', 'folders', 'list', 'status']);
             });
         }
         TCO.Dom.setHtml(scroll, `
