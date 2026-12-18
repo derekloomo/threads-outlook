@@ -756,7 +756,11 @@
       const fp = [
         lang, tid, partner, partnerHandle, selfLabel, canReply, revealed, store.config.hoverPeek,
         store.dmBusy, isOlderLoading, String(pageInfo?.hasMore), Boolean(pageInfo?.exhausted), store.dmUnsendingId || '',
-        msgs.map((m) => `${m.id}:${m.isSelf}:${m.text.length}:${m.media.length}:${m.sharedPosts.length}:${m.isUnavailable ? 1 : 0}`).join('|')
+        msgs.map((m) => {
+          const replyKey = m.replyTo ? `${m.replyTo.id || ''}:${(m.replyTo.text || '').length}` : '';
+          const reactKey = (m.reactions || []).map((r) => `${r.emoji}${r.count}${r.viewerReacted ? '*' : ''}`).join(',');
+          return `${m.id}:${m.isSelf}:${m.text.length}:${m.media.length}:${m.sharedPosts.length}:${m.isUnavailable ? 1 : 0}:${replyKey}:${reactKey}`;
+        }).join('|')
       ].join('§');
       const existing = pane.querySelector('.tco-dm-view');
       if (lastReadingFp === fp && existing && existing.dataset.tid === tid) return;
@@ -807,6 +811,29 @@
             ? `<div class="tco-dm-unavailable">${TCO.Icons?.get?.('info') || ''}<span>${esc(m.text || 'This message is unavailable.')}</span></div>`
             : (m.text ? `<div class="tco-dm-text">${TCO.linkify(m.text)}</div>` : '');
 
+          let replyRefHtml = '';
+          if (m.replyTo) {
+            const replySender = m.replyTo.isSelf ? selfLabel : (m.replyTo.senderName || partner);
+            const replySnippet = m.replyTo.text || (m.replyTo.hasMedia ? '[Media]' : '');
+            replyRefHtml = `
+              <button type="button" class="tco-dm-reply-ref" data-act="dm-jump-msg" data-mid="${esc(m.replyTo.id || '')}">
+                <span class="tco-dm-reply-ref-head">${TCO.Icons?.get?.('reply') || '↩'}<span>${esc(replySender)}</span></span>
+                <span class="tco-dm-reply-ref-text">${esc(replySnippet)}</span>
+              </button>
+            `;
+          }
+
+          let reactionsHtml = '';
+          if (Array.isArray(m.reactions) && m.reactions.length) {
+            const pills = m.reactions.map((r) => `
+              <span class="tco-dm-reaction-pill${r.viewerReacted ? ' is-self' : ''}" title="${esc((r.senderNames || []).join(', '))}">
+                <span class="tco-dm-reaction-emoji">${esc(r.emoji)}</span>
+                ${r.count > 1 ? `<span class="tco-dm-reaction-count">${r.count}</span>` : ''}
+              </span>
+            `).join('');
+            reactionsHtml = `<div class="tco-dm-reactions">${pills}</div>`;
+          }
+
           return {
             key: `msg:${m.id}`,
             html: `
@@ -815,9 +842,11 @@
                   <span class="tco-dm-sender">${esc(who)}</span>
                   ${unsendHtml}
                 </div>
+                ${replyRefHtml}
                 ${bodyHtml}
                 ${mediaMarkup}
                 ${shared}
+                ${reactionsHtml}
               </div>
             `
           };
@@ -1062,6 +1091,26 @@
     actions: {
       'dm-open'(ctx, el) {
         openDmThread(ctx, el.dataset.tid);
+      },
+
+      'dm-jump-msg'(ctx, el) {
+        const mid = el.dataset.mid;
+        if (!mid) return;
+        const scroller = ctx.root?.querySelector('.tco-dm-scroll');
+        if (!scroller) return;
+        const target = Array.from(scroller.querySelectorAll('.tco-dm-msg[data-mid]')).find((n) => n.dataset?.mid === mid);
+        if (!target) return;
+        try {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } catch (_) {
+          try { target.scrollIntoView(); } catch (__) {}
+        }
+        clearTimeout(target.__tcoHighlightTimer);
+        target.classList.add('is-highlight');
+        target.__tcoHighlightTimer = setTimeout(() => {
+          target.classList.remove('is-highlight');
+          target.__tcoHighlightTimer = null;
+        }, 1400);
       },
 
       'select-dm'(ctx, el) {

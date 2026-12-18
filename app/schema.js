@@ -241,6 +241,39 @@
     };
   }
 
+  function normalizeDmReplyRef(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const id = asStr(raw.id).trim();
+    const senderName = asStr(raw.senderName).trim();
+    const text = asStr(raw.text);
+    const hasMedia = Boolean(raw.hasMedia);
+    if (!id && !senderName && !text && !hasMedia) return null;
+    return {
+      id,
+      senderName,
+      isSelf: Boolean(raw.isSelf),
+      text,
+      hasMedia
+    };
+  }
+
+  function normalizeDmReactions(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    for (const r of raw) {
+      if (!r || typeof r !== 'object') continue;
+      const emoji = asStr(r.emoji).trim();
+      if (!emoji) continue;
+      out.push({
+        emoji,
+        count: Math.max(1, Math.floor(asFiniteNum(r.count, 1))),
+        senderNames: Array.isArray(r.senderNames) ? r.senderNames.map((n) => asStr(n).trim()).filter(Boolean) : [],
+        viewerReacted: Boolean(r.viewerReacted)
+      });
+    }
+    return out;
+  }
+
   function createDmMessage(input) {
     const src = input && typeof input === 'object' ? input : {};
     const media = (Array.isArray(src.media) ? src.media : []).map(normalizeMediaItem).filter(Boolean);
@@ -256,7 +289,9 @@
       media,
       sharedPosts,
       hasMedia: media.length > 0 || Boolean(src.hasMedia),
-      isUnavailable: Boolean(src.isUnavailable)
+      isUnavailable: Boolean(src.isUnavailable),
+      replyTo: normalizeDmReplyRef(src.replyTo),
+      reactions: normalizeDmReactions(src.reactions)
     };
   }
 
@@ -308,13 +343,19 @@
   }
 
   function dmMessageSignature(msg) {
+    const replySig = msg.replyTo ? `${msg.replyTo.id || ''}:${msg.replyTo.text || ''}` : '';
+    const reactSig = (Array.isArray(msg.reactions) ? msg.reactions : [])
+      .map((r) => `${r.emoji || ''}:${r.count || 1}:${r.viewerReacted ? '1' : '0'}`)
+      .join(',');
     return [
       msg.kind,
       msg.isSelf ? '1' : '0',
       msg.isUnavailable ? '1' : '0',
       msg.text || '',
       (msg.media || []).map((m) => m.url || m.poster || '').join(','),
-      (msg.sharedPosts || []).map((s) => s.url).join(',')
+      (msg.sharedPosts || []).map((s) => s.url).join(','),
+      replySig,
+      reactSig
     ].join('\x1f');
   }
 
@@ -431,6 +472,8 @@
     createDmThread,
     createDmThreadRecord: createDmThread,
     createDmSharedCard,
+    normalizeDmReplyRef,
+    normalizeDmReactions,
     createDmMessage,
     createDmMessageRecord: createDmMessage,
     hasPostChanged,

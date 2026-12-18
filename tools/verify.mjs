@@ -2649,6 +2649,130 @@ function runOfflineFixtureTests(tco, errors) {
     `27c expected GraphQL toggleRepost dispatch, got fetchCalls=${repFetchCalls} domClicks=${repDomClicks} url=${repLastFetchUrl} body=${repLastFetchBody}`
   );
 
+  // 28. Phase 2-A: Slide DM replied_to_message & reactions parsing, schema & signature
+  casesRun++;
+  const metaPayload28 = {
+    data: {
+      get_slide_mailbox_for_iris_subscription: { id: 'viewer_fb_28' },
+      thread: {
+        __typename: 'SlideThread',
+        id: 'tid_28',
+        as_micg_interface: {
+          __isTHMessagingViewerThread: 'THViewer1To1Thread',
+          id: 'tid_28',
+          participants: {
+            nodes: [
+              { as_micg_interface: { __typename: 'THMessagingUser', id: 'viewer_fb_28', name: 'Me', username: 'me_user' } },
+              { as_micg_interface: { __typename: 'THMessagingUser', id: 'partner_fb_28', name: 'Alice Chan', username: 'alice_c' } }
+            ]
+          },
+          messages: {
+            edges: [
+              {
+                node: {
+                  __typename: 'SlideMessage',
+                  message_id: 'm28_orig',
+                  timestamp_ms: 1730001000000,
+                  sender_fbid: 'partner_fb_28',
+                  content: { __typename: 'THMessageTextContent', text_body: 'Original quoted message' }
+                }
+              },
+              {
+                node: {
+                  __typename: 'SlideMessage',
+                  as_micg_interface: {
+                    message_id: 'm28_reply',
+                    timestamp_ms: 1730002000000,
+                    sender_fbid: 'viewer_fb_28',
+                    is_sent_by_viewer: true,
+                    content: { __typename: 'THMessageTextContent', text_body: 'Replying to you!' },
+                    replied_to_message: {
+                      __typename: 'SlideMessage',
+                      as_micg_interface: {
+                        message_id: 'm28_orig',
+                        sender_fbid: 'partner_fb_28',
+                        content: { __typename: 'THMessageTextContent', text_body: 'Original quoted message' }
+                      }
+                    },
+                    reactions: {
+                      edges: [
+                        { node: { as_micg_interface: { reaction: '❤️', sender_fbid: 'partner_fb_28' } } },
+                        { node: { reaction: '❤️', sender_fbid: 'viewer_fb_28', is_viewer: true } },
+                        { node: { emoji: '😂', sender_fbid: 'partner_fb_28' } }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  };
+
+  const b28 = tco.RelayParser.normalizeDmPayload(
+    metaPayload28,
+    { friendlyName: 'BarcelonaMessageListContainerQuery', variables: { id: 'tid_28' } },
+    { targetThreadId: 'tid_28' }
+  );
+  const m28Reply = b28.entities.dmMessages?.m28_reply;
+  assert(
+    m28Reply?.replyTo?.id === 'm28_orig' &&
+    m28Reply?.replyTo?.senderName === 'Alice Chan' &&
+    m28Reply?.replyTo?.isSelf === false &&
+    m28Reply?.replyTo?.text === 'Original quoted message',
+    `28a expected replyTo parsed cleanly, got ${JSON.stringify(m28Reply?.replyTo)}`
+  );
+  const rHeart = m28Reply?.reactions?.find((r) => r.emoji === '❤️');
+  const rLaugh = m28Reply?.reactions?.find((r) => r.emoji === '😂');
+  assert(
+    m28Reply?.reactions?.length === 2 &&
+    rHeart?.count === 2 &&
+    rHeart?.viewerReacted === true &&
+    Array.isArray(rHeart?.senderNames) &&
+    rHeart.senderNames.includes('Alice Chan') &&
+    rLaugh?.count === 1 &&
+    rLaugh?.viewerReacted === false,
+    `28a expected aggregated reactions, got ${JSON.stringify(m28Reply?.reactions)}`
+  );
+
+  const m28SchemaBase = tco.Schema.createDmMessageRecord({
+    id: 'm28_s',
+    text: 'hi',
+    replyTo: { id: 'm28_orig', senderName: 'Alice Chan', isSelf: false, text: 'Original quoted message', hasMedia: false },
+    reactions: [
+      { emoji: '❤️', count: 2, senderNames: ['Alice Chan', 'Me'], viewerReacted: true },
+      { emoji: '   ', count: 1 }
+    ]
+  });
+  const m28SchemaReactChanged = tco.Schema.createDmMessageRecord({
+    id: 'm28_s',
+    text: 'hi',
+    replyTo: { id: 'm28_orig', senderName: 'Alice Chan', isSelf: false, text: 'Original quoted message', hasMedia: false },
+    reactions: [
+      { emoji: '❤️', count: 1, senderNames: ['Alice Chan'], viewerReacted: false }
+    ]
+  });
+  const m28SchemaReplyChanged = tco.Schema.createDmMessageRecord({
+    id: 'm28_s',
+    text: 'hi',
+    replyTo: { id: 'm28_other', senderName: 'Alice Chan', isSelf: false, text: 'Different quoted text', hasMedia: false },
+    reactions: [
+      { emoji: '❤️', count: 2, senderNames: ['Alice Chan', 'Me'], viewerReacted: true }
+    ]
+  });
+  assert(
+    m28SchemaBase.reactions.length === 1 &&
+    m28SchemaBase.replyTo?.id === 'm28_orig',
+    `28b expected Schema to normalize replyTo & filter empty emoji, got ${JSON.stringify(m28SchemaBase)}`
+  );
+  assert(
+    tco.Schema.dmMessageSignature(m28SchemaBase) !== tco.Schema.dmMessageSignature(m28SchemaReactChanged) &&
+    tco.Schema.dmMessageSignature(m28SchemaBase) !== tco.Schema.dmMessageSignature(m28SchemaReplyChanged),
+    '28b expected dmMessageSignature to reflect replyTo and reactions changes'
+  );
+
   return casesRun;
 }
 
