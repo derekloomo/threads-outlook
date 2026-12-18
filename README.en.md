@@ -14,12 +14,12 @@
 
 ---
 
-## Features (v1.6.3)
+## Features (v1.7.0)
 
-- **Normalized JSON Feed & Direct Permalinks**: Passive payload interception (`app/net-tap.js`) backed by a normalized Store supports **For You (`/`), Following (`/following`), Liked (`/liked`), Saved (`/saved`), Search, Quoted Posts**, and direct `/post/<post_id>` permalinks, with DOM scraping kept as fallback.
-- **Zero-Jump Background Replies & Cursor Pagination**: Clicking **Load replies** fetches and expands nested replies in place without page navigation or scroll jumps, with **Load more replies** cursor pagination for long threads.
-- **Reliable Likes & Safe Interactions**: Sends Likes with preserved numeric `pk` (`media_id`), automatic rollback on mutation errors, guest sign-in dialog prevention, and background focus-trap guards.
-- **Direct Messages (Beta) Opt-In Workspace**: Disabled by default; enable **Enable Direct Messages (Beta)** in Settings to parse text, image/video attachments, and shared-post cards into the classic three-pane inbox with quick reply, background tiered unread polling, left-nav unread badges (`1–9` / `9+`), and tab title indicators. When disabled, visiting `/messages` suspends the overlay cleanly for native Threads DM.
+- **Normalized JSON Feed & Direct Permalinks**: Passive payload interception (`app/net-tap.js`) backed by a normalized Store supports **For You (`/`), Following (`/following`), Liked (`/liked`), Saved (`/saved`)** (preserving native save/like ordering), **Search, Quoted Posts**, and direct `/post/<post_id>/<slug>` permalinks (including encoded CJK slugs and `/media`), with DOM scraping kept as fallback.
+- **Original Post Context & In-Pane Navigation**: Displays reposted sources, ancestor thread chains with vertical connectors, and quoted cards—click any original post to view it in place with a **Back to previous post** history bar.
+- **Zero-Jump Replies & Safe Background Actions**: Background-first **Load replies** expansion and **Load more replies** pagination; Like and Repost run background-first optimistic updates with automatic failure rollback, guest sign-in protection, and background focus-trap guards.
+- **Direct Messages (Beta) Opt-In Workspace**: Disabled by default; enable **Enable Direct Messages (Beta)** in Settings to unlock the classic three-pane DM workspace with reply-to quote jump highlighting, reaction pills, GIFs/animated stickers, image/video attachments, shared-post cards, styled unavailable cards, scroll-top auto-load older pagination with anti-jump scroll locking, quick reply, tiered background polling, left-nav unread badges (`1–9` / `9+`), and tab title indicators. When disabled, visiting `/messages` suspends the overlay cleanly for native Threads DM.
 - **Seamless Native Composer Handoff**: Clicking **New email** or pressing `N` switches directly to Threads' native composer.
 - **Classic Mail Disguise & Privacy Controls**:
   - **Style B Branding & Tab Disguise**: Blue mail envelope × `@` icon alongside `disguiseTab` neutral mail tab title and favicon masking.
@@ -39,7 +39,7 @@
 
 ### Manual / Developer Installation
 
-1. Download the latest `threads-outlook-v1.6.3.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
+1. Download the latest `threads-outlook-v1.7.0.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
 2. Unzip the archive into a **permanent folder that you will not move or delete** (e.g., `C:\Extensions\working-with-threads`).
 3. Open `chrome://extensions/` (Chrome) or `edge://extensions/` (Edge) and enable **Developer mode**.
 4. Click **Load unpacked**, select the unzipped root folder (the folder containing `manifest.json`), and refresh [threads.com](https://www.threads.com/) (`F5`).

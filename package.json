@@ -1,7 +1,7 @@
 {
   "name": "threads-outlook",
   "version": "1.7.0",
-  "description": "Transforms Threads into a Classic Microsoft 365 Desktop Outlook (Win11 Fluent Light) workspace with Direct Messages and bilingual UI.",
+  "description": "Transforms Threads into a Classic Mail desktop reading workspace with Direct Messages (Beta) and bilingual UI.",
   "private": false,
   "license": "MIT",
   "type": "module",
