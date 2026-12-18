@@ -254,6 +254,8 @@
 
   const DM_QUERY_FRIENDLY_RE = /Slide.*Message|THMessaging.*Message|BarcelonaMessages|Direct.*Message|Thread.*Message|Message.*Pagination|MessageList/i;
   const DM_QUERY_BLACKLIST_RE = /ThreadList|Inbox|Mailbox|Folder|ThreadsByFolder|Pending|Request|Search/i;
+  const DM_SEND_MUTATION_RE = /Send|Reply|Reaction|Unsend|Direct.*Mutation|Slide.*Mutation|THMessaging.*Mutation/i;
+  const loggedDmSendShapes = new Set();
   const DM_THREAD_ID_KEYS = ['thread_id', 'threadId', 'threadID', 'thread_fbid', 'threadFbid', 'slide_thread_id', 'id'];
   const DM_CURSOR_KEYS = [
     'before',
@@ -533,6 +535,22 @@
     if (
       TCO.isDevBuild?.() &&
       friendlyName &&
+      DM_SEND_MUTATION_RE.test(friendlyName)
+    ) {
+      const shapeKey = `${friendlyName}:${docId || ''}`;
+      if (!loggedDmSendShapes.has(shapeKey) && loggedDmSendShapes.size < 10) {
+        loggedDmSendShapes.add(shapeKey);
+        console.debug('[TCO-DM-SEND-SHAPE]', {
+          friendlyName,
+          docId: docId || null,
+          varKeys
+        });
+      }
+    }
+
+    if (
+      TCO.isDevBuild?.() &&
+      friendlyName &&
       (DM_QUERY_FRIENDLY_RE.test(friendlyName) || DM_QUERY_BLACKLIST_RE.test(friendlyName) || hasThreadsByFolder || hasMessages)
     ) {
       console.debug('[TCO-DM-PAGE]', {
@@ -637,7 +655,7 @@
         partnerName: matched?.name || matched?.partnerUsername || 'Direct Message',
         partnerUsername: matched?.partnerUsername || '',
         messages: msgs,
-        canReply: Boolean(findDmInput())
+        canReply: Boolean(activeThreadId && findDmInput())
       };
     }
 
@@ -1228,12 +1246,184 @@
 
   let sendLocked = false;
 
-  function sendDm(text) {
-    const clean = String(text || '').trim();
-    if (!clean) return { ok: false, reason: 'empty' };
-    if (sendLocked) return { ok: false, reason: 'busy' };
+  function findNativeMsgRow(msgId, fallbackText = '') {
+    let row = dmRowIndex.get(msgId);
+    if (!row || !document.contains(row)) {
+      const grid = activeDmGrid();
+      const tid = getDmThreadId();
+      const targetMsg = tid ? (TCO.Store?.getDmMessages?.(tid) || []).find((m) => m.id === msgId) : null;
+      const needle = String(fallbackText || targetMsg?.text || '').trim();
+      if (grid && needle) {
+        const host = grid.firstElementChild || grid;
+        row = Array.from(host.children).find((el) => (el.innerText || el.textContent || '').includes(needle)) || null;
+        if (row) dmRowIndex.set(msgId, row);
+      }
+    }
+    return row && document.contains(row) ? row : null;
+  }
+
+  async function armNativeReply(msgId, fallbackText = '') {
+    const row = findNativeMsgRow(msgId, fallbackText);
+    if (!row) return { ok: false, reason: 'no-reply-target' };
+
+    const REPLY_BTN_RE = /^(Reply|Reply to|回覆|回复)$/i;
+    const MORE_BTN_RE = /^(More|More options|更多|更多選項)$/i;
+    const CANCEL_REPLY_RE = /^(Cancel reply|Remove reply|Close|取消回覆|取消回复|移除回覆|關閉|关闭)$/i;
+
+    const closeAnyMenu = () => {
+      try {
+        document.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Escape',
+          code: 'Escape',
+          keyCode: 27,
+          which: 27,
+          bubbles: true,
+          cancelable: true
+        }));
+      } catch (_) {}
+    };
+
+    const hasCancelReplyControl = () => {
+      const box = findDmInput();
+      if (!box) return false;
+      let cur = box.parentElement;
+      for (let depth = 0; depth < 6 && cur && !isForeign(cur); depth++) {
+        const btns = cur.querySelectorAll('button, [role="button"]');
+        for (const b of btns) {
+          if (isForeign(b) || b.closest('[hidden]')) continue;
+          const lbl = controlLabel(b);
+          const txt = (b.innerText || b.textContent || '').trim().replace(/\s+/g, ' ');
+          if (CANCEL_REPLY_RE.test(lbl) || CANCEL_REPLY_RE.test(txt)) {
+            return true;
+          }
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+
+    try {
+      row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    } catch (_) {}
+    await new Promise((r) => setTimeout(r, 40));
+
+    let replyBtn = Array.from(row.querySelectorAll('button, [role="button"]')).find((b) => {
+      if (isForeign(b) || b.closest('[hidden]')) return false;
+      const lbl = controlLabel(b);
+      const txt = (b.innerText || b.textContent || '').trim().replace(/\s+/g, ' ');
+      return REPLY_BTN_RE.test(lbl) || REPLY_BTN_RE.test(txt);
+    }) || null;
+
+    let clickedReply = false;
+    if (replyBtn) {
+      try {
+        replyBtn.click();
+        clickedReply = true;
+      } catch (_) {}
+    } else {
+      const moreBtn = Array.from(row.querySelectorAll('button, [role="button"]'))
+        .find((b) => !isForeign(b) && !b.closest('[hidden]') && MORE_BTN_RE.test(controlLabel(b))) || null;
+      if (moreBtn) {
+        try {
+          moreBtn.click();
+          await new Promise((r) => setTimeout(r, 80));
+          const menuReply = Array.from(document.querySelectorAll('[role="menuitem"], button, [role="button"]')).find((el) => {
+            if (isForeign(el) || el.closest('[hidden]') || row.contains(el)) return false;
+            const r = el.getBoundingClientRect();
+            if (!r.width || !r.height) return false;
+            const lbl = controlLabel(el);
+            const txt = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+            return REPLY_BTN_RE.test(lbl) || REPLY_BTN_RE.test(txt);
+          }) || null;
+          if (menuReply) {
+            menuReply.click();
+            clickedReply = true;
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (!clickedReply) {
+      closeAnyMenu();
+      return { ok: false, reason: 'no-reply-target' };
+    }
+
+    const started = Date.now();
+    while (Date.now() - started < 700) {
+      if (hasCancelReplyControl()) return { ok: true };
+      await new Promise((r) => setTimeout(r, 70));
+    }
+
+    closeAnyMenu();
+    return { ok: false, reason: 'no-reply-target' };
+  }
+
+  async function attachFilesToNativeDm(files) {
+    const validFiles = Array.isArray(files)
+      ? files.filter((f) => f && (typeof f.type !== 'string' || !f.type || /^image\//i.test(f.type)))
+      : [];
+    if (!validFiles.length) return { ok: false, reason: 'no-file-input' };
+
+    let dt;
+    try {
+      dt = new DataTransfer();
+      for (const f of validFiles) dt.items.add(f);
+    } catch (_) {
+      return { ok: false, reason: 'no-file-input' };
+    }
+
     const box = findDmInput();
-    if (!box) return { ok: false, reason: 'no-input' };
+    const pickFileInput = (scope) => {
+      if (!scope || isForeign(scope)) return null;
+      const inputs = Array.from(scope.querySelectorAll('input[type="file"]')).filter((el) => !isForeign(el));
+      if (!inputs.length) return null;
+      return inputs.find((el) => /image/i.test(el.getAttribute('accept') || '')) || inputs[0];
+    };
+
+    let fileInput = null;
+    if (box) {
+      let cur = box.parentElement;
+      for (let depth = 0; depth < 6 && cur && cur !== document.body && !isForeign(cur); depth++) {
+        fileInput = pickFileInput(cur);
+        if (fileInput) break;
+        cur = cur.parentElement;
+      }
+    }
+    if (!fileInput) {
+      const mainScope = document.querySelector('[role="main"]');
+      if (mainScope && !isForeign(mainScope)) {
+        fileInput = pickFileInput(mainScope);
+      }
+    }
+
+    let triggered = false;
+    if (fileInput) {
+      try {
+        fileInput.files = dt.files;
+        fileInput.dispatchEvent(new Event('input', { bubbles: true }));
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        triggered = true;
+      } catch (_) {}
+    }
+
+    if (!triggered && box) {
+      try {
+        try { box.focus({ preventScroll: true }); } catch (_) { box.focus(); }
+        box.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+        triggered = true;
+      } catch (_) {}
+    }
+
+    if (!triggered) return { ok: false, reason: 'no-file-input' };
+
+    await new Promise((r) => setTimeout(r, 350));
+    return { ok: true };
+  }
+
+  function insertAndSubmitDmBox(box, cleanText, opts = {}) {
+    const allowEmpty = Boolean(opts?.allowEmpty);
+    const timeoutMs = Number(opts?.timeoutMs) > 0 ? Number(opts.timeoutMs) : 450;
+    const clean = String(cleanText || '').trim();
 
     sendLocked = true;
     let released = false;
@@ -1247,7 +1437,7 @@
       }
       sendLocked = false;
     };
-    lockTimer = setTimeout(unlock, 450);
+    lockTimer = setTimeout(unlock, timeoutMs);
 
     let scheduled = false;
     try {
@@ -1256,20 +1446,23 @@
         try {
           if (!document.contains(box)) return;
           try { box.focus({ preventScroll: true }); } catch (_) { box.focus(); }
-          const sel = window.getSelection();
-          if (sel) {
-            const range = document.createRange();
-            range.selectNodeContents(box);
-            sel.removeAllRanges();
-            sel.addRange(range);
-          }
+          if (clean) {
+            const sel = window.getSelection();
+            if (sel) {
+              const range = document.createRange();
+              range.selectNodeContents(box);
+              sel.removeAllRanges();
+              sel.addRange(range);
+            }
 
-          try { document.execCommand('insertText', false, clean); } catch (_) {}
+            try { document.execCommand('insertText', false, clean); } catch (_) {}
+          }
 
           const submit = () => {
             let blurScheduled = false;
             try {
-              if (!document.contains(box) || !(box.textContent || '').trim()) return;
+              if (!document.contains(box)) return;
+              if (!allowEmpty && !(box.textContent || '').trim()) return;
               const br = box.getBoundingClientRect();
               const sendBtn = Array.from(document.querySelectorAll('button, [role="button"]'))
                 .filter((b) => !isForeign(b) && !b.closest('[hidden]'))
@@ -1312,30 +1505,35 @@
             }
           };
 
-          // Wait for Lexical async DOM reconciliation before checking fallback paste.
-          setTimeout(() => {
-            let pasteHandedOff = false;
-            try {
-              if (!document.contains(box)) return;
-              if (!(box.textContent || '').trim()) {
-                try {
-                  const dt = new DataTransfer();
-                  dt.setData('text/plain', clean);
-                  box.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
-                } catch (_) {}
-                setTimeout(submit, 60);
-                pasteHandedOff = true;
-              } else {
-                pasteHandedOff = true;
-                submit();
+          if (!clean && allowEmpty) {
+            handedOff = true;
+            submit();
+          } else {
+            // Wait for Lexical async DOM reconciliation before checking fallback paste.
+            setTimeout(() => {
+              let pasteHandedOff = false;
+              try {
+                if (!document.contains(box)) return;
+                if (clean && !(box.textContent || '').trim()) {
+                  try {
+                    const dt = new DataTransfer();
+                    dt.setData('text/plain', clean);
+                    box.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+                  } catch (_) {}
+                  setTimeout(submit, 60);
+                  pasteHandedOff = true;
+                } else {
+                  pasteHandedOff = true;
+                  submit();
+                }
+              } catch (err) {
+                console.warn('[TCO] sendDm error:', err);
+              } finally {
+                if (!pasteHandedOff) unlock();
               }
-            } catch (err) {
-              console.warn('[TCO] sendDm error:', err);
-            } finally {
-              if (!pasteHandedOff) unlock();
-            }
-          }, 55);
-          handedOff = true;
+            }, 55);
+            handedOff = true;
+          }
         } catch (err) {
           console.warn('[TCO] sendDm error:', err);
         } finally {
@@ -1353,20 +1551,54 @@
     }
   }
 
-  function unsendDm(msgId) {
-    let row = dmRowIndex.get(msgId);
-    if (!row || !document.contains(row)) {
-      const grid = activeDmGrid();
-      const tid = getDmThreadId();
-      const targetMsg = tid ? (TCO.Store?.getDmMessages?.(tid) || []).find((m) => m.id === msgId) : null;
-      const needle = targetMsg?.text?.trim();
-      if (grid && needle) {
-        const host = grid.firstElementChild || grid;
-        row = Array.from(host.children).find((el) => (el.innerText || el.textContent || '').includes(needle)) || null;
-        if (row) dmRowIndex.set(msgId, row);
+  function sendDm(text, opts = {}) {
+    const clean = String(text || '').trim();
+    if (!clean) return { ok: false, reason: 'empty' };
+    if (opts && opts.threadId && isOnMessagesPage() && getDmThreadId() && getDmThreadId() !== String(opts.threadId)) {
+      return { ok: false, reason: 'wrong_thread' };
+    }
+    if (sendLocked) return { ok: false, reason: 'busy' };
+    const box = findDmInput();
+    if (!box) return { ok: false, reason: 'no-input' };
+    return insertAndSubmitDmBox(box, clean, { allowEmpty: false, timeoutMs: 450 });
+  }
+
+  async function sendDmMessage({ threadId, text = '', replyToId = '', replyToText = '', files = [] } = {}) {
+    const clean = String(text || '').trim();
+    const validFiles = Array.isArray(files) ? files.filter(Boolean) : [];
+    if (!clean && !validFiles.length) return { ok: false, reason: 'empty' };
+    if (sendLocked) return { ok: false, reason: 'busy' };
+
+    const targetTid = threadId ? String(threadId).trim() : '';
+    if (targetTid && getDmThreadId() !== targetTid) {
+      await ensureNativeDmThread(targetTid);
+      if (getDmThreadId() !== targetTid) {
+        return { ok: false, reason: 'wrong_thread' };
       }
     }
-    if (!row || !document.contains(row)) return Promise.resolve({ ok: false, reason: 'detached' });
+
+    const box = findDmInput();
+    if (!box) return { ok: false, reason: 'no-input' };
+
+    if (replyToId) {
+      const armed = await armNativeReply(replyToId, replyToText);
+      if (!armed?.ok) return { ok: false, reason: 'no-reply-target' };
+    }
+
+    if (validFiles.length) {
+      const attached = await attachFilesToNativeDm(validFiles);
+      if (!attached?.ok) return attached;
+    }
+
+    return insertAndSubmitDmBox(box, clean, {
+      allowEmpty: validFiles.length > 0,
+      timeoutMs: 2500
+    });
+  }
+
+  function unsendDm(msgId) {
+    const row = findNativeMsgRow(msgId);
+    if (!row) return Promise.resolve({ ok: false, reason: 'detached' });
 
     const moreBtn = Array.from(row.querySelectorAll('button, [role="button"]'))
       .find((b) => /^(More|More options|更多|更多選項)$/i.test(controlLabel(b)));
@@ -1583,6 +1815,7 @@
     loadOlderDm,
     scrollDmLatest,
     sendDm,
+    sendDmMessage,
     unsendDm,
     startDmPolling,
     stopDmPolling,

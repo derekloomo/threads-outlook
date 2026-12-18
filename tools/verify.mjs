@@ -2773,6 +2773,114 @@ function runOfflineFixtureTests(tco, errors) {
     '28b expected dmMessageSignature to reflect replyTo and reactions changes'
   );
 
+  // 29. Phase 2-B: DM wrong_thread guard, empty send compatibility, and audio attachment parsing
+  casesRun++;
+  const dm2bSandbox = {
+    console,
+    URL,
+    URLSearchParams,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    RegExp,
+    JSON,
+    Promise,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Error,
+    TypeError,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/messages/t/t1/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/messages/t/t1/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-verify' },
+    document: {
+      querySelector() { return null; },
+      querySelectorAll() { return []; }
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {}
+  };
+  dm2bSandbox.window = dm2bSandbox;
+  dm2bSandbox.self = dm2bSandbox;
+  dm2bSandbox.globalThis = dm2bSandbox;
+  const dm2bCtx = vm.createContext(dm2bSandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/dm-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, dm2bCtx, { filename: rel });
+  }
+  const dm2bAdapter = dm2bCtx.window.TCO.DmAdapter;
+  const wrongThreadRes = dm2bAdapter.sendDm('hi', { threadId: 't2' });
+  assert(
+    wrongThreadRes && wrongThreadRes.ok === false && wrongThreadRes.reason === 'wrong_thread',
+    `29a expected wrong_thread when sending to t2 while on /messages/t/t1, got ${JSON.stringify(wrongThreadRes)}`
+  );
+  const emptySendRes = dm2bAdapter.sendDm('');
+  assert(
+    emptySendRes && emptySendRes.ok === false && emptySendRes.reason === 'empty',
+    `29b expected empty reason for sendDm(''), got ${JSON.stringify(emptySendRes)}`
+  );
+
+  const audioDmPayload = {
+    data: {
+      thread: {
+        __typename: 'SlideThread',
+        id: 't1',
+        as_micg_interface: {
+          __isTHMessagingViewerThread: 'THViewer1To1Thread',
+          id: 't1',
+          messages: {
+            edges: [
+              {
+                node: {
+                  __typename: 'SlideMessage',
+                  as_micg_interface: {
+                    message_id: 'm29_audio',
+                    timestamp_ms: 1730003000000,
+                    sender_fbid: 'partner_fb_29',
+                    content: {
+                      __typename: 'THMessageMediaContent',
+                      attachments: [
+                        {
+                          attachment_type: 'audio',
+                          audio_url: 'https://cdn.example.com/voice-clip.mp4'
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  };
+  const audioDmBatch = tco.RelayParser.normalizeDmPayload(audioDmPayload, null, { activeThreadId: 't1' });
+  const audioDmMsg = audioDmBatch.entities?.dmMessages?.['m29_audio'];
+  assert(
+    audioDmMsg &&
+    Array.isArray(audioDmMsg.media) &&
+    audioDmMsg.media.length === 1 &&
+    audioDmMsg.media[0].type === 'audio' &&
+    audioDmMsg.media[0].url === 'https://cdn.example.com/voice-clip.mp4' &&
+    audioDmMsg.text !== '[Media]',
+    `29c expected audio media normalized without [Media] fallback, got ${JSON.stringify(audioDmMsg)}`
+  );
+
   return casesRun;
 }
 
