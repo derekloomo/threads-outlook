@@ -402,8 +402,11 @@
     } catch (_) {}
   }
 
-  function findVarKey(vars, candidates, maxDepth = 3) {
+  const hasNonEmptyVarValue = (val) => val !== null && val !== undefined && String(val).trim() !== '';
+
+  function findVarKey(vars, candidates, maxDepth = 3, opts = {}) {
     if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return null;
+    const requireNonEmpty = Boolean(opts?.requireNonEmpty);
     const queue = [{ obj: vars, pathPrefix: [], depth: 0 }];
     const seen = new WeakSet();
     while (queue.length) {
@@ -412,6 +415,7 @@
       seen.add(obj);
       for (const k of candidates) {
         if (Object.prototype.hasOwnProperty.call(obj, k)) {
+          if (requireNonEmpty && !hasNonEmptyVarValue(obj[k])) continue;
           return { key: k, path: [...pathPrefix, k] };
         }
       }
@@ -426,10 +430,38 @@
     return null;
   }
 
-  function inspectDmQueryVariables(vars) {
-    const tidHit = findVarKey(vars, DM_THREAD_ID_KEYS);
-    const curHit = findVarKey(vars, DM_CURSOR_KEYS);
-    const tsHit = findVarKey(vars, DM_TS_KEYS);
+  function inspectDmQueryVariables(vars, friendlyName = '') {
+    const tidHit =
+      findVarKey(vars, DM_THREAD_ID_KEYS, 3, { requireNonEmpty: true }) ||
+      findVarKey(vars, DM_THREAD_ID_KEYS, 3);
+    let curHit = findVarKey(vars, DM_CURSOR_KEYS, 3, { requireNonEmpty: true });
+    const tsHit = findVarKey(vars, DM_TS_KEYS, 3, { requireNonEmpty: true });
+
+    if (!curHit && !tsHit && /Pagination/i.test(String(friendlyName || '')) && vars && typeof vars === 'object') {
+      const queue = [{ obj: vars, pathPrefix: [], depth: 0 }];
+      const seen = new WeakSet();
+      while (queue.length && !curHit) {
+        const { obj, pathPrefix, depth } = queue.shift();
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj) || seen.has(obj)) continue;
+        seen.add(obj);
+        if (Object.prototype.hasOwnProperty.call(obj, 'after') && Number(obj.first) > 0 && obj.last == null) {
+          curHit = { key: 'after', path: [...pathPrefix, 'after'] };
+          break;
+        }
+        if (Object.prototype.hasOwnProperty.call(obj, 'before') && Number(obj.last) > 0 && obj.first == null) {
+          curHit = { key: 'before', path: [...pathPrefix, 'before'] };
+          break;
+        }
+        if (depth < 3) {
+          for (const [k, v] of Object.entries(obj)) {
+            if (v && typeof v === 'object' && !Array.isArray(v)) {
+              queue.push({ obj: v, pathPrefix: [...pathPrefix, k], depth: depth + 1 });
+            }
+          }
+        }
+      }
+    }
+
     return {
       threadIdKey: tidHit?.key || '',
       threadIdPath: tidHit?.path || null,
@@ -444,15 +476,15 @@
     const vars = JSON.parse(JSON.stringify(template.variables || {}));
     const applyVal = (pathArr, fallbackKey, value) => {
       const path = Array.isArray(pathArr) && pathArr.length ? pathArr : (fallbackKey ? [fallbackKey] : null);
-      if (!path || !path.length) return;
+      if (!path || !path.length) return null;
       let target = vars;
       for (let i = 0; i < path.length - 1; i++) {
         const seg = path[i];
-        if (!target || typeof target !== 'object') return;
+        if (!target || typeof target !== 'object') return null;
         target = target[seg];
       }
       const leaf = path[path.length - 1];
-      if (!target || typeof target !== 'object') return;
+      if (!target || typeof target !== 'object') return null;
       const orig = target[leaf];
       if (typeof orig === 'number' && typeof value === 'number') {
         target[leaf] = value;
@@ -461,10 +493,22 @@
       } else {
         target[leaf] = value;
       }
+      return target;
     };
     applyVal(template.threadIdPath, template.threadIdKey, tid);
     if (template.cursorKey && cursor) {
-      applyVal(template.cursorPath, template.cursorKey, cursor);
+      const curTarget = applyVal(template.cursorPath, template.cursorKey, cursor);
+      if (curTarget) {
+        if (DM_FORWARD_CURSOR_RE.test(template.cursorKey)) {
+          for (const k of Object.keys(curTarget)) {
+            if (DM_BACKWARD_CURSOR_RE.test(k)) curTarget[k] = null;
+          }
+        } else if (DM_BACKWARD_CURSOR_RE.test(template.cursorKey)) {
+          for (const k of Object.keys(curTarget)) {
+            if (DM_FORWARD_CURSOR_RE.test(k)) curTarget[k] = null;
+          }
+        }
+      }
     }
     if (template.timestampKey && oldestTs > 0) {
       applyVal(template.timestampPath, template.timestampKey, oldestTs);
@@ -505,8 +549,13 @@
     if (DM_QUERY_BLACKLIST_RE.test(friendlyName)) return false;
     if (hasThreadsByFolder || !hasMessages) return false;
 
-    const info = inspectDmQueryVariables(vars);
+    const info = inspectDmQueryVariables(vars, friendlyName);
     if (!info.threadIdKey || !(info.cursorKey || info.timestampKey)) return false;
+
+    const prevQuery = dmRelaySessionCache.olderMessagesQuery;
+    if (prevQuery && /Pagination/i.test(String(prevQuery.friendlyName || '')) && !/Pagination/i.test(friendlyName)) {
+      return false;
+    }
 
     try {
       dmRelaySessionCache.olderMessagesQuery = {
@@ -933,9 +982,20 @@
 
     const headers = {
       'Content-Type': 'application/x-www-form-urlencoded',
-      'X-FB-Friendly-Name': q.friendlyName
+      'X-FB-Friendly-Name': q.friendlyName,
+      'X-IG-App-ID': '238260118697367'
     };
     if (dmRelaySessionCache.lsd) headers['X-FB-LSD'] = dmRelaySessionCache.lsd;
+    if (typeof document !== 'undefined' && typeof document.cookie === 'string') {
+      const csrfMatch = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+      if (csrfMatch?.[1]) {
+        try {
+          headers['X-CSRFToken'] = decodeURIComponent(csrfMatch[1]);
+        } catch (_) {
+          headers['X-CSRFToken'] = csrfMatch[1];
+        }
+      }
+    }
 
     const resp = await fetch(`${getBaseOrigin()}/api/graphql`, {
       method: 'POST',

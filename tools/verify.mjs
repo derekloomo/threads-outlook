@@ -1980,7 +1980,7 @@ function runOfflineFixtureTests(tco, errors) {
   // 20d: 3-level nested variable learning + backward direction exhaustion
   const nestedVars = { input: { pagination: { thread_id: 'tid_20', messages_before: 'C_NEST_1' } } };
   const learnedNested = learnFn(
-    { friendlyName: 'SlideNestedMessagesQuery', docId: '77777', variables: nestedVars },
+    { friendlyName: 'SlideNestedMessagesPaginationQuery', docId: '77777', variables: nestedVars },
     msgOnlyPayload
   );
   assert(learnedNested === true, '20d expected 3-level nested query to be learned');
@@ -1992,7 +1992,7 @@ function runOfflineFixtureTests(tco, errors) {
   );
   const b20d = tco.RelayParser.normalizeDmPayload(
     makePageInfoResp({ has_previous_page: false, has_next_page: true }),
-    { friendlyName: 'SlideNestedMessagesQuery', docId: '77777', variables: nestedVars },
+    { friendlyName: 'SlideNestedMessagesPaginationQuery', docId: '77777', variables: nestedVars },
     { targetThreadId: 'tid_20' }
   );
   assert(
@@ -2169,6 +2169,94 @@ function runOfflineFixtureTests(tco, errors) {
     }
   }
   drawerCtx.window.location.pathname = '/';
+
+  // 23. DM cursor non-empty preference (before: null vs after), forward cross-direction & candidateTid precedence
+  casesRun++;
+  const pagOk = learnFn(
+    {
+      friendlyName: 'BarcelonaMessageListPaginationQuery',
+      docId: '88888',
+      variables: {
+        after: 'AQHT_sample',
+        before: null,
+        first: 20,
+        last: null,
+        id: '23952312401088180'
+      },
+      lsd: 'LSD_23'
+    },
+    msgOnlyPayload
+  );
+  assert(pagOk === true, '23a expected BarcelonaMessageListPaginationQuery to be learned');
+  const pagCached = inspectCacheFn().olderMessagesQuery;
+  assert(
+    pagCached?.cursorKey === 'after' && pagCached?.threadIdKey === 'id',
+    `23a expected cursorKey=after and threadIdKey=id, got cursorKey=${pagCached?.cursorKey} threadIdKey=${pagCached?.threadIdKey}`
+  );
+
+  // Non-Pagination query must NOT overwrite an already-learned Pagination query
+  const lowPriOk = learnFn(
+    {
+      friendlyName: 'SlideThreadMessagesCustomQuery',
+      docId: '88889',
+      variables: { thread_id: '23952312401088180', before: 'LOW_PRI' }
+    },
+    msgOnlyPayload
+  );
+  assert(
+    lowPriOk === false && inspectCacheFn().olderMessagesQuery?.friendlyName === 'BarcelonaMessageListPaginationQuery',
+    '23a non-Pagination query must not overwrite cached *Pagination* query'
+  );
+
+  // 23b: Initial container query with all-null cursors must NEVER be learned
+  const containerLearned = learnFn(
+    {
+      friendlyName: 'BarcelonaMessageListContainerQuery',
+      docId: '88890',
+      variables: { after: null, before: null, id: '23952312401088180' }
+    },
+    msgOnlyPayload
+  );
+  assert(containerLearned === false, '23b BarcelonaMessageListContainerQuery with null cursors must not be learned');
+
+  // 23c: Forward query receiving only has_previous_page=false (missing has_next_page) keeps hasMore=undefined
+  const b23c = tco.RelayParser.normalizeDmPayload(
+    makePageInfoResp({ has_previous_page: false }),
+    {
+      friendlyName: 'BarcelonaMessageListPaginationQuery',
+      docId: '88888',
+      variables: { id: 'tid_23', after: 'AQHT_1' }
+    },
+    { targetThreadId: 'tid_23' }
+  );
+  assert(
+    b23c.collections?.dmPageInfoByThreadId?.tid_23?.hasMore === undefined,
+    `23c forward query without has_next_page must keep hasMore=undefined, got ${b23c.collections?.dmPageInfoByThreadId?.tid_23?.hasMore}`
+  );
+
+  // 23d: Standalone DM message connection attaches to meta.variables.id before activeThreadId
+  const b23d = tco.RelayParser.normalizeDmPayload(
+    {
+      data: {
+        thread_messages: {
+          page_info: { has_next_page: true, end_cursor: 'AQHT_NEXT' },
+          edges: [
+            { node: { __typename: 'SlideMessage', message_id: 'm23_1', timestamp_ms: 1730001000000, content: { text: 'meta tid msg' } } }
+          ]
+        }
+      }
+    },
+    {
+      friendlyName: 'BarcelonaMessageListPaginationQuery',
+      variables: { id: 'tid_from_meta', after: 'AQHT_1' }
+    },
+    { activeThreadId: 'tid_from_url' }
+  );
+  assert(
+    Boolean(b23d.collections?.dmMessageIdsByThreadId?.tid_from_meta?.includes('m23_1')) &&
+    !b23d.collections?.dmMessageIdsByThreadId?.tid_from_url,
+    '23d expected standalone DM messages attached to meta.variables.id (tid_from_meta) rather than activeThreadId (tid_from_url)'
+  );
 
   return casesRun;
 }

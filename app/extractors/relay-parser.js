@@ -1376,13 +1376,13 @@
         if (paginationDir === 'backward') {
           if (typeof hasPreviousPage === 'boolean') {
             hasMore = hasPreviousPage;
-          } else if (hasNextPage === false) {
+          } else if (hasExplicitLegacyEnd) {
             hasMore = false;
           }
         } else if (paginationDir === 'forward') {
           if (typeof hasNextPage === 'boolean') {
             hasMore = hasNextPage;
-          } else if (hasPreviousPage === false) {
+          } else if (hasExplicitLegacyEnd) {
             hasMore = false;
           }
         } else {
@@ -1827,8 +1827,8 @@
         iface?.id ||
         (/Thread/i.test(String(node.__typename || '')) ? node.id : '') ||
         opts.targetThreadId ||
-        activeId ||
         extractThreadIdFromMeta(meta) ||
+        activeId ||
         ''
       ).trim();
       if (!candidateTid) return false;
