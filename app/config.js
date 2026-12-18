@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.7.0.11';
-  TCO.VERSION_DISPLAY = '1.7.0-dev.11 (1218-1507)';
+  TCO.VERSION = '1.7.0.12';
+  TCO.VERSION_DISPLAY = '1.7.0-dev.12 (1218-1518)';
 
   TCO.getBuildVersion = () => {
     try {

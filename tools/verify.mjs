@@ -2452,6 +2452,31 @@ function runOfflineFixtureTests(tco, errors) {
     '25d expected dmMessageSignature to include isUnavailable'
   );
 
+  // 26. Theme foundation: MailboxView.mount() & applyConfig() data-theme sync
+  casesRun++;
+  const themeView = new tco.MailboxView({ ...tco.DEFAULT_CONFIG });
+  themeView.mount();
+  assert(
+    themeView.root?.id === 'tco-app-root' && themeView.root?.dataset?.theme === 'classic-mail',
+    `26a expected default data-theme="classic-mail" on #tco-app-root, got id=${themeView.root?.id} theme=${themeView.root?.dataset?.theme}`
+  );
+  themeView.applyConfig({ theme: 'gmail' });
+  assert(
+    themeView.root?.dataset?.theme === 'gmail',
+    `26b expected applyConfig({ theme: 'gmail' }) to update data-theme to "gmail", got ${themeView.root?.dataset?.theme}`
+  );
+  themeView.applyConfig({ theme: '   ' });
+  assert(
+    themeView.root?.dataset?.theme === 'classic-mail',
+    `26c expected blank theme to fall back to "classic-mail", got ${themeView.root?.dataset?.theme}`
+  );
+  themeView.applyConfig({ theme: undefined });
+  assert(
+    themeView.root?.dataset?.theme === 'classic-mail',
+    `26d expected undefined theme to fall back to "classic-mail", got ${themeView.root?.dataset?.theme}`
+  );
+  themeView.unmount();
+
   return casesRun;
 }
 

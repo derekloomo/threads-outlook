@@ -78,6 +78,10 @@
       `;
     }
 
+    resolveTheme() {
+      return String(this.store?.config?.theme || 'classic-mail').trim() || 'classic-mail';
+    }
+
     syncInitialRoute() {
       const kind = TCO.Extractor?.getPageFeedKind?.() || '';
       if (kind === 'dm') {
@@ -111,6 +115,7 @@
 
       const el = document.createElement('div');
       el.id = 'tco-app-root';
+      el.dataset.theme = this.resolveTheme();
       el.innerHTML = this.skeletonMarkup();
       document.body.appendChild(el);
       this.root = el;
@@ -144,6 +149,7 @@
 
     applyConfig(next) {
       this.store.applyConfig(next);
+      if (this.root) this.root.dataset.theme = this.resolveTheme();
       if (!this.store.config.enableBetaFeatures && this.store.readingOverlay === 'compose') {
         this.store.readingOverlay = null;
       }
