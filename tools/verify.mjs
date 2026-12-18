@@ -2773,6 +2773,360 @@ function runOfflineFixtureTests(tco, errors) {
     '28b expected dmMessageSignature to reflect replyTo and reactions changes'
   );
 
+  // 29. Phase 2-B: DM wrong_thread guard, empty send compatibility, and audio attachment parsing
+  casesRun++;
+  const dm2bSandbox = {
+    console,
+    URL,
+    URLSearchParams,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    RegExp,
+    JSON,
+    Promise,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Error,
+    TypeError,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/messages/t/t1/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/messages/t/t1/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-verify' },
+    document: {
+      querySelector() { return null; },
+      querySelectorAll() { return []; }
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {}
+  };
+  dm2bSandbox.window = dm2bSandbox;
+  dm2bSandbox.self = dm2bSandbox;
+  dm2bSandbox.globalThis = dm2bSandbox;
+  const dm2bCtx = vm.createContext(dm2bSandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/dm-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, dm2bCtx, { filename: rel });
+  }
+  const dm2bAdapter = dm2bCtx.window.TCO.DmAdapter;
+  const wrongThreadRes = dm2bAdapter.sendDm('hi', { threadId: 't2' });
+  assert(
+    wrongThreadRes && wrongThreadRes.ok === false && wrongThreadRes.reason === 'wrong_thread',
+    `29a expected wrong_thread when sending to t2 while on /messages/t/t1, got ${JSON.stringify(wrongThreadRes)}`
+  );
+  const emptySendRes = dm2bAdapter.sendDm('');
+  assert(
+    emptySendRes && emptySendRes.ok === false && emptySendRes.reason === 'empty',
+    `29b expected empty reason for sendDm(''), got ${JSON.stringify(emptySendRes)}`
+  );
+
+  const audioDmPayload = {
+    data: {
+      thread: {
+        __typename: 'SlideThread',
+        id: 't1',
+        as_micg_interface: {
+          __isTHMessagingViewerThread: 'THViewer1To1Thread',
+          id: 't1',
+          messages: {
+            edges: [
+              {
+                node: {
+                  __typename: 'SlideMessage',
+                  as_micg_interface: {
+                    message_id: 'm29_audio',
+                    timestamp_ms: 1730003000000,
+                    sender_fbid: 'partner_fb_29',
+                    content: {
+                      __typename: 'THMessageMediaContent',
+                      attachments: [
+                        {
+                          attachment_type: 'audio',
+                          audio_url: 'https://cdn.example.com/voice-clip.mp4'
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  };
+  const audioDmBatch = tco.RelayParser.normalizeDmPayload(audioDmPayload, null, { activeThreadId: 't1' });
+  const audioDmMsg = audioDmBatch.entities?.dmMessages?.['m29_audio'];
+  assert(
+    audioDmMsg &&
+    Array.isArray(audioDmMsg.media) &&
+    audioDmMsg.media.length === 1 &&
+    audioDmMsg.media[0].type === 'audio' &&
+    audioDmMsg.media[0].url === 'https://cdn.example.com/voice-clip.mp4' &&
+    audioDmMsg.text !== '[Media]',
+    `29c expected audio media normalized without [Media] fallback, got ${JSON.stringify(audioDmMsg)}`
+  );
+
+  // 30. Phase 2-B reply fix: _pickRowReplyButton (unlabeled & labeled) and _findNativeMsgRow (bottom-up exact match)
+  casesRun++;
+  const makeMockBtn = ({ left = 10, width = 24, height = 24, ariaLabel = '', haspopup = '', svgTitle = '', primitives = 1 } = {}) => {
+    const primNodes = Array.from({ length: primitives }, () => ({}));
+    const titleEl = svgTitle ? { textContent: svgTitle } : null;
+    const svgEl = {
+      getAttribute(name) { return name === 'aria-label' ? '' : null; },
+      querySelector(sel) { return sel === 'title' ? titleEl : null; },
+      querySelectorAll(sel) {
+        if (/path/.test(sel)) return primNodes;
+        return [];
+      }
+    };
+    return {
+      innerText: '',
+      textContent: '',
+      closest() { return null; },
+      getAttribute(name) {
+        if (name === 'aria-label') return ariaLabel;
+        if (name === 'aria-haspopup') return haspopup;
+        return '';
+      },
+      getBoundingClientRect() { return { left, width, height, top: 100 }; },
+      querySelector(sel) { return sel === 'svg' ? svgEl : null; },
+      querySelectorAll(sel) {
+        if (sel === 'svg[aria-label]') return [];
+        if (sel === 'svg title') return titleEl ? [titleEl] : [];
+        return [];
+      }
+    };
+  };
+
+  const makeMockRowWithBtns = (btns) => ({
+    closest() { return null; },
+    querySelectorAll(sel) {
+      if (sel.includes('button')) return btns;
+      return [];
+    }
+  });
+
+  const btnMore1 = makeMockBtn({ left: 10, haspopup: 'dialog', svgTitle: 'More', primitives: 3 });
+  const btnReply1 = makeMockBtn({ left: 40, haspopup: '', primitives: 1 });
+  const btnReact1 = makeMockBtn({ left: 70, haspopup: 'dialog', primitives: 2 });
+  assert(
+    dm2bAdapter._pickRowReplyButton(makeMockRowWithBtns([btnMore1, btnReply1, btnReact1])) === btnReply1,
+    '30a expected _pickRowReplyButton to pick unlabeled Reply in [More, Reply, React]'
+  );
+
+  const btnReact2 = makeMockBtn({ left: 10, haspopup: 'dialog', primitives: 2 });
+  const btnReply2 = makeMockBtn({ left: 40, haspopup: '', primitives: 1 });
+  const btnMore2 = makeMockBtn({ left: 70, haspopup: 'dialog', svgTitle: 'More', primitives: 3 });
+  assert(
+    dm2bAdapter._pickRowReplyButton(makeMockRowWithBtns([btnReact2, btnReply2, btnMore2])) === btnReply2,
+    '30b expected _pickRowReplyButton to pick unlabeled Reply in mirrored [React, Reply, More]'
+  );
+
+  const btnExtraUnlabeled = makeMockBtn({ left: 10, haspopup: '', primitives: 1 });
+  const btnLabeledReply = makeMockBtn({ left: 40, ariaLabel: 'Reply', haspopup: '', primitives: 2 });
+  assert(
+    dm2bAdapter._pickRowReplyButton(makeMockRowWithBtns([btnExtraUnlabeled, btnLabeledReply])) === btnLabeledReply,
+    '30c expected explicit aria-label="Reply" button to win highest priority'
+  );
+
+  const makeMsgRowEl = (text) => {
+    const autoNode = { innerText: text, textContent: text };
+    return {
+      innerText: text,
+      textContent: text,
+      closest() { return null; },
+      getBoundingClientRect() { return { height: 40, width: 240, left: 0, top: 0 }; },
+      querySelectorAll(sel) {
+        if (sel === '[dir="auto"]') return [autoNode];
+        return [];
+      }
+    };
+  };
+  const rowOldSub = makeMsgRowEl('hello there');
+  const rowOldExact = makeMsgRowEl('hello');
+  const rowNewExact = makeMsgRowEl('hello');
+  const gridContainer = { children: [rowOldSub, rowOldExact, rowNewExact] };
+  const mockGridEl = {
+    firstElementChild: gridContainer,
+    closest() { return null; },
+    getBoundingClientRect() { return { height: 400, width: 400, left: 0, top: 0 }; },
+    querySelectorAll() { return []; }
+  };
+  const dm30Sandbox = {
+    ...dm2bSandbox,
+    location: { href: 'https://www.threads.com/messages/t/t30/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/messages/t/t30/' },
+    document: {
+      contains() { return true; },
+      querySelector() { return null; },
+      querySelectorAll(sel) { return sel === '[role="grid"]' ? [mockGridEl] : []; }
+    }
+  };
+  dm30Sandbox.window = dm30Sandbox;
+  dm30Sandbox.self = dm30Sandbox;
+  dm30Sandbox.globalThis = dm30Sandbox;
+  const dm30Ctx = vm.createContext(dm30Sandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/dm-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, dm30Ctx, { filename: rel });
+  }
+  const hitRow30 = dm30Ctx.window.TCO.DmAdapter._findNativeMsgRow('m30_latest', 'hello');
+  assert(
+    hitRow30 === rowNewExact,
+    '30d expected _findNativeMsgRow to scan bottom-up and match latest exact [dir="auto"] row'
+  );
+
+  // 31. Phase 2-B fix: _pickRowMoreButton, _findNativeMsgRow for sharedPosts, and Store.removeDmMessage TTL anti-resurrection
+  casesRun++;
+  const btnMoreTitle = makeMockBtn({ left: 10, haspopup: '', svgTitle: 'More', primitives: 3 });
+  const btnOther31 = makeMockBtn({ left: 40, haspopup: '', primitives: 1 });
+  assert(
+    dm2bAdapter._pickRowMoreButton(makeMockRowWithBtns([btnOther31, btnMoreTitle])) === btnMoreTitle,
+    '31a expected _pickRowMoreButton to match unlabeled button with svg title="More"'
+  );
+  const btnMoreStruct = makeMockBtn({ left: 10, haspopup: 'dialog', svgTitle: '', primitives: 1 });
+  assert(
+    dm2bAdapter._pickRowMoreButton(makeMockRowWithBtns([btnOther31, btnMoreStruct])) === btnMoreStruct,
+    '31a expected _pickRowMoreButton structural fallback (haspopup="dialog" + 1 SVG primitive)'
+  );
+
+  const makeSharedRowEl = ({ href = '', text = '', imgSrc = '' } = {}) => {
+    const linkEl = href ? { getAttribute(n) { return n === 'href' ? href : ''; }, href } : null;
+    const imgEl = imgSrc ? { getAttribute(n) { return n === 'src' ? imgSrc : ''; }, src: imgSrc } : null;
+    return {
+      innerText: text,
+      textContent: text,
+      closest() { return null; },
+      getBoundingClientRect() { return { height: 80, width: 260, left: 0, top: 0 }; },
+      querySelectorAll(sel) {
+        if (sel === 'a[href]') return linkEl ? [linkEl] : [];
+        if (sel === 'img[src]') return imgEl ? [imgEl] : [];
+        return [];
+      }
+    };
+  };
+  const sharedRowOld = makeSharedRowEl({ href: '/@alice/post/CODE123', text: 'Shared by @alice' });
+  const sharedRowLatest = makeSharedRowEl({ href: '/@alice/post/CODE123', text: 'Shared by @alice newer' });
+  const sharedRowTrunc = makeSharedRowEl({ text: 'Shared summary prefix ok — rest differs on client' });
+  const grid31Container = { children: [sharedRowOld, sharedRowTrunc, sharedRowLatest] };
+  const mockGrid31 = {
+    firstElementChild: grid31Container,
+    closest() { return null; },
+    getBoundingClientRect() { return { height: 420, width: 400, left: 0, top: 0 }; },
+    querySelectorAll() { return []; }
+  };
+  const dm31Sandbox = {
+    ...dm2bSandbox,
+    location: { href: 'https://www.threads.com/messages/t/t31/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/messages/t/t31/' },
+    document: {
+      contains() { return true; },
+      querySelector() { return null; },
+      querySelectorAll(sel) { return sel === '[role="grid"]' ? [mockGrid31] : []; }
+    }
+  };
+  dm31Sandbox.window = dm31Sandbox;
+  dm31Sandbox.self = dm31Sandbox;
+  dm31Sandbox.globalThis = dm31Sandbox;
+  const dm31Ctx = vm.createContext(dm31Sandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/dm-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, dm31Ctx, { filename: rel });
+  }
+  const dm31Store = new dm31Ctx.window.TCO.Store();
+  dm31Store.upsertDmData({
+    threads: [{ id: 't31', name: 'Alice', preview: 'Shared', lastActivityAt: 1730004000000 }],
+    messagesByThreadId: {
+      t31: [
+        {
+          id: 'm31_link',
+          kind: 'message',
+          isSelf: false,
+          text: '',
+          timestamp: 1730003000000,
+          sharedPosts: [{ url: 'https://www.threads.com/@alice/post/CODE123', author: 'alice', text: '', thumb: '' }]
+        },
+        {
+          id: 'm31_trunc',
+          kind: 'message',
+          isSelf: false,
+          text: '',
+          timestamp: 1730003500000,
+          sharedPosts: [{ url: '', author: 'bob', text: 'Shared summary prefix ok that got truncated…', thumb: '' }]
+        }
+      ]
+    },
+    activeThreadId: 't31'
+  });
+  const hitSharedLink = dm31Ctx.window.TCO.DmAdapter._findNativeMsgRow('m31_link');
+  assert(
+    hitSharedLink === sharedRowLatest,
+    '31b expected _findNativeMsgRow to match latest sharedPosts row via /post/CODE123 link'
+  );
+  const hitSharedTrunc = dm31Ctx.window.TCO.DmAdapter._findNativeMsgRow('m31_trunc');
+  assert(
+    hitSharedTrunc === sharedRowTrunc,
+    '31b expected _findNativeMsgRow to match sharedPosts row via 24-char prefix when summary is truncated'
+  );
+
+  const store31 = new tco.Store();
+  store31.upsertDmData({
+    threads: [{ id: 't31s', name: 'Bob', preview: 'Second msg', lastActivityAt: 2000 }],
+    messagesByThreadId: {
+      t31s: [
+        { id: 'm1', kind: 'message', isSelf: true, text: 'First msg', timestamp: 1000 },
+        { id: 'm2', kind: 'message', isSelf: true, text: 'Second msg', timestamp: 2000 }
+      ]
+    },
+    activeThreadId: 't31s'
+  });
+  const rmOk = store31.removeDmMessage('t31s', 'm2', { ttlMs: 10000 });
+  const afterRmMsgs = store31.getDmMessages('t31s');
+  const afterRmThread = store31.getDmThreads().find((t) => t.id === 't31s');
+  assert(
+    rmOk === true && afterRmMsgs.length === 1 && afterRmMsgs[0].id === 'm1' && afterRmThread?.preview === 'First msg',
+    `31c expected removeDmMessage to remove m2 and update preview to First msg, got msgs=${JSON.stringify(afterRmMsgs)}, preview=${afterRmThread?.preview}`
+  );
+  store31.upsertDmData({
+    messagesByThreadId: {
+      t31s: [
+        { id: 'm1', kind: 'message', isSelf: true, text: 'First msg', timestamp: 1000 },
+        { id: 'm2', kind: 'message', isSelf: true, text: 'Second msg', timestamp: 2000 }
+      ]
+    }
+  });
+  assert(
+    store31.getDmMessages('t31s').length === 1 && store31.getDmMessages('t31s')[0].id === 'm1',
+    '31c expected _dmDeletedUntil TTL to prevent m2 resurrection on subsequent upsertDmData'
+  );
+
   return casesRun;
 }
 

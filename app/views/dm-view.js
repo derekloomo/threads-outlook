@@ -16,6 +16,127 @@
   let dmAutoLoadReadyTid = '';
   let dmLastAutoPullAt = 0;
   const dmZeroAddStreakByTid = new Map();
+  const dmReplyTargetByThread = new Map();
+  const dmPendingFilesByThread = new Map();
+  const MAX_DM_IMAGES = 10;
+
+  function clearPendingFiles(tid) {
+    if (!tid) return;
+    const list = dmPendingFilesByThread.get(tid);
+    if (Array.isArray(list)) {
+      for (const item of list) {
+        if (item?.url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+          try { URL.revokeObjectURL(item.url); } catch (_) {}
+        }
+      }
+    }
+    dmPendingFilesByThread.delete(tid);
+  }
+
+  function clearAllPendingFiles() {
+    for (const tid of Array.from(dmPendingFilesByThread.keys())) {
+      clearPendingFiles(tid);
+    }
+  }
+
+  function clearReplyTarget(tid) {
+    if (tid) dmReplyTargetByThread.delete(tid);
+  }
+
+  function clearAllReplyTargets() {
+    dmReplyTargetByThread.clear();
+  }
+
+  function syncComposerExtras(ctx, rootEl, tid, canReplyOverride) {
+    const viewEl = rootEl?.classList?.contains('tco-dm-view')
+      ? rootEl
+      : (rootEl?.querySelector?.('.tco-dm-view') || ctx.root?.querySelector('.tco-dm-view'));
+    if (!viewEl) return;
+    const store = ctx.store;
+    const tr = store.t();
+    const rd = tr.reading;
+    const esc = TCO.escapeHtml;
+    const activeTid = tid || viewEl.dataset.tid || store.dmActiveThreadId || '';
+    const chat = store.dmChat && store.dmChat.threadId === activeTid ? store.dmChat : null;
+    const canReply = typeof canReplyOverride === 'boolean' ? canReplyOverride : Boolean(chat?.canReply);
+
+    const replySlot = viewEl.querySelector('.tco-dm-reply-slot');
+    if (replySlot) {
+      const replyTarget = activeTid ? dmReplyTargetByThread.get(activeTid) : null;
+      if (replyTarget) {
+        const prefix = rd.dmReplyTo || 'Replying to';
+        const cancelTitle = rd.dmCancelReply || rd.close || 'Cancel reply';
+        const snippet = String(replyTarget.text || '[Media]').replace(/\s+/g, ' ').trim();
+        TCO.Dom.setHtml(replySlot, `
+          <div class="tco-dm-reply-composer-bar">
+            <div class="tco-dm-reply-composer-meta">
+              <span class="tco-dm-reply-composer-who">${esc(prefix)} ${esc(replyTarget.senderName || '')}</span>
+              <span class="tco-dm-reply-composer-snippet">${esc(snippet)}</span>
+            </div>
+            <button type="button" class="tco-pill-btn tco-dm-reply-composer-close" data-act="dm-reply-cancel" title="${esc(cancelTitle)}">${TCO.Icons.get('close')}</button>
+          </div>
+        `);
+      } else {
+        TCO.Dom.setHtml(replySlot, '');
+      }
+    }
+
+    const filesSlot = viewEl.querySelector('.tco-dm-files-slot');
+    const pendingFiles = activeTid ? (dmPendingFilesByThread.get(activeTid) || []) : [];
+    if (filesSlot) {
+      if (pendingFiles.length) {
+        filesSlot.classList.add('has-files');
+        const rmTitle = rd.removeImage || 'Remove image';
+        const thumbsHtml = pendingFiles.map((item) => `
+          <div class="tco-compose-thumb">
+            <img src="${esc(item.url)}" alt="${esc(item.file?.name || 'Image')}" />
+            <button type="button" class="tco-compose-thumb-rm" data-act="dm-attach-rm" data-fid="${esc(item.id)}" title="${esc(rmTitle)}">&times;</button>
+          </div>
+        `).join('');
+        TCO.Dom.setHtml(filesSlot, `<div class="tco-compose-thumbs">${thumbsHtml}</div>`);
+      } else {
+        filesSlot.classList.remove('has-files');
+        TCO.Dom.setHtml(filesSlot, '');
+      }
+    }
+
+    const input = viewEl.querySelector('#tco-dm-input');
+    const sendBtn = viewEl.querySelector('#tco-dm-send') || viewEl.querySelector('.tco-dm-send');
+    if (sendBtn) {
+      const hasText = Boolean(input && input.value.trim());
+      sendBtn.disabled = !canReply || Boolean(store.dmSending) || (!hasText && !pendingFiles.length);
+    }
+  }
+
+  function addPendingImageFiles(ctx, rootEl, tid, rawFiles) {
+    if (!tid || !rawFiles) return;
+    const incoming = Array.from(rawFiles).filter((f) => f && /^image\//i.test(f.type || ''));
+    if (!incoming.length) return;
+    const tr = ctx.store.t();
+    const existing = dmPendingFilesByThread.get(tid) || [];
+    const remaining = MAX_DM_IMAGES - existing.length;
+    if (remaining <= 0) {
+      ctx.toast?.(tr.toasts.dmMaxImages || tr.toasts.maxImages);
+      return;
+    }
+    const toAdd = incoming.slice(0, remaining);
+    if (incoming.length > remaining) {
+      ctx.toast?.(tr.toasts.dmMaxImages || tr.toasts.maxImages);
+    }
+    const next = existing.slice();
+    for (const file of toAdd) {
+      let url = '';
+      try { url = URL.createObjectURL(file); } catch (_) {}
+      if (!url) continue;
+      next.push({
+        id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        file,
+        url
+      });
+    }
+    dmPendingFilesByThread.set(tid, next);
+    syncComposerExtras(ctx, rootEl, tid);
+  }
 
   function disconnectTopObserver() {
     if (dmTopObserver) {
@@ -256,58 +377,91 @@
       });
   }
 
-  function sendActiveDm(ctx, btnEl) {
+  async function sendActiveDm(ctx, btnEl) {
     const store = ctx.store;
     if (!TCO.isBetaActive?.(store.config)) {
       ctx.toast?.(store.t().betaDisabledNotice);
       return;
     }
+    if (store.dmSending) return;
     const tr = store.t();
+    const viewEl = ctx.root?.querySelector('.tco-dm-view');
     const input = ctx.root?.querySelector('#tco-dm-input');
     if (!input) return;
+    const tid = store.dmActiveThreadId || viewEl?.dataset?.tid || store.dmChat?.threadId || TCO.DmAdapter?.getDmThreadId?.() || '';
     const text = input.value.trim();
-    if (!text) return;
+    const replyTarget = tid ? (dmReplyTargetByThread.get(tid) || null) : null;
+    const pendingFiles = tid ? (dmPendingFilesByThread.get(tid) || []) : [];
+    if (!text && !pendingFiles.length) return;
 
-    const sendBtn = btnEl || ctx.root?.querySelector('.tco-dm-send');
+    const sendBtn = btnEl || ctx.root?.querySelector('#tco-dm-send') || ctx.root?.querySelector('.tco-dm-send');
     store.dmSending = true;
+    if (sendBtn) sendBtn.disabled = true;
     TCO.Dom?.flashButtonState?.(sendBtn, tr.feedback.sending, {
       sticky: true,
       disabled: true,
       variant: 'pending'
     });
-    const res = TCO.Extractor?.sendDm?.(text);
-    store.dmSending = false;
+
+    let res;
+    try {
+      const fileObjs = pendingFiles.map((x) => x.file);
+      res = await Promise.resolve(
+        TCO.DmAdapter?.sendDmMessage
+          ? TCO.DmAdapter.sendDmMessage({
+              threadId: tid,
+              text,
+              replyToId: replyTarget?.id || '',
+              replyToText: replyTarget?.text || '',
+              files: fileObjs
+            })
+          : TCO.Extractor?.sendDm?.(text)
+      );
+    } catch (err) {
+      console.warn('[TCO] sendActiveDm error:', err);
+      res = { ok: false, reason: 'exception' };
+    } finally {
+      store.dmSending = false;
+    }
 
     if (res?.ok) {
+      const hadFiles = pendingFiles.length > 0;
+      const optText = text || '[Media]';
       input.value = '';
       dmPinToBottomUntil = Date.now() + 4500;
       store.dmOlderWindowUntil = 0;
-      const tid = store.dmActiveThreadId || store.dmChat?.threadId || TCO.DmAdapter?.getDmThreadId?.() || '';
       if (store.dmActiveThreadId) store.dmDraftByThread.delete(store.dmActiveThreadId);
+      if (tid) {
+        clearReplyTarget(tid);
+        clearPendingFiles(tid);
+      }
+      syncComposerExtras(ctx, viewEl, tid);
 
       if (tid) {
         const now = Date.now();
+        const optReplyTo = replyTarget
+          ? {
+              id: replyTarget.id || '',
+              senderName: replyTarget.senderName || '',
+              isSelf: Boolean(replyTarget.isSelf),
+              text: replyTarget.text || '',
+              hasMedia: Boolean(replyTarget.hasMedia)
+            }
+          : null;
+        const optPayload = {
+          id: `opt-${now}`,
+          kind: 'message',
+          isSelf: true,
+          text: optText,
+          timestamp: now,
+          media: [],
+          sharedPosts: [],
+          hasMedia: hadFiles,
+          replyTo: optReplyTo
+        };
         const optMsg = TCO.Schema?.createDmMessageRecord
-          ? TCO.Schema.createDmMessageRecord({
-              id: `opt-${now}`,
-              kind: 'message',
-              isSelf: true,
-              text,
-              timestamp: now,
-              media: [],
-              sharedPosts: [],
-              hasMedia: false
-            })
-          : {
-              id: `opt-${now}`,
-              kind: 'message',
-              isSelf: true,
-              text,
-              timestamp: now,
-              media: [],
-              sharedPosts: [],
-              hasMedia: false
-            };
+          ? TCO.Schema.createDmMessageRecord(optPayload)
+          : optPayload;
         const timeLabel = typeof TCO.formatTimestamp === 'function'
           ? (TCO.formatTimestamp(now, store.lang?.() || 'en')?.short || '')
           : '';
@@ -315,7 +469,7 @@
         const threadPatch = {
           ...(prevThread || { id: tid }),
           id: tid,
-          preview: text,
+          preview: optText,
           lastActivityAt: now,
           timeLabel: timeLabel || prevThread?.timeLabel || ''
         };
@@ -331,18 +485,24 @@
           });
         }
         renderParts(ctx, ['list', 'reading', 'status']);
-        setTimeout(() => {
-          TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
-        }, 1200);
+        if (!text && hadFiles) {
+          setTimeout(() => TCO.DmAdapter?.fetchDmThreadMessages?.(tid), 900);
+          setTimeout(() => TCO.DmAdapter?.fetchDmThreadMessages?.(tid), 1800);
+        } else {
+          setTimeout(() => {
+            TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
+          }, 1200);
+        }
       }
 
       setTimeout(() => {
-        const liveBtn = sendBtn?.isConnected ? sendBtn : ctx.root?.querySelector('.tco-dm-send');
+        const liveBtn = sendBtn?.isConnected ? sendBtn : (ctx.root?.querySelector('#tco-dm-send') || ctx.root?.querySelector('.tco-dm-send'));
         TCO.Dom?.flashButtonState?.(liveBtn, tr.feedback.sent, {
           variant: 'success',
           duration: 1600,
           disabled: false
         });
+        setTimeout(() => syncComposerExtras(ctx, ctx.root?.querySelector('.tco-dm-view'), tid), 1650);
       }, 160);
       ctx.toast?.(tr.toasts.dmSent);
       setTimeout(() => {
@@ -356,7 +516,14 @@
       setTimeout(() => TCO.Runtime?.resync?.(), 1900);
     } else {
       TCO.Dom?.restoreButtonState?.(sendBtn);
-      if (res?.reason !== 'busy') {
+      syncComposerExtras(ctx, viewEl, tid);
+      if (res?.reason === 'wrong_thread') {
+        ctx.toast?.(tr.toasts.dmWrongThread || tr.toasts.dmSendFail);
+      } else if (res?.reason === 'no-reply-target') {
+        ctx.toast?.(tr.toasts.dmReplyNoTarget || tr.toasts.dmSendFail);
+      } else if (res?.reason === 'no-file-input') {
+        ctx.toast?.(tr.toasts.dmAttachFail || tr.toasts.dmSendFail);
+      } else if (res?.reason !== 'busy' && res?.reason !== 'empty') {
         ctx.toast?.(tr.toasts.dmSendFail);
       }
     }
@@ -447,20 +614,37 @@
     }
     const tr = store.t();
     if (!mid) return;
+    const tid = store.dmActiveThreadId || store.dmChat?.threadId || '';
     clearTimeout(unsendTimer);
     unsendTimer = null;
     store.dmUnsendingId = null;
     renderParts(ctx, ['reading']);
     ctx.toast?.(tr.toasts.unsending);
-    Promise.resolve(TCO.Extractor?.unsendDm?.(mid))
+    Promise.resolve(
+      TCO.DmAdapter?.unsendDm
+        ? TCO.DmAdapter.unsendDm(mid, { threadId: tid })
+        : TCO.Extractor?.unsendDm?.(mid)
+    )
       .then((res) => {
         if (res?.ok) {
+          if (tid) {
+            if (typeof store.removeDmMessage === 'function') {
+              store.removeDmMessage(tid, mid);
+            } else {
+              TCO.Store?.removeDmMessage?.(tid, mid);
+            }
+          }
+          renderParts(ctx, ['list', 'reading', 'status']);
           ctx.toast?.(tr.toasts.unsent);
+          setTimeout(() => {
+            if (tid) TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
+            TCO.DmAdapter?.fetchDmInbox?.();
+          }, 1000);
           setTimeout(() => TCO.Runtime?.resync?.(), 350);
           setTimeout(() => TCO.Runtime?.resync?.(), 1000);
           setTimeout(() => TCO.Runtime?.resync?.(), 2000);
         } else {
-          ctx.toast?.(tr.toasts.unsendFail);
+          ctx.toast?.(res?.reason === 'wrong_thread' ? (tr.toasts.dmWrongThread || tr.toasts.unsendFail) : tr.toasts.unsendFail);
         }
       })
       .catch((err) => {
@@ -748,7 +932,11 @@
       const partnerHandle = chat?.partnerUsername || matchedThread?.partnerUsername || '';
       const selfLabel = (store.config.displayName || '').trim() || (lang === 'zh-Hant' ? '我' : 'You');
       const canReply = Boolean(chat?.canReply);
-      const hasDmMedia = msgs.some((m) => m.hasMedia || (m.sharedPosts || []).some((s) => s.thumb));
+      const hasDmMedia = msgs.some((m) =>
+        (m.media || []).some((x) => x && x.type !== 'audio') ||
+        (m.sharedPosts || []).some((s) => s.thumb) ||
+        (m.hasMedia && (!m.media || !m.media.length))
+      );
       const pageInfo = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
       const isOlderLoading = Boolean(pageInfo?.loadingOlder || store.dmLoadingOlder);
       const olderBarHtml = buildOlderBarHtml(rd, pageInfo, isOlderLoading);
@@ -788,24 +976,39 @@
             </a>
           `).join('');
 
+          const isUnavailable = Boolean(m.isUnavailable || m.text === 'This message is unavailable.');
+          const canReplyMsg = Boolean(!isUnavailable && !String(m.id || '').startsWith('opt-'));
+          const replyBtnHtml = canReplyMsg
+            ? `<button type="button" class="tco-dm-reply-btn" data-act="dm-reply-arm" data-mid="${esc(m.id)}" title="${esc(rd.replyAction || 'Reply')}">${TCO.Icons.get('reply')}</button>`
+            : '';
+
           const isArmed = store.dmUnsendingId === m.id;
           const canUnsend = Boolean(m.isSelf && !String(m.id || '').startsWith('opt-'));
           const unsendHtml = canUnsend
             ? (isArmed
                 ? `
-                  <span style="display:inline-flex;align-items:center;gap:4px">
+                  <span class="tco-dm-unsend-confirm-wrap">
                     <button type="button" class="tco-unsend-btn confirm" data-act="dm-unsend-confirm" data-mid="${esc(m.id)}">${rd.confirmUnsend}</button>
                     <button type="button" class="tco-unsend-btn" data-act="dm-unsend-cancel" data-mid="${esc(m.id)}" title="${rd.close}">✕</button>
                   </span>
                 `
                 : `<button type="button" class="tco-unsend-btn" data-act="dm-unsend-arm" data-mid="${esc(m.id)}">${rd.unsend}</button>`)
             : '';
-
-          const mediaMarkup = TCO.FeedView?.renderMediaHtml
-            ? TCO.FeedView.renderMediaHtml(m.media, m.id, revealed, revealKey, store)
+          const actionsHtml = (replyBtnHtml || unsendHtml)
+            ? `<span class="tco-dm-msg-actions">${replyBtnHtml}${unsendHtml}</span>`
             : '';
 
-          const isUnavailable = Boolean(m.isUnavailable || m.text === 'This message is unavailable.');
+          const audioMedia = (m.media || []).filter((x) => x && x.type === 'audio' && x.url);
+          const otherMedia = (m.media || []).filter((x) => x && x.type !== 'audio');
+          const audioMarkup = audioMedia.map((a) => `
+            <div class="tco-dm-audio-wrap">
+              <audio class="tco-dm-audio" controls preload="metadata" src="${esc(a.url)}"></audio>
+            </div>
+          `).join('');
+          const mediaMarkup = TCO.FeedView?.renderMediaHtml
+            ? TCO.FeedView.renderMediaHtml(otherMedia, m.id, revealed, revealKey, store)
+            : '';
+
           const hasRichContent = Boolean((m.media && m.media.length) || (m.sharedPosts && m.sharedPosts.length));
           const bodyHtml = isUnavailable && !hasRichContent
             ? `<div class="tco-dm-unavailable">${TCO.Icons?.get?.('info') || ''}<span>${esc(m.text || 'This message is unavailable.')}</span></div>`
@@ -840,10 +1043,11 @@
               <div class="tco-dm-msg ${m.isSelf ? 'self' : 'other'}${isUnavailable ? ' is-unavailable' : ''}" data-mid="${esc(m.id)}">
                 <div class="tco-dm-msg-head">
                   <span class="tco-dm-sender">${esc(who)}</span>
-                  ${unsendHtml}
+                  ${actionsHtml}
                 </div>
                 ${replyRefHtml}
                 ${bodyHtml}
+                ${audioMarkup}
                 ${mediaMarkup}
                 ${shared}
                 ${reactionsHtml}
@@ -918,8 +1122,7 @@
         if (savedMediaHeights?.size) {
           applyDmMediaHeights(listEl, savedMediaHeights);
         }
-        const sendBtn = existing.querySelector('.tco-dm-send');
-        if (sendBtn) sendBtn.disabled = !canReply;
+        syncComposerExtras(ctx, existing, tid, canReply);
 
         if (detached) ctx.videoMirror?.reattach?.(existing);
 
@@ -988,13 +1191,19 @@
             <div class="tco-dm-older-slot">${olderBarHtml}</div>
             <div class="tco-dm-list"></div>
           </div>
+          <div class="tco-dm-reply-slot"></div>
+          <div class="tco-dm-files-slot"></div>
           <div class="tco-dm-composer">
+            <button type="button" class="tco-pill-btn tco-dm-attach-btn" data-act="dm-attach-pick" title="${esc(rd.dmAttachImage || rd.attachImages || 'Attach image')}">${TCO.Icons.get('clip')}</button>
+            <input type="file" class="tco-dm-file-input" accept="image/*" multiple />
             <textarea id="tco-dm-input" class="tco-dm-input" rows="2" placeholder="${rd.dmReplyPh}">${esc(draft)}</textarea>
-            <button type="button" class="tco-dm-send" data-act="dm-send" ${canReply ? '' : 'disabled'}>${rd.send}</button>
+            <button type="button" id="tco-dm-send" class="tco-dm-send" data-act="dm-send" ${canReply ? '' : 'disabled'}>${rd.send}</button>
           </div>
         </div>
       `;
       patchListNode(pane.querySelector('.tco-dm-list'));
+      const viewEl = pane.querySelector('.tco-dm-view');
+      syncComposerExtras(ctx, viewEl, tid, canReply);
 
       const scroller = pane.querySelector('.tco-dm-scroll');
       if (scroller) {
@@ -1020,17 +1229,70 @@
       }
 
       const input = pane.querySelector('#tco-dm-input');
+      const fileInput = pane.querySelector('.tco-dm-file-input');
+      if (fileInput) {
+        fileInput.addEventListener('change', (e) => {
+          const activeTid = store.dmActiveThreadId || viewEl?.dataset?.tid || '';
+          if (e.target.files?.length) {
+            addPendingImageFiles(ctx, viewEl, activeTid, e.target.files);
+          }
+          e.target.value = '';
+        });
+      }
+      if (viewEl) {
+        viewEl.addEventListener('dragover', (e) => {
+          const types = e.dataTransfer?.types ? Array.from(e.dataTransfer.types) : [];
+          if (!types.includes('Files')) return;
+          e.preventDefault();
+          viewEl.classList.add('is-drop-target');
+        });
+        viewEl.addEventListener('dragleave', (e) => {
+          if (e.relatedTarget && viewEl.contains(e.relatedTarget)) return;
+          viewEl.classList.remove('is-drop-target');
+        });
+        viewEl.addEventListener('drop', (e) => {
+          viewEl.classList.remove('is-drop-target');
+          const files = e.dataTransfer?.files;
+          if (!files || !files.length) return;
+          const imgs = Array.from(files).filter((f) => f && /^image\//i.test(f.type || ''));
+          if (!imgs.length) return;
+          e.preventDefault();
+          const activeTid = store.dmActiveThreadId || viewEl?.dataset?.tid || '';
+          addPendingImageFiles(ctx, viewEl, activeTid, imgs);
+        });
+      }
       if (input) {
         input.addEventListener('input', (e) => {
-          if (store.dmActiveThreadId) {
-            store.dmDraftByThread.set(store.dmActiveThreadId, e.target.value);
+          const activeTid = store.dmActiveThreadId || viewEl?.dataset?.tid || '';
+          if (activeTid) {
+            store.dmDraftByThread.set(activeTid, e.target.value);
           }
+          syncComposerExtras(ctx, viewEl, activeTid);
+        });
+        input.addEventListener('paste', (e) => {
+          const items = e.clipboardData?.items ? Array.from(e.clipboardData.items) : [];
+          const imgs = items
+            .filter((it) => it && /^image\//i.test(it.type || ''))
+            .map((it) => it.getAsFile?.())
+            .filter(Boolean);
+          if (!imgs.length) return;
+          e.preventDefault();
+          const activeTid = store.dmActiveThreadId || viewEl?.dataset?.tid || '';
+          addPendingImageFiles(ctx, viewEl, activeTid, imgs);
         });
         input.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.repeat) {
             e.preventDefault();
             e.stopPropagation();
-            sendActiveDm(ctx);
+            if (!store.dmSending) sendActiveDm(ctx);
+          } else if (e.key === 'Escape') {
+            const activeTid = store.dmActiveThreadId || viewEl?.dataset?.tid || '';
+            if (activeTid && dmReplyTargetByThread.has(activeTid)) {
+              e.preventDefault();
+              e.stopPropagation();
+              clearReplyTarget(activeTid);
+              syncComposerExtras(ctx, viewEl, activeTid);
+            }
           }
         });
       }
@@ -1084,6 +1346,8 @@
       dmSuppressScrollPull = false;
       dmMediaToggleLock = false;
       ctx.store.dmUnsendingId = null;
+      clearAllReplyTargets();
+      clearAllPendingFiles();
       lastReadingFp = '';
       ctx.videoMirror?.stop?.();
     },
@@ -1129,6 +1393,61 @@
         sendActiveDm(ctx, el);
       },
 
+      'dm-reply-arm'(ctx, el) {
+        const mid = el.dataset.mid;
+        const tid = ctx.store.dmActiveThreadId || ctx.store.dmChat?.threadId || '';
+        if (!mid || !tid) return;
+        const msgs = getStoreMessages(ctx.store, tid);
+        const msg = (msgs.length ? msgs : (ctx.store.dmChat?.messages || [])).find((m) => m.id === mid);
+        if (!msg) return;
+        const tr = ctx.store.t();
+        const selfLabel = (ctx.store.config.displayName || '').trim() || tr.reading.you;
+        const thread = getStoreThreads(ctx.store).find((t) => t.id === tid) || null;
+        const partner = ctx.store.dmChat?.partnerName || thread?.name || tr.list.dmSub;
+        dmReplyTargetByThread.set(tid, {
+          id: msg.id,
+          isSelf: Boolean(msg.isSelf),
+          senderName: msg.isSelf ? selfLabel : (msg.senderName || partner),
+          text: msg.text || msg.sharedPosts?.[0]?.text || (msg.hasMedia ? '[Media]' : (msg.sharedPosts?.length ? '[Shared Post]' : '')),
+          hasMedia: Boolean(!msg.text && msg.hasMedia),
+          hasSharedPost: Boolean(!msg.text && !msg.hasMedia && msg.sharedPosts?.length)
+        });
+        const viewEl = ctx.root?.querySelector('.tco-dm-view');
+        syncComposerExtras(ctx, viewEl, tid);
+        const input = viewEl?.querySelector('#tco-dm-input');
+        if (input) {
+          try { input.focus({ preventScroll: true }); } catch (_) { input.focus(); }
+        }
+      },
+
+      'dm-reply-cancel'(ctx) {
+        const viewEl = ctx.root?.querySelector('.tco-dm-view');
+        const tid = ctx.store.dmActiveThreadId || viewEl?.dataset?.tid || '';
+        clearReplyTarget(tid);
+        syncComposerExtras(ctx, viewEl, tid);
+      },
+
+      'dm-attach-pick'(ctx) {
+        const fileInput = ctx.root?.querySelector('.tco-dm-view .tco-dm-file-input');
+        if (fileInput) fileInput.click();
+      },
+
+      'dm-attach-rm'(ctx, el) {
+        const fid = el.dataset.fid;
+        const viewEl = ctx.root?.querySelector('.tco-dm-view');
+        const tid = ctx.store.dmActiveThreadId || viewEl?.dataset?.tid || '';
+        if (!fid || !tid) return;
+        const list = dmPendingFilesByThread.get(tid) || [];
+        const removed = list.find((item) => item.id === fid);
+        if (removed?.url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+          try { URL.revokeObjectURL(removed.url); } catch (_) {}
+        }
+        const next = list.filter((item) => item.id !== fid);
+        if (next.length) dmPendingFilesByThread.set(tid, next);
+        else dmPendingFilesByThread.delete(tid);
+        syncComposerExtras(ctx, viewEl, tid);
+      },
+
       'dm-unsend-arm'(ctx, el) {
         armUnsend(ctx, el.dataset.mid);
       },
@@ -1154,8 +1473,11 @@
 
       'close-reading'(ctx) {
         const store = ctx.store;
+        const closingTid = store.dmActiveThreadId || store.dmChat?.threadId || '';
         disconnectTopObserver();
         dmAutoLoadReadyTid = '';
+        clearReplyTarget(closingTid);
+        clearPendingFiles(closingTid);
         store.dmActiveThreadId = null;
         store.dmChat = null;
         store.dmMessages = [];

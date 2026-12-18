@@ -1116,6 +1116,21 @@
         return;
       }
 
+      const isAudioAtt = /audio|voice/i.test(String(a.__typename || a.attachment_type || ''));
+      if (isAudioAtt) {
+        const audioUrl = [
+          a.audio_url,
+          a.voice_url,
+          a.playable_url,
+          a.attachment_cdn_url,
+          a.attachment_cdn_fallback_url
+        ].find((u) => typeof u === 'string' && /^https?:/i.test(u));
+        if (audioUrl) {
+          pushMediaItem({ type: 'audio', url: audioUrl.trim(), alt: 'Audio' });
+          return;
+        }
+      }
+
       const isVideoAtt = /video/i.test(String(a.__typename || a.attachment_type || ''));
       const vidUrl = String(
         (mp4Url && /^https?:/i.test(mp4Url) ? mp4Url : '') ||
@@ -1183,6 +1198,20 @@
         } else {
           pushSlideAttachment(src);
         }
+      }
+    }
+
+    const audioNodes = [
+      mi?.audio,
+      mi?.voice_media?.media?.audio,
+      ...contentObjs.flatMap((cObj) => [cObj?.audio, cObj?.voice_media?.media?.audio])
+    ];
+    for (const audioObj of audioNodes) {
+      if (!audioObj || typeof audioObj !== 'object') continue;
+      const audioUrl = [audioObj.audio_src, audioObj.audio_url, audioObj.playable_url]
+        .find((u) => typeof u === 'string' && /^https?:/i.test(u));
+      if (audioUrl) {
+        pushMediaItem({ type: 'audio', url: audioUrl.trim(), alt: 'Audio' });
       }
     }
 

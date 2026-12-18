@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.7.0';
-  TCO.VERSION_DISPLAY = '1.7.0';
+  TCO.VERSION = '1.7.1';
+  TCO.VERSION_DISPLAY = '1.7.1';
 
   TCO.getBuildVersion = () => {
     try {
@@ -362,6 +362,9 @@
         confirmUnsend: 'Confirm Unsend?',
         sharedPost: 'Shared post',
         dmReplyPh: 'Type a reply… (Enter to send, Shift+Enter for new line)',
+        dmReplyTo: 'Replying to',
+        dmCancelReply: 'Cancel reply',
+        dmAttachImage: 'Attach image',
         send: 'Send',
         selectToRead: 'Select an item to read',
         selectToReadSub: 'Nothing is selected',
@@ -439,6 +442,10 @@
         loadingOlder: 'Loading older messages…',
         dmSent: 'Message sent',
         dmSendFail: 'Could not locate Threads reply box — sync or press Alt+Shift+O',
+        dmReplyNoTarget: 'Could not locate target message for reply',
+        dmAttachFail: 'Could not attach image to native composer',
+        dmWrongThread: 'Conversation changed; message was not sent',
+        dmMaxImages: 'You can attach up to 10 images',
         unsending: 'Unsending message…',
         unsent: 'Message unsent',
         unsendFail: 'Could not unsend message — sync or press Alt+Shift+O',
@@ -639,6 +646,9 @@
         confirmUnsend: '確定收回？',
         sharedPost: '分享的貼文',
         dmReplyPh: '輸入回覆內容…（Enter 傳送，Shift+Enter 換行）',
+        dmReplyTo: '回覆',
+        dmCancelReply: '取消回覆',
+        dmAttachImage: '附加圖片',
         send: '傳送',
         selectToRead: '請選擇項目以進行閱讀',
         selectToReadSub: '尚未選取任何項目',
@@ -716,6 +726,10 @@
         loadingOlder: '正在載入較早訊息…',
         dmSent: '已傳送私人訊息',
         dmSendFail: '找不到原始回覆輸入框，請重新同步或按 Alt+Shift+O',
+        dmReplyNoTarget: '找不到可回覆的原始訊息',
+        dmAttachFail: '無法將圖片附加至原生輸入框',
+        dmWrongThread: '對話已切換，訊息未送出',
+        dmMaxImages: '最多可附加 10 張圖片',
         unsending: '正在收回訊息…',
         unsent: '已收回訊息',
         unsendFail: '無法收回此訊息，請重新同步或按 Alt+Shift+O',

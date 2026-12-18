@@ -240,6 +240,7 @@
       this.dmSending = false;
       this.dmUnsendingId = null;
       this.dmDraftByThread = new Map();
+      this._dmDeletedUntil = new Map();
       this.dmLastMsgCount = 0;
       this.dmBusy = false;
 
@@ -793,11 +794,18 @@
           const tid = rawTid ? String(rawTid) : '';
           if (!tid || !Array.isArray(rawMsgs)) continue;
 
+          const nowDelCheck = Date.now();
           const incomingMsgs = [];
           for (let idx = 0; idx < rawMsgs.length; idx++) {
             const rawMsg = rawMsgs[idx];
             if (!rawMsg || typeof rawMsg !== 'object') continue;
             const id = String(rawMsg.id || `dm-${tid}-${idx}`);
+            const delKey = `${tid}:${id}`;
+            const delExp = this._dmDeletedUntil.get(delKey);
+            if (delExp !== undefined) {
+              if (delExp > nowDelCheck) continue;
+              this._dmDeletedUntil.delete(delKey);
+            }
             const norm = TCO.Schema?.createDmMessage
               ? TCO.Schema.createDmMessage({ ...rawMsg, id })
               : { ...rawMsg, id };
@@ -974,6 +982,71 @@
         return ids.map((id) => this.entities.dmMessages[id]).filter(Boolean);
       }
       return this.dmHistoryByThread.get(tid) || [];
+    }
+
+    removeDmMessage(threadId, msgId, { ttlMs = 10000 } = {}) {
+      const tid = String(threadId || '').trim();
+      const mid = String(msgId || '').trim();
+      if (!tid || !mid) return false;
+
+      const ttl = Number(ttlMs) > 0 ? Number(ttlMs) : 10000;
+      this._dmDeletedUntil.set(`${tid}:${mid}`, Date.now() + ttl);
+
+      const prevMsgs = this.getDmMessages(tid);
+      const wasLast = prevMsgs.length > 0 && prevMsgs[prevMsgs.length - 1]?.id === mid;
+
+      let removed = false;
+      if (Object.prototype.hasOwnProperty.call(this.entities.dmMessages, mid)) {
+        delete this.entities.dmMessages[mid];
+        removed = true;
+      }
+      if (this._dmMsgOrder.delete(mid)) {
+        removed = true;
+      }
+
+      const ids = this.collections.dmMessageIdsByThreadId[tid];
+      if (Array.isArray(ids)) {
+        const nextIds = ids.filter((id) => id !== mid);
+        if (nextIds.length !== ids.length) {
+          this.collections.dmMessageIdsByThreadId[tid] = nextIds;
+          removed = true;
+        }
+      }
+
+      const hist = this.dmHistoryByThread.get(tid);
+      if (Array.isArray(hist)) {
+        const nextHist = hist.filter((m) => m?.id !== mid);
+        if (nextHist.length !== hist.length) {
+          this.dmHistoryByThread.set(tid, nextHist);
+          removed = true;
+        }
+      }
+
+      const remaining = this.getDmMessages(tid);
+      if (tid === this.dmActiveThreadId) {
+        this.dmMessages = remaining;
+        this.dmLastMsgCount = remaining.length;
+        if (this.dmChat && this.dmChat.threadId === tid) {
+          this.dmChat = { ...this.dmChat, messages: remaining };
+        }
+      }
+
+      if (wasLast && this.entities.dmThreads[tid]) {
+        const lastMsg = remaining.length ? remaining[remaining.length - 1] : null;
+        const nextPreview = lastMsg
+          ? (lastMsg.text || lastMsg.sharedPosts?.[0]?.text || (lastMsg.sharedPosts?.length ? '[Shared Post]' : (lastMsg.hasMedia ? '[Media]' : '')))
+          : '';
+        this.entities.dmThreads[tid] = {
+          ...this.entities.dmThreads[tid],
+          preview: nextPreview
+        };
+        this.dmThreads = this.getDmThreads();
+      }
+
+      if (removed) {
+        this.notifySlices(['dm']);
+      }
+      return removed;
     }
 
     getDmPageInfo(threadId) {
@@ -2046,6 +2119,7 @@
   );
   Store.getDmThreads = () => (activeStore ? activeStore.getDmThreads() : []);
   Store.getDmMessages = (threadId) => (activeStore ? activeStore.getDmMessages(threadId) : []);
+  Store.removeDmMessage = (threadId, msgId, opts) => (activeStore ? activeStore.removeDmMessage(threadId, msgId, opts) : false);
   Store.getDmUnreadCount = () => (activeStore ? activeStore.getDmUnreadCount() : 0);
   Store.markDmThreadRead = (threadId) => (activeStore ? activeStore.markDmThreadRead(threadId) : false);
   Store.commitFeed = (orderedIds, opts) => (
