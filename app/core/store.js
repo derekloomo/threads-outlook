@@ -148,7 +148,8 @@
         ancestorsByPostId: Object.create(null),
         replyPageInfoByPostId: Object.create(null),
         dmThreadIds: [],
-        dmMessageIdsByThreadId: Object.create(null)
+        dmMessageIdsByThreadId: Object.create(null),
+        dmPageInfoByThreadId: Object.create(null)
       };
       this._postOrder = new Set();
       this._dmMsgOrder = new Set();
@@ -859,6 +860,16 @@
                 this.dmChat = { ...this.dmChat, messages: merged };
               }
             }
+            let minTs = 0;
+            for (const m of merged) {
+              const ts = Number(m?.timestamp || 0);
+              if (Number.isFinite(ts) && ts > 0 && (minTs === 0 || ts < minTs)) {
+                minTs = ts;
+              }
+            }
+            if (minTs > 0) {
+              this.commitDmPageInfo(tid, { oldestTimestampMs: minTs }, { silent: true });
+            }
             changed = true;
           }
 
@@ -925,6 +936,94 @@
         return ids.map((id) => this.entities.dmMessages[id]).filter(Boolean);
       }
       return this.dmHistoryByThread.get(tid) || [];
+    }
+
+    getDmPageInfo(threadId) {
+      const tid = String(threadId || '').trim();
+      const stored = tid ? this.collections.dmPageInfoByThreadId?.[tid] : null;
+      const hasMore = typeof stored?.hasMore === 'boolean' ? stored.hasMore : undefined;
+      let oldestTimestampMs = Number(stored?.oldestTimestampMs || 0);
+      if (oldestTimestampMs <= 0 && tid) {
+        const msgs = this.getDmMessages(tid);
+        for (const m of msgs) {
+          const ts = Number(m?.timestamp || 0);
+          if (Number.isFinite(ts) && ts > 0 && (oldestTimestampMs === 0 || ts < oldestTimestampMs)) {
+            oldestTimestampMs = ts;
+          }
+        }
+      }
+      return {
+        hasMore,
+        cursor: String(stored?.cursor || ''),
+        oldestTimestampMs,
+        loadingOlder: Boolean(stored?.loadingOlder),
+        exhausted: Boolean(stored?.exhausted || hasMore === false)
+      };
+    }
+
+    commitDmPageInfo(threadId, patch, { silent = false } = {}) {
+      const tid = String(threadId || '').trim();
+      if (!tid || !patch || typeof patch !== 'object') return { changed: false, info: null };
+      if (!this.collections.dmPageInfoByThreadId) {
+        this.collections.dmPageInfoByThreadId = Object.create(null);
+      }
+      const prev = this.collections.dmPageInfoByThreadId[tid] || {
+        hasMore: undefined,
+        cursor: '',
+        oldestTimestampMs: 0,
+        loadingOlder: false,
+        exhausted: false
+      };
+      const nextCursor = (typeof patch.cursor === 'string' && patch.cursor.trim())
+        ? patch.cursor.trim()
+        : String(prev.cursor || '');
+      const nextHasMore = typeof patch.hasMore === 'boolean' ? patch.hasMore : prev.hasMore;
+      const nextLoading = typeof patch.loadingOlder === 'boolean'
+        ? patch.loadingOlder
+        : Boolean(prev.loadingOlder);
+      const nextExhausted = typeof patch.exhausted === 'boolean'
+        ? patch.exhausted
+        : (nextHasMore === false ? true : (nextHasMore === true ? false : Boolean(prev.exhausted)));
+      const prevOldest = Number(prev.oldestTimestampMs || 0);
+      const patchOldest = Number(patch.oldestTimestampMs || 0);
+      const nextOldest = (prevOldest > 0 && patchOldest > 0)
+        ? Math.min(prevOldest, patchOldest)
+        : (patchOldest > 0 ? patchOldest : prevOldest);
+
+      const changed =
+        prev.cursor !== nextCursor ||
+        prev.hasMore !== nextHasMore ||
+        Boolean(prev.loadingOlder) !== nextLoading ||
+        Boolean(prev.exhausted) !== nextExhausted ||
+        prevOldest !== nextOldest;
+
+      if (!changed) {
+        return { changed: false, info: prev };
+      }
+
+      const nextInfo = {
+        hasMore: nextHasMore,
+        cursor: nextCursor,
+        oldestTimestampMs: nextOldest,
+        loadingOlder: nextLoading,
+        exhausted: nextExhausted
+      };
+      this.collections.dmPageInfoByThreadId[tid] = nextInfo;
+      if (tid === this.dmActiveThreadId && typeof nextHasMore === 'boolean') {
+        this.dmHasMore = nextHasMore;
+      }
+      if (!silent) {
+        this.notifySlices(['dm']);
+      }
+      return { changed: true, info: nextInfo };
+    }
+
+    setDmPageLoading(threadId, loading) {
+      const tid = String(threadId || '').trim();
+      const val = Boolean(loading);
+      this.dmLoadingOlder = val;
+      if (!tid) return { changed: false };
+      return this.commitDmPageInfo(tid, { loadingOlder: val });
     }
 
     getDmUnreadCount() {
@@ -1483,6 +1582,8 @@
 
       const hasDmThreads = Boolean(entities.dmThreads && Object.keys(entities.dmThreads).length);
       const hasDmMsgs = Boolean(collections.dmMessageIdsByThreadId && Object.keys(collections.dmMessageIdsByThreadId).length);
+      const dmPageInfoMap = collections.dmPageInfoByThreadId || {};
+      const hasDmPageInfo = Boolean(Object.keys(dmPageInfoMap).length);
       if (hasDmThreads || hasDmMsgs || options.activeThreadId) {
         const messagesByThreadId = Object.create(null);
         for (const [tid, idList] of Object.entries(collections.dmMessageIdsByThreadId || {})) {
@@ -1499,6 +1600,13 @@
           silent: true
         });
         if (dmRes.changed) dirtySlices.add('dm');
+      }
+      if (hasDmPageInfo) {
+        for (const [tid, info] of Object.entries(dmPageInfoMap)) {
+          if (!tid || !info || typeof info !== 'object') continue;
+          const pRes = this.commitDmPageInfo(tid, info, { silent: true });
+          if (pRes.changed) dirtySlices.add('dm');
+        }
       }
 
       this.evictStaleEntities();
@@ -1519,7 +1627,7 @@
             feedKey: normalizeFeedKey(this.activeFeedKind),
             capturedAt: Date.now(),
             entities: { users: {}, posts: {}, dmThreads: {}, dmMessages: {} },
-            collections: { feedsByKey: {}, repliesByPostId: {}, ancestorsByPostId: {}, replyPageInfoByPostId: {}, dmMessageIdsByThreadId: {} }
+            collections: { feedsByKey: {}, repliesByPostId: {}, ancestorsByPostId: {}, replyPageInfoByPostId: {}, dmMessageIdsByThreadId: {}, dmPageInfoByThreadId: {} }
           };
 
       const cloneJson = (obj) => JSON.parse(JSON.stringify(obj));
@@ -1532,6 +1640,7 @@
       base.collections.ancestorsByPostId = cloneJson(this.collections.ancestorsByPostId || {});
       base.collections.replyPageInfoByPostId = cloneJson(this.collections.replyPageInfoByPostId || {});
       base.collections.dmMessageIdsByThreadId = cloneJson(this.collections.dmMessageIdsByThreadId || {});
+      base.collections.dmPageInfoByThreadId = cloneJson(this.collections.dmPageInfoByThreadId || {});
       return base;
     }
 

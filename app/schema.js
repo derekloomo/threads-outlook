@@ -412,7 +412,8 @@
         repliesByPostId: Object.create(null),
         ancestorsByPostId: Object.create(null),
         replyPageInfoByPostId: Object.create(null),
-        dmMessageIdsByThreadId: Object.create(null)
+        dmMessageIdsByThreadId: Object.create(null),
+        dmPageInfoByThreadId: Object.create(null)
       }
     };
   }

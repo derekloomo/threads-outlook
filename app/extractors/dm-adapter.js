@@ -30,17 +30,26 @@
     }) || boxes[0] || null;
   }
 
-  function ingestDmBatch(payload, meta = null, activeOverride = null) {
+  function ingestDmBatch(payload, meta = null, activeOverride = null, extraOpts = null) {
     if (!payload || typeof payload !== 'object' || !TCO.RelayParser?.normalizeDmPayload) return null;
     const activeId = activeOverride !== null ? activeOverride : getDmThreadId();
-    const batch = TCO.RelayParser.normalizeDmPayload(payload, meta, { activeThreadId: activeId });
+    const normOpts = {
+      ...(extraOpts && typeof extraOpts === 'object' ? extraOpts : {}),
+      activeThreadId: activeId
+    };
+    const batch = TCO.RelayParser.normalizeDmPayload(payload, meta, normOpts);
     const threadsCount = Object.keys(batch.entities?.dmThreads || {}).length;
     const msgIdsByThread = batch.collections?.dmMessageIdsByThreadId || {};
     const messagesCount = Object.values(msgIdsByThread).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0);
-    if (threadsCount > 0 || messagesCount > 0) {
-      TCO.Store?.ingestBatch?.(batch, { commitFeed: false, activeThreadId: activeId || undefined });
+    const pageInfoCount = Object.keys(batch.collections?.dmPageInfoByThreadId || {}).length;
+    if (threadsCount > 0 || messagesCount > 0 || pageInfoCount > 0) {
+      TCO.Store?.ingestBatch?.(batch, {
+        commitFeed: false,
+        activeThreadId: activeId || undefined,
+        preferPrepend: Boolean(extraOpts?.preferPrepend)
+      });
     }
-    return { batch, threadsCount, messagesCount };
+    return { batch, threadsCount, messagesCount, pageInfoCount };
   }
 
   function getBaseOrigin() {
@@ -226,9 +235,166 @@
     return task;
   }
 
+  const DM_QUERY_FRIENDLY_RE = /Slide.*Message|THMessaging.*Message|BarcelonaMessages|Direct.*Message|Thread.*Message/i;
+  const DM_THREAD_ID_KEYS = ['thread_id', 'threadId', 'threadID', 'thread_fbid', 'threadFbid', 'slide_thread_id', 'id'];
+  const DM_CURSOR_KEYS = ['before', 'after', 'cursor', 'start_cursor', 'end_cursor', 'prev_cursor', 'oldest_cursor'];
+  const DM_TS_KEYS = ['before_timestamp_ms', 'max_timestamp_ms', 'reference_timestamp_ms', 'min_timestamp_ms'];
+
+  const dmRelaySessionCache = {
+    lsd: '',
+    fbDtsg: '',
+    olderMessagesQuery: null
+  };
+  const dmOlderInFlight = new Map();
+
+  function extractDmTokensFromDom() {
+    if (dmRelaySessionCache.lsd && dmRelaySessionCache.fbDtsg) return;
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+    try {
+      const scripts = document.querySelectorAll('script');
+      for (const el of scripts) {
+        if (isForeign(el)) continue;
+        const txt = el?.textContent || '';
+        if (!txt) continue;
+        if (!dmRelaySessionCache.lsd && txt.includes('LSD')) {
+          const m =
+            txt.match(/\["LSD"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
+            txt.match(/"LSD"[^}]{0,120}"token"\s*:\s*"([^"]+)"/);
+          if (m?.[1]) dmRelaySessionCache.lsd = String(m[1]);
+        }
+        if (!dmRelaySessionCache.fbDtsg && txt.includes('DTSGInitialData')) {
+          const m =
+            txt.match(/\["DTSGInitialData"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
+            txt.match(/"DTSGInitialData"[^}]{0,120}"token"\s*:\s*"([^"]+)"/);
+          if (m?.[1]) dmRelaySessionCache.fbDtsg = String(m[1]);
+        }
+        if (dmRelaySessionCache.lsd && dmRelaySessionCache.fbDtsg) break;
+      }
+      if (!dmRelaySessionCache.fbDtsg && typeof document.querySelector === 'function') {
+        const dtsgInput = document.querySelector('input[name="fb_dtsg"]');
+        if (dtsgInput && !isForeign(dtsgInput) && dtsgInput.value) {
+          dmRelaySessionCache.fbDtsg = String(dtsgInput.value);
+        }
+      }
+    } catch (_) {}
+  }
+
+  function findVarKey(vars, candidates) {
+    if (!vars || typeof vars !== 'object') return null;
+    for (const k of candidates) {
+      if (Object.prototype.hasOwnProperty.call(vars, k)) {
+        return { key: k, inInput: false };
+      }
+    }
+    if (vars.input && typeof vars.input === 'object' && !Array.isArray(vars.input)) {
+      for (const k of candidates) {
+        if (Object.prototype.hasOwnProperty.call(vars.input, k)) {
+          return { key: k, inInput: true };
+        }
+      }
+    }
+    return null;
+  }
+
+  function inspectDmQueryVariables(vars) {
+    const tidHit = findVarKey(vars, DM_THREAD_ID_KEYS);
+    const curHit = findVarKey(vars, DM_CURSOR_KEYS);
+    const tsHit = findVarKey(vars, DM_TS_KEYS);
+    return {
+      threadIdKey: tidHit?.key || '',
+      threadIdInInput: Boolean(tidHit?.inInput),
+      cursorKey: curHit?.key || '',
+      cursorInInput: Boolean(curHit?.inInput),
+      timestampKey: tsHit?.key || '',
+      timestampInInput: Boolean(tsHit?.inInput)
+    };
+  }
+
+  function cloneVarsWithDmParams(template, tid, cursor, oldestTs) {
+    const vars = JSON.parse(JSON.stringify(template.variables || {}));
+    const applyVal = (key, inInput, value) => {
+      if (!key) return;
+      const target = (inInput && vars.input && typeof vars.input === 'object') ? vars.input : vars;
+      const orig = target[key];
+      if (typeof orig === 'number' && typeof value === 'number') {
+        target[key] = value;
+      } else if (typeof orig === 'number' && /^\d+$/.test(String(value))) {
+        target[key] = Number(value);
+      } else {
+        target[key] = value;
+      }
+    };
+    applyVal(template.threadIdKey, template.threadIdInInput, tid);
+    if (template.cursorKey && cursor) {
+      applyVal(template.cursorKey, template.cursorInInput, cursor);
+    }
+    if (template.timestampKey && oldestTs > 0) {
+      applyVal(template.timestampKey, template.timestampInInput, oldestTs);
+    }
+    return vars;
+  }
+
+  function learnDmQueryFromMeta(meta) {
+    if (!meta || typeof meta !== 'object') return;
+    if (typeof meta.lsd === 'string' && meta.lsd.trim()) {
+      dmRelaySessionCache.lsd = meta.lsd.trim();
+    }
+    if (typeof meta.fbDtsg === 'string' && meta.fbDtsg.trim()) {
+      dmRelaySessionCache.fbDtsg = meta.fbDtsg.trim();
+    }
+    const friendlyName = String(meta.friendlyName || '').trim();
+    const docId = String(meta.docId || '').trim();
+    const vars = meta.variables;
+    if (!friendlyName || !docId || !vars || typeof vars !== 'object') return;
+    if (!DM_QUERY_FRIENDLY_RE.test(friendlyName)) return;
+
+    const info = inspectDmQueryVariables(vars);
+    if (!info.threadIdKey) return;
+
+    const hasPaginationParam = Boolean(info.cursorKey || info.timestampKey);
+    const prev = dmRelaySessionCache.olderMessagesQuery;
+    const prevHasPagination = Boolean(prev && (prev.cursorKey || prev.timestampKey));
+    if (prevHasPagination && !hasPaginationParam) return;
+
+    try {
+      dmRelaySessionCache.olderMessagesQuery = {
+        friendlyName,
+        docId,
+        variables: JSON.parse(JSON.stringify(vars)),
+        ...info
+      };
+      if (TCO.isDevBuild?.()) {
+        console.debug('[TCO-DM-PAGE]', {
+          event: 'learn',
+          friendlyName,
+          docId,
+          threadIdKey: info.threadIdKey,
+          cursorKey: info.cursorKey || null,
+          timestampKey: info.timestampKey || null
+        });
+      }
+    } catch (_) {}
+  }
+
+  function parseGraphqlResponseChunks(rawText) {
+    if (typeof rawText !== 'string' || !rawText) return [];
+    if (TCO.RelayParser?.parseTapMessagePayloads) {
+      return TCO.RelayParser.parseTapMessagePayloads({ rawText });
+    }
+    const cleaned = rawText.replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
+    if (!cleaned) return [];
+    try {
+      const obj = JSON.parse(cleaned);
+      return obj && typeof obj === 'object' ? [obj] : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('message', (event) => {
       if (event.source !== window || event.data?.source !== 'tco-net-tap') return;
+      if (event.data.meta) learnDmQueryFromMeta(event.data.meta);
       const payloads = TCO.RelayParser?.parseTapMessagePayloads
         ? TCO.RelayParser.parseTapMessagePayloads(event.data)
         : (event.data.payload ? [event.data.payload] : []);
@@ -552,22 +718,120 @@
     return { grid: grid || targets[0] || null, targets };
   }
 
-  async function loadOlderDm(threadId) {
-    const tid = String(
-      threadId ||
-      getDmThreadId() ||
-      TCO.Store?.getActive?.()?.dmActiveThreadId ||
-      ''
-    ).trim();
+  async function loadOlderViaGraphql(tid, store, pageInfo) {
+    extractDmTokensFromDom();
+    const q = dmRelaySessionCache.olderMessagesQuery;
+    const tokenReady = Boolean(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg);
+    if (!q || !tokenReady || typeof fetch !== 'function') return null;
+
+    const cursor = String(pageInfo?.cursor || '').trim();
+    const oldestTs = Number(pageInfo?.oldestTimestampMs || 0);
+    const canUseCursor = Boolean(q.cursorKey && cursor);
+    const canUseTs = Boolean(q.timestampKey && oldestTs > 0);
+    if (!canUseCursor && !canUseTs) return null;
+
+    const vars = cloneVarsWithDmParams(q, tid, canUseCursor ? cursor : '', canUseTs ? oldestTs : 0);
+    const body = new URLSearchParams();
+    body.set('doc_id', q.docId);
+    body.set('fb_api_req_friendly_name', q.friendlyName);
+    body.set('variables', JSON.stringify(vars));
+    body.set('server_timestamps', 'true');
+    body.set('fb_api_caller_class', 'RelayModern');
+    if (dmRelaySessionCache.lsd) body.set('lsd', dmRelaySessionCache.lsd);
+    if (dmRelaySessionCache.fbDtsg) body.set('fb_dtsg', dmRelaySessionCache.fbDtsg);
+
+    const headers = {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'X-FB-Friendly-Name': q.friendlyName
+    };
+    if (dmRelaySessionCache.lsd) headers['X-FB-LSD'] = dmRelaySessionCache.lsd;
+
+    const resp = await fetch(`${getBaseOrigin()}/api/graphql`, {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers,
+      body: body.toString()
+    });
+    const finalUrl = String(resp?.url || '');
+    if (resp?.status === 401 || resp?.status === 403 || /\/login(?:\/|\?|$)/i.test(finalUrl)) {
+      return { ok: false, via: 'graphql', addedCount: 0, reason: 'session_expired' };
+    }
+    if (!resp || !resp.ok) return null;
+
+    const rawText = await resp.text();
+    const chunks = parseGraphqlResponseChunks(rawText);
+    if (!chunks.length) return null;
+
+    let hasUsablePayload = false;
+    let hasFatalError = false;
+    const reqMeta = {
+      friendlyName: q.friendlyName,
+      docId: q.docId,
+      variables: vars,
+      source: 'dm-graphql-older'
+    };
+    const beforeCount = (store?.getDmMessages?.(tid) || []).length;
+    if (store) store.dmOlderWindowUntil = Date.now() + 4500;
+
+    for (const chunk of chunks) {
+      if (!chunk || typeof chunk !== 'object') continue;
+      if (chunk.errors?.length && !chunk.data) {
+        hasFatalError = true;
+        continue;
+      }
+      const res = ingestDmBatch(chunk, reqMeta, null, {
+        targetThreadId: tid,
+        source: 'dm-graphql-older',
+        preferPrepend: true
+      });
+      if (res && (res.messagesCount > 0 || res.pageInfoCount > 0 || chunk.data)) {
+        hasUsablePayload = true;
+      }
+    }
+
+    if (!hasUsablePayload || (hasFatalError && !hasUsablePayload)) {
+      return null;
+    }
+
+    const afterCount = (store?.getDmMessages?.(tid) || []).length;
+    const addedCount = Math.max(0, afterCount - beforeCount);
+    const nextPi = store?.getDmPageInfo?.(tid);
+    if (TCO.isDevBuild?.()) {
+      console.debug('[TCO-DM-PAGE]', {
+        event: 'load',
+        via: 'graphql',
+        friendlyName: q.friendlyName,
+        docId: q.docId,
+        threadIdKey: q.threadIdKey,
+        cursorKey: q.cursorKey || null,
+        timestampKey: q.timestampKey || null,
+        addedCount,
+        hasMore: nextPi?.hasMore
+      });
+    }
+    return {
+      ok: true,
+      via: 'graphql',
+      addedCount,
+      hasMore: nextPi?.hasMore
+    };
+  }
+
+  async function loadOlderViaSpaScroll(tid, store, beforeCount) {
     let { grid, targets } = findDmScrollTargets();
     if (!targets.length || (tid && getDmThreadId() !== tid)) {
       const ready = tid
         ? await ensureNativeDmThread(tid)
         : await ensureNativeDmPage();
-      if (!ready) return false;
+      if (!ready) {
+        return { ok: false, via: 'spa-scroll', addedCount: 0, hasMore: store?.getDmPageInfo?.(tid)?.hasMore };
+      }
       ({ grid, targets } = findDmScrollTargets());
     }
-    if (!targets.length) return false;
+    if (!targets.length) {
+      return { ok: false, via: 'spa-scroll', addedCount: 0, hasMore: store?.getDmPageInfo?.(tid)?.hasMore };
+    }
 
     const nudgeToOlderEdge = (el, toEdge) => {
       let colRev = false;
@@ -590,6 +854,7 @@
       }
     };
 
+    if (store) store.dmOlderWindowUntil = Date.now() + 4500;
     for (const el of targets) nudgeToOlderEdge(el, false);
     const triggerOlder = () => {
       for (const el of targets) nudgeToOlderEdge(el, true);
@@ -598,9 +863,84 @@
         try { spinner.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch (_) {}
       }
     };
-    requestAnimationFrame(triggerOlder);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(triggerOlder);
+    else triggerOlder();
     setTimeout(triggerOlder, 240);
-    return true;
+
+    const pollDeadline = Date.now() + 2000;
+    while (Date.now() < pollDeadline) {
+      await waitMs(200);
+      const curLen = (store?.getDmMessages?.(tid) || []).length;
+      const curPi = store?.getDmPageInfo?.(tid);
+      if (curLen > beforeCount || curPi?.hasMore === false) break;
+    }
+
+    const afterCount = (store?.getDmMessages?.(tid) || []).length;
+    const addedCount = Math.max(0, afterCount - beforeCount);
+    const nextPi = store?.getDmPageInfo?.(tid);
+    if (TCO.isDevBuild?.()) {
+      console.debug('[TCO-DM-PAGE]', {
+        event: 'load',
+        via: 'spa-scroll',
+        addedCount,
+        hasMore: nextPi?.hasMore
+      });
+    }
+    return {
+      ok: true,
+      via: 'spa-scroll',
+      addedCount,
+      hasMore: nextPi?.hasMore
+    };
+  }
+
+  async function loadOlderDm(threadId) {
+    const store = TCO.Store?.getActive?.() || null;
+    const tid = String(
+      threadId ||
+      store?.dmActiveThreadId ||
+      getDmThreadId() ||
+      ''
+    ).trim();
+    if (!tid) {
+      return { ok: false, via: 'none', addedCount: 0, reason: 'no_thread' };
+    }
+
+    if (dmOlderInFlight.has(tid)) {
+      return dmOlderInFlight.get(tid);
+    }
+
+    const pi = store?.getDmPageInfo?.(tid);
+    if (pi && (pi.hasMore === false || pi.exhausted)) {
+      return { ok: true, via: 'exhausted', addedCount: 0, hasMore: false };
+    }
+
+    const task = (async () => {
+      const beforeCount = (store?.getDmMessages?.(tid) || []).length;
+      store?.setDmPageLoading?.(tid, true);
+      if (store) store.dmOlderWindowUntil = Date.now() + 4500;
+
+      // Track 1: pure GraphQL pagination (zero background SPA switch)
+      try {
+        const gqlRes = await loadOlderViaGraphql(tid, store, pi);
+        if (gqlRes) return gqlRes;
+      } catch (err) {
+        if (TCO.isDevBuild?.()) {
+          console.debug('[TCO-DM-PAGE]', { event: 'graphql-fallback', error: String(err?.message || err) });
+        }
+      }
+
+      // Track 2: SPA cold-start fallback (learns olderMessagesQuery via net-tap)
+      return loadOlderViaSpaScroll(tid, store, beforeCount);
+    })()
+      .catch((err) => ({ ok: false, via: 'error', addedCount: 0, reason: String(err?.message || 'error') }))
+      .finally(() => {
+        dmOlderInFlight.delete(tid);
+        store?.setDmPageLoading?.(tid, false);
+      });
+
+    dmOlderInFlight.set(tid, task);
+    return task;
   }
 
   function scrollDmLatest() {

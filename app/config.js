@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.7.0.3';
-  TCO.VERSION_DISPLAY = '1.7.0-dev.3 (1217-1732)';
+  TCO.VERSION = '1.7.0.4';
+  TCO.VERSION_DISPLAY = '1.7.0-dev.4 (1218-1301)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -348,6 +348,8 @@
         suggestedSub: (n) => `Suggested Contact: ${n}`,
         dmTitle: (n) => `Direct Message — ${n}`,
         loadOlder: 'Load older',
+        dmLoadingOlder: 'Loading older messages…',
+        dmBeginningOfThread: 'Beginning of conversation',
         sync: 'Sync',
         dmMediaBlocked: 'Pictures and media were blocked. Press Space or click to show.',
         dmMediaShown: 'Media attachments are shown.',
@@ -623,6 +625,8 @@
         suggestedSub: (n) => `連絡人建議：${n}`,
         dmTitle: (n) => `私人訊息 — ${n}`,
         loadOlder: '載入較早訊息',
+        dmLoadingOlder: '載入較早訊息中…',
+        dmBeginningOfThread: '已達對話起點',
         sync: '同步',
         dmMediaBlocked: '已封鎖對話中的圖片與媒體（按空白鍵或點擊顯示）。',
         dmMediaShown: '已顯示對話中的圖片／影片附件。',

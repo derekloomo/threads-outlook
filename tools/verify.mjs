@@ -1689,6 +1689,139 @@ function runOfflineFixtureTests(tco, errors) {
   ctxStore.clearReadingHistory();
   assert(ctxStore.readingHistory.length === 0, 'expected clearReadingHistory to empty stack');
 
+  // 18. DM pagination page_info extraction & pure older-messages merge without overwriting thread metadata
+  casesRun++;
+  const dmPageStore = new tco.Store(tco.DEFAULT_CONFIG);
+  const slideThreadPayload = {
+    data: {
+      get_slide_mailbox_for_iris_subscription: {
+        id: 'viewer_fbid_1',
+        threads_by_folder: {
+          edges: [
+            {
+              node: {
+                __typename: 'SlideThread',
+                id: 'tid_18',
+                as_micg_interface: {
+                  __isTHMessagingViewerThread: 'THViewer1To1Thread',
+                  id: 'tid_18',
+                  participants: {
+                    nodes: [
+                      {
+                        __typename: 'THMessagingUser',
+                        as_micg_interface: {
+                          id: 'viewer_fbid_1',
+                          igid: 'viewer_igid_1',
+                          username: 'me_user',
+                          name: 'Me'
+                        }
+                      },
+                      {
+                        __typename: 'THMessagingUser',
+                        as_micg_interface: {
+                          id: 'alice_fbid',
+                          igid: 'alice_igid',
+                          username: 'alice_u',
+                          name: 'Alice',
+                          profile_pic_uri: 'https://example.com/alice.jpg'
+                        }
+                      }
+                    ]
+                  },
+                  messages: {
+                    page_info: {
+                      has_previous_page: true,
+                      start_cursor: 'CUR_OLDER_1'
+                    },
+                    edges: [
+                      {
+                        node: {
+                          __typename: 'SlideMessage',
+                          message_id: 'dm_18_new_1',
+                          timestamp_ms: 1730002000000,
+                          sender_fbid: 'alice_fbid',
+                          content: { text: 'Message at 2000' }
+                        }
+                      },
+                      {
+                        node: {
+                          __typename: 'SlideMessage',
+                          message_id: 'dm_18_new_2',
+                          timestamp_ms: 1730003000000,
+                          sender_fbid: 'viewer_fbid_1',
+                          is_sent_by_viewer: true,
+                          content: { text: 'Message at 3000' }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  };
+
+  const slidePageBatch = tco.RelayParser.normalizeDmPayload(slideThreadPayload, { friendlyName: 'SlideThreadQuery' });
+  const initPageInfo = slidePageBatch.collections?.dmPageInfoByThreadId?.tid_18;
+  assert(initPageInfo?.hasMore === true, `expected Slide dmPageInfo.hasMore=true, got ${initPageInfo?.hasMore}`);
+  assert(initPageInfo?.cursor === 'CUR_OLDER_1', `expected cursor=CUR_OLDER_1, got ${initPageInfo?.cursor}`);
+  assert(initPageInfo?.oldestTimestampMs === 1730002000000, `expected oldestTimestampMs=1730002000000, got ${initPageInfo?.oldestTimestampMs}`);
+
+  dmPageStore.ingestBatch(slidePageBatch, { commitFeed: false });
+  assert(dmPageStore.entities.dmThreads?.tid_18?.name === 'Alice', `expected initial thread name Alice, got ${dmPageStore.entities.dmThreads?.tid_18?.name}`);
+  assert(dmPageStore.entities.dmThreads?.tid_18?.avatarUrl === 'https://example.com/alice.jpg', 'expected initial Alice avatarUrl');
+  assert(dmPageStore.getDmPageInfo('tid_18')?.hasMore === true, 'expected Store getDmPageInfo hasMore=true');
+
+  const pureOlderPayload = {
+    data: {
+      thread_messages: {
+        page_info: {
+          has_previous_page: false,
+          start_cursor: 'CUR_START_18'
+        },
+        edges: [
+          {
+            node: {
+              __typename: 'SlideMessage',
+              message_id: 'dm_18_old_1',
+              timestamp_ms: 1730001000000,
+              sender_fbid: 'alice_fbid',
+              content: { text: 'Older message at 1000' }
+            }
+          }
+        ]
+      }
+    }
+  };
+
+  const olderPageBatch = tco.RelayParser.normalizeDmPayload(
+    pureOlderPayload,
+    { friendlyName: 'BarcelonaMessagesOlderQuery', docId: '99999', variables: { thread_id: 'tid_18', before: 'CUR_OLDER_1' } },
+    { targetThreadId: 'tid_18', source: 'dm-graphql-older' }
+  );
+  assert(olderPageBatch.entities.dmThreads?.tid_18 === undefined, 'pure older-messages batch must NOT fabricate a Thread xxxx entity');
+  assert(
+    JSON.stringify(olderPageBatch.collections?.dmMessageIdsByThreadId?.tid_18) === '["dm_18_old_1"]',
+    `expected dm_18_old_1 extracted, got ${JSON.stringify(olderPageBatch.collections?.dmMessageIdsByThreadId?.tid_18)}`
+  );
+  assert(olderPageBatch.collections?.dmPageInfoByThreadId?.tid_18?.hasMore === false, 'expected pure older batch hasMore=false');
+  assert(olderPageBatch.collections?.dmPageInfoByThreadId?.tid_18?.oldestTimestampMs === 1730001000000, 'expected pure older batch oldestTimestampMs=1730001000000');
+
+  dmPageStore.ingestBatch(olderPageBatch, { commitFeed: false, preferPrepend: true });
+  const mergedDm18 = dmPageStore.getDmMessages('tid_18').map((m) => m.id);
+  assert(
+    JSON.stringify(mergedDm18) === '["dm_18_old_1","dm_18_new_1","dm_18_new_2"]',
+    `expected ascending merged DM order, got ${JSON.stringify(mergedDm18)}`
+  );
+  assert(dmPageStore.entities.dmThreads?.tid_18?.name === 'Alice', 'pure older batch must preserve existing thread name Alice');
+  assert(dmPageStore.entities.dmThreads?.tid_18?.avatarUrl === 'https://example.com/alice.jpg', 'pure older batch must preserve existing avatarUrl');
+  const finalDm18Info = dmPageStore.getDmPageInfo('tid_18');
+  assert(finalDm18Info.hasMore === false && finalDm18Info.exhausted === true, 'expected Store dmPageInfo exhausted after final page');
+  assert(finalDm18Info.oldestTimestampMs === 1730001000000, `expected Store oldestTimestampMs=1730001000000, got ${finalDm18Info.oldestTimestampMs}`);
+
   return casesRun;
 }
 
