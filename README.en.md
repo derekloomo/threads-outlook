@@ -10,23 +10,26 @@
 [![Manifest V3](https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-107c10.svg)](manifest.json)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-424242.svg)](package.json)
 
-**A client-side Chrome & Edge (Manifest V3) extension that transforms Threads (`threads.com` / `threads.net`) into a Classic Desktop Mail reading workspace (Windows 11 Fluent Light) — 100% local execution with zero external servers, zero credential access, and full English / Traditional Chinese bilingual support.**
+**Turns Threads (`threads.com` / `threads.net`) into a calm, distraction-free classic desktop mail reading workspace — running 100% locally in your browser with zero external servers and zero access to your login credentials.**
 
 ---
 
-## Features (v1.7.0)
+## Key Features (v1.7.0)
 
-- **Normalized JSON Feed & Direct Permalinks**: Passive payload interception (`app/net-tap.js`) backed by a normalized Store supports **For You (`/`), Following (`/following`), Liked (`/liked`), Saved (`/saved`)** (preserving native save/like ordering), **Search, Quoted Posts**, and direct `/post/<post_id>/<slug>` permalinks (including encoded CJK slugs and `/media`), with DOM scraping kept as fallback.
-- **Original Post Context & In-Pane Navigation**: Displays reposted sources, ancestor thread chains with vertical connectors, and quoted cards—click any original post to view it in place with a **Back to previous post** history bar.
-- **Zero-Jump Replies & Safe Background Actions**: Background-first **Load replies** expansion and **Load more replies** pagination; Like and Repost run background-first optimistic updates with automatic failure rollback, guest sign-in protection, and background focus-trap guards.
-- **Direct Messages (Beta) Opt-In Workspace**: Disabled by default; enable **Enable Direct Messages (Beta)** in Settings to unlock the classic three-pane DM workspace with reply-to quote jump highlighting, reaction pills, GIFs/animated stickers, image/video attachments, shared-post cards, styled unavailable cards, scroll-top auto-load older pagination with anti-jump scroll locking, quick reply, tiered background polling, left-nav unread badges (`1–9` / `9+`), and tab title indicators. When disabled, visiting `/messages` suspends the overlay cleanly for native Threads DM.
-- **Seamless Native Composer Handoff**: Clicking **New email** or pressing `N` switches directly to Threads' native composer.
-- **Classic Mail Disguise & Privacy Controls**:
-  - **Style B Branding & Tab Disguise**: Blue mail envelope × `@` icon alongside `disguiseTab` neutral mail tab title and favicon masking.
-  - **Safe-Landing Blank Reading Pane**: Starts with a blank reading pane by default so media and post content stay hidden until selected.
-  - **Unread Blue Bar & Inline Feedback**: Classic left unread bar, **Mark as unread**, and direct button status feedback (`Liked ✓`, `Synced ✓`).
-  - **Media Blur & Click-to-Unlock**: Blurs images, link thumbnails, and videos by default; hover slightly peeks, clicking an individual image temporarily reveals it (auto-reblurring on post switch), with lightbox navigation and live MSE video mirroring.
-  - **Bilingual UI**: Switch instantly between **English** and **繁體中文** from the toolbar popup.
+- **Read Threads Like Email**: Clean three-pane layout supporting **For You**, **Following**, **Liked**, **Saved** (keeping your original save/like order), search results, and direct links to shared posts.
+
+- **Original Post Context & Quick Return**: Displays reposted sources and parent thread chains so you never lose context—click any original post to read it in place and jump back with **Back to previous post**.
+
+- **Inline Replies & Smooth Interactions**: Expand replies and load more comments right inside the reading pane without leaving the page or losing your scroll position; likes and reposts respond right away.
+
+- **Built-In Privacy Controls**:
+  - **Blank Reading Pane on Start**: Keeps the reading area empty until you click a post.
+  - **Media Blur by Default**: Blurs photos, link thumbnails, and videos automatically; hover to peek slightly, or press `Space` / click a single image to temporarily reveal it (re-blurs when switching posts), with full-size image viewing and inline video playback.
+  - **Low-Key Tab Disguise**: Masks your browser tab title and icon to look like a regular mail tab.
+
+- **Direct Messages (Beta)**: Off by default and opt-in from the extension popup—adds a three-pane inbox with quick reply, clickable reply quotes, emoji reactions, GIFs/stickers, photo/video support, auto-loading older messages on scroll, and unread badges.
+
+- **Bilingual UI & Shortcuts**: Switch between **English** and **繁體中文** anytime from the toolbar popup, browse posts with `J` / `K`, or press `N` to compose in native Threads.
 
 ---
 
@@ -60,7 +63,7 @@
 
 ## Privacy & Disclaimer
 
-- **100% Local Execution**: Requires only `storage` and `threads.com` / `threads.net` host permissions (no `tabs` permission). Everything runs inside your local browser with zero external relays, zero credential or cookie collection, and zero analytics/telemetry. See [`PRIVACY.md`](PRIVACY.md).
+- **100% Local & Private**: Everything happens locally inside your browser—your preferences stay on your device, and no browsing history, cookies, credentials, or messages are ever collected or sent anywhere. See [`PRIVACY.md`](PRIVACY.md).
 - **Non-Affiliation**: Independent open-source project not affiliated with **Meta Platforms, Inc. (Threads)**. Press `Alt+Shift+O` anytime to return to native Threads.
 
 ---
