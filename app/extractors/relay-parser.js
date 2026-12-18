@@ -1240,7 +1240,8 @@
   }
 
   function normalizeDmPayload(rawPayload, meta = null, opts = {}) {
-    const batch = TCO.Schema.createStandardBatch(opts.source || 'dm-relay', null);
+    const source = String(opts.source || meta?.source || 'dm-relay');
+    const batch = TCO.Schema.createStandardBatch(source, null);
     if (!rawPayload || typeof rawPayload !== 'object') return batch;
 
     const { viewerIgid, viewerFbid } = detectSlideViewerIds(rawPayload);
@@ -1253,7 +1254,7 @@
     const INBOX_QUERY_RE = /ThreadList|Inbox|Mailbox|Folder|ThreadsByFolder|Pending|Request|Search/i;
     const payloadIsInboxList = Boolean(
       INBOX_QUERY_RE.test(String(meta?.friendlyName || '')) ||
-      opts.source === 'dm-inbox-sjs' ||
+      source === 'dm-inbox-sjs' ||
       rawPayload?.data?.threads_by_folder ||
       rawPayload?.threads_by_folder
     );
@@ -1336,8 +1337,7 @@
         msgContainer?.pageInfo ||
         rawNode?.messages?.page_info ||
         rawNode?.messages?.pageInfo ||
-        rawNode?.page_info ||
-        rawNode?.pageInfo ||
+        (rawNode === msgContainer ? (rawNode?.page_info || rawNode?.pageInfo) : null) ||
         null;
       const startCandidates = [
         pageInfo?.start_cursor,
@@ -1417,7 +1417,7 @@
       };
     };
 
-    const mergeBatchDmPageInfo = (tid, info) => {
+    const mergeBatchDmPageInfo = (tid, info, parsedCount = 0) => {
       if (!tid || !info) return;
       const prev = batch.collections.dmPageInfoByThreadId[tid] || {};
       const nextStartCursor = info.startCursor || prev.startCursor || '';
@@ -1436,7 +1436,11 @@
       }
       let nextHasMore = prev.hasMore;
       if (!info.fromInboxList && typeof info.hasMore === 'boolean') {
-        nextHasMore = info.hasMore;
+        if (prev.hasMore === true && info.hasMore === false && parsedCount === 0 && source !== 'dm-graphql-older') {
+          nextHasMore = true;
+        } else {
+          nextHasMore = info.hasMore;
+        }
       }
       if (nextFromInbox) {
         nextHasMore = undefined;
@@ -1650,7 +1654,7 @@
         { fromInboxList: isInbox }
       );
       if (slidePageInfo) {
-        mergeBatchDmPageInfo(id, slidePageInfo);
+        mergeBatchDmPageInfo(id, slidePageInfo, msgs.length);
       }
       const newestMsg = mergedMsgs[mergedMsgs.length - 1] || null;
       const snippetText = String(
@@ -1759,19 +1763,43 @@
       const mergedRawMsgs = msgs.length ? mergeThreadMessagesIntoBatch(id, msgs) : [];
       const rawPageInfo = extractDmPageInfo(raw.messages, raw, mergedRawMsgs.length ? mergedRawMsgs : msgs, { fromInboxList: isInbox });
       if (rawPageInfo) {
-        mergeBatchDmPageInfo(id, rawPageInfo);
+        mergeBatchDmPageInfo(id, rawPageInfo, msgs.length);
       }
+    };
+
+    const isDmMessageLikeEntry = (entry) => {
+      const n = entry?.node || entry;
+      if (!n || typeof n !== 'object') return false;
+      const mi = (n.as_micg_interface && typeof n.as_micg_interface === 'object') ? n.as_micg_interface : n;
+      return Boolean(
+        mi.message_id ||
+        mi.item_id ||
+        n.message_id ||
+        n.item_id ||
+        n.__typename === 'SlideMessage' ||
+        mi.__typename === 'SlideMessage' ||
+        n.__typename === 'TH1To1Message' ||
+        mi.__typename === 'TH1To1Message'
+      );
     };
 
     const ingestStandaloneDmMessages = (node) => {
       if (!node || typeof node !== 'object') return false;
       const iface = (node.as_micg_interface && typeof node.as_micg_interface === 'object') ? node.as_micg_interface : null;
-      const msgConn =
+      const explicitMsgObj =
         (node.messages && typeof node.messages === 'object' && !Array.isArray(node.messages)) ? node.messages :
-        (iface?.messages && typeof iface.messages === 'object' && !Array.isArray(iface.messages)) ? iface.messages :
-        ((Array.isArray(node.edges) || Array.isArray(node.nodes)) && (node.page_info || node.pageInfo || /MessageConnection/i.test(String(node.__typename || '')) || (node.edges?.[0]?.node?.message_id || node.edges?.[0]?.node?.as_micg_interface || node.edges?.[0]?.node?.timestamp_ms || node.nodes?.[0]?.message_id || node.nodes?.[0]?.as_micg_interface || node.nodes?.[0]?.timestamp_ms))) ? node :
-        null;
-      const directItems = Array.isArray(node.items) && !Array.isArray(node.users) ? node.items : null;
+        ((iface?.messages && typeof iface.messages === 'object' && !Array.isArray(iface.messages)) ? iface.messages : null);
+      const isMsgConnTyped = /Message.*Connection/i.test(String(node.__typename || '')) &&
+        (Array.isArray(node.edges) || Array.isArray(node.nodes));
+      const hasEdgeMsg = Array.isArray(node.edges) && node.edges.length > 0 && node.edges.some(isDmMessageLikeEntry);
+      const hasNodeMsg = Array.isArray(node.nodes) && node.nodes.length > 0 && node.nodes.some(isDmMessageLikeEntry);
+      const msgConn = explicitMsgObj || ((isMsgConnTyped || hasEdgeMsg || hasNodeMsg) ? node : null);
+      const directItems = (
+        Array.isArray(node.items) &&
+        !Array.isArray(node.users) &&
+        node.items.length > 0 &&
+        node.items.some(isDmMessageLikeEntry)
+      ) ? node.items : null;
       if (!msgConn && !directItems) return false;
 
       const containerKey = msgConn || directItems;
@@ -1821,7 +1849,7 @@
       const merged = msgs.length ? mergeThreadMessagesIntoBatch(candidateTid, msgs) : [];
       const pageInfo = extractDmPageInfo(msgConn, node, merged.length ? merged : msgs, { fromInboxList: payloadIsInboxList });
       if (pageInfo) {
-        mergeBatchDmPageInfo(candidateTid, pageInfo);
+        mergeBatchDmPageInfo(candidateTid, pageInfo, msgs.length);
       }
       return Boolean(msgs.length || pageInfo);
     };
@@ -1840,13 +1868,19 @@
       }
 
       const inboxObj = cur.inbox || cur.direct_inbox || null;
-      if (inboxObj && Array.isArray(inboxObj.threads)) {
-        for (const rt of inboxObj.threads) {
-          if (rt && typeof rt === 'object') inboxListThreads.add(rt);
-          ingestRawThread(rt, { fromInboxList: true });
+      if (inboxObj && typeof inboxObj === 'object') {
+        handledMessageContainers.add(inboxObj);
+        if (Array.isArray(inboxObj.threads)) {
+          for (const rt of inboxObj.threads) {
+            if (rt && typeof rt === 'object') inboxListThreads.add(rt);
+            ingestRawThread(rt, { fromInboxList: true });
+          }
         }
       }
 
+      if (cur.threads_by_folder && typeof cur.threads_by_folder === 'object') {
+        handledMessageContainers.add(cur.threads_by_folder);
+      }
       if (Array.isArray(cur.threads_by_folder?.edges)) {
         for (const edge of cur.threads_by_folder.edges) {
           const tNode = edge?.node || edge;

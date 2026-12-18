@@ -54,7 +54,7 @@
   const apiCodeByMediaPk = new Map();
   const apiFetchInFlight = new Map();
   const permalinkHydrateTs = new Map();
-  const POST_DETAIL_PATH_RE = /^(?:\/@([^/]+))?\/(?:post|t)\/([A-Za-z0-9_-]+)\/?$/i;
+  const POST_DETAIL_PATH_RE = /^(?:\/@([^/]+))?\/(?:post|t)\/([A-Za-z0-9_-]+)(?:\/(?!(?:activity|likes|reposts|quotes)(?:\/|$)).*)?$/i;
 
   const relaySessionCache = {
     lsd: null,
@@ -231,7 +231,7 @@
     if (!postId || typeof document === 'undefined') return null;
     const cached = postNodeIndex.get(postId);
     if (cached && document.contains(cached)) return cached;
-    const strictRe = new RegExp('(?:/@[^/]+)?/(?:post|t)/' + escapeRegex(postId) + '/?(?:$|\\?)', 'i');
+    const strictRe = new RegExp('(?:/@[^/]+)?/(?:post|t)/' + escapeRegex(postId) + '(?:/(?!(?:activity|likes|reposts|quotes)(?:/|$|\\?|#))[^?#]*)?(?:$|\\?|#)', 'i');
     for (const a of document.querySelectorAll('a[href*="/post/"], a[href*="/t/"]')) {
       if (isForeign(a) || a.closest('[hidden]')) continue;
       if (!strictRe.test(a.getAttribute('href') || '')) continue;
@@ -740,6 +740,7 @@
     const author = m?.[1] || fallbackAuthor || '';
     const id = m?.[2] || postId || '';
     if (author && id) return `${origin}/@${author}/post/${id}`;
+    if (id) return `${origin}/post/${id}`;
     if (rawUrl) {
       const parsed = U.safeParseUrl(rawUrl, origin);
       if (parsed) {
@@ -747,7 +748,6 @@
         return `${parsed.origin}${cleanedPath}`;
       }
     }
-    if (id) return `${origin}/post/${id}`;
     return '';
   }
 
@@ -2098,7 +2098,9 @@
   TCO.FeedAdapter = {
     getPageFeedKind,
     isOnHomeFeed,
+    getPostDetailInfo,
     getPostDetailId,
+    buildCleanPostUrl,
     ensurePermalinkHydrated,
     readActions,
     readFeedOrDetailSnapshot,

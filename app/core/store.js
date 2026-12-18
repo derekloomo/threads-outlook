@@ -966,7 +966,7 @@
       };
     }
 
-    commitDmPageInfo(threadId, patch, { silent = false } = {}) {
+    commitDmPageInfo(threadId, patch, { silent = false, source = '' } = {}) {
       const tid = String(threadId || '').trim();
       if (!tid || !patch || typeof patch !== 'object') return { changed: false, info: null };
       if (!this.collections.dmPageInfoByThreadId) {
@@ -984,6 +984,15 @@
         loadingOlder: false,
         exhausted: false
       };
+      const prevOldest = Number(prev.oldestTimestampMs || 0);
+      const patchOldest = Number(patch.oldestTimestampMs || 0);
+      if (
+        (source === 'dm-thread-sjs' || source === 'dm-inbox-sjs') &&
+        prevOldest > 0 &&
+        patchOldest > prevOldest
+      ) {
+        return { changed: false, info: prev };
+      }
       const isInboxPatch = Boolean(patch.fromInboxList);
       const nextStartCursor = (typeof patch.startCursor === 'string' && patch.startCursor.trim())
         ? patch.startCursor.trim()
@@ -1024,8 +1033,6 @@
         ? patch.loadingOlder
         : Boolean(prev.loadingOlder);
       const nextExhausted = Boolean(nextHasMore === false);
-      const prevOldest = Number(prev.oldestTimestampMs || 0);
-      const patchOldest = Number(patch.oldestTimestampMs || 0);
       const nextOldest = (prevOldest > 0 && patchOldest > 0)
         ? Math.min(prevOldest, patchOldest)
         : (patchOldest > 0 ? patchOldest : prevOldest);
@@ -1654,7 +1661,7 @@
       if (hasDmPageInfo) {
         for (const [tid, info] of Object.entries(dmPageInfoMap)) {
           if (!tid || !info || typeof info !== 'object') continue;
-          const pRes = this.commitDmPageInfo(tid, info, { silent: true });
+          const pRes = this.commitDmPageInfo(tid, info, { silent: true, source: batch.source || '' });
           if (pRes.changed) dirtySlices.add('dm');
         }
       }

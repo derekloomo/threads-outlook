@@ -35,6 +35,7 @@
     const activeId = activeOverride !== null ? activeOverride : getDmThreadId();
     const normOpts = {
       ...(extraOpts && typeof extraOpts === 'object' ? extraOpts : {}),
+      source: extraOpts?.source || meta?.source || 'dm-relay',
       activeThreadId: activeId
     };
     const batch = TCO.RelayParser.normalizeDmPayload(payload, meta, normOpts);
@@ -551,10 +552,21 @@
       const payloads = TCO.RelayParser?.parseTapMessagePayloads
         ? TCO.RelayParser.parseTapMessagePayloads(event.data)
         : (event.data.payload ? [event.data.payload] : []);
-      if (event.data.meta) learnDmQueryFromMeta(event.data.meta, payloads);
+      const meta = event.data.meta || null;
+      if (meta) learnDmQueryFromMeta(meta, payloads);
+      const { hasThreadsByFolder, hasMessages } = inspectDmResponsePayloads(payloads);
+      const fname = String(meta?.friendlyName || '');
+      const tapUrl = String(meta?.url || '');
+      const isDmPacket = Boolean(
+        hasMessages ||
+        hasThreadsByFolder ||
+        (fname && (DM_QUERY_FRIENDLY_RE.test(fname) || DM_QUERY_BLACKLIST_RE.test(fname))) ||
+        /direct_v2|\/messages(?:\/|\?|$)/i.test(tapUrl)
+      );
+      if (!isDmPacket) return;
       for (const payload of payloads) {
         try {
-          ingestDmBatch(payload, event.data.meta || null);
+          ingestDmBatch(payload, meta);
         } catch (err) {
           console.warn('[TCO] normalizeDmPayload error:', err);
         }

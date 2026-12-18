@@ -2009,6 +2009,167 @@ function runOfflineFixtureTests(tco, errors) {
   guardStore.commitDmPageInfo('tid_20', { hasMore: true, fromInboxList: false });
   assert(guardStore.getDmPageInfo('tid_20').hasMore === true && guardStore.getDmPageInfo('tid_20').exhausted === false, '20e true hasMore must reset exhausted=false');
 
+  // 21. DM Part A: threads_by_folder & unrelated empty connection page_info isolation + poll cursor protection
+  casesRun++;
+  const inboxWithActivePayload = {
+    data: {
+      threads_by_folder: {
+        page_info: { has_previous_page: false, has_next_page: false },
+        edges: [
+          {
+            node: {
+              __typename: 'SlideThread',
+              id: 'tid_21',
+              as_micg_interface: {
+                __isTHMessagingViewerThread: 'THViewer1To1Thread',
+                id: 'tid_21',
+                messages: {
+                  page_info: { has_previous_page: false, has_next_page: false, start_cursor: 'INB_1' },
+                  edges: []
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  };
+  const b21a = tco.RelayParser.normalizeDmPayload(inboxWithActivePayload, null, { activeThreadId: 'tid_21' });
+  assert(
+    b21a.collections?.dmPageInfoByThreadId?.tid_21?.hasMore !== false,
+    `21a threads_by_folder must not set active thread hasMore=false, got ${b21a.collections?.dmPageInfoByThreadId?.tid_21?.hasMore}`
+  );
+
+  const emptyParticipantsPayload = {
+    data: {
+      participants: {
+        edges: [],
+        page_info: { has_previous_page: false, has_next_page: false }
+      }
+    }
+  };
+  const b21b = tco.RelayParser.normalizeDmPayload(emptyParticipantsPayload, null, { activeThreadId: 'tid_21' });
+  assert(
+    b21b.collections?.dmPageInfoByThreadId?.tid_21 === undefined,
+    '21a unrelated empty participants connection must not emit dmPageInfoByThreadId for activeThreadId'
+  );
+
+  const sjsInboxBatch = tco.RelayParser.normalizeDmPayload(
+    {
+      data: {
+        threads: [
+          {
+            __typename: 'SlideThread',
+            id: 'tid_21',
+            as_micg_interface: {
+              __isTHMessagingViewerThread: 'THViewer1To1Thread',
+              id: 'tid_21',
+              participants: { nodes: [] },
+              messages: { page_info: { has_previous_page: false, has_next_page: false } }
+            }
+          }
+        ]
+      }
+    },
+    { source: 'dm-inbox-sjs' }
+  );
+  assert(sjsInboxBatch.source === 'dm-inbox-sjs', `21b expected batch.source=dm-inbox-sjs, got ${sjsInboxBatch.source}`);
+  assert(
+    sjsInboxBatch.collections?.dmPageInfoByThreadId?.tid_21?.hasMore === undefined,
+    `21b expected dm-inbox-sjs hasMore=undefined, got ${sjsInboxBatch.collections?.dmPageInfoByThreadId?.tid_21?.hasMore}`
+  );
+
+  const pollGuardStore = new tco.Store(tco.DEFAULT_CONFIG);
+  pollGuardStore.commitDmPageInfo('tid_21', {
+    cursor: 'CUR_OLD_21',
+    startCursor: 'CUR_OLD_21',
+    hasMore: true,
+    oldestTimestampMs: 1730001000000,
+    fromInboxList: false
+  });
+  pollGuardStore.commitDmPageInfo(
+    'tid_21',
+    {
+      cursor: 'CUR_NEW_21',
+      startCursor: 'CUR_NEW_21',
+      hasMore: false,
+      oldestTimestampMs: 1730005000000,
+      fromInboxList: false
+    },
+    { source: 'dm-thread-sjs' }
+  );
+  const kept21 = pollGuardStore.getDmPageInfo('tid_21');
+  assert(
+    kept21.cursor === 'CUR_OLD_21' &&
+    kept21.hasMore === true &&
+    kept21.oldestTimestampMs === 1730001000000 &&
+    kept21.exhausted === false,
+    `21c poll guard failed: ${JSON.stringify(kept21)}`
+  );
+
+  // 22. Part B: Post detail URLs with trailing slug / media / encoded CJK characters
+  casesRun++;
+  const slugCases = [
+    {
+      path: '/@steven_wang_0871/post/DeYA0-iG2_f/',
+      author: 'steven_wang_0871',
+      id: 'DeYA0-iG2_f',
+      clean: 'https://www.threads.com/@steven_wang_0871/post/DeYA0-iG2_f',
+      expectDetail: true
+    },
+    {
+      path: '/@steven_wang_0871/post/DeYA0-iG2_f/some-english-slug',
+      author: 'steven_wang_0871',
+      id: 'DeYA0-iG2_f',
+      clean: 'https://www.threads.com/@steven_wang_0871/post/DeYA0-iG2_f',
+      expectDetail: true
+    },
+    {
+      path: '/@steven_wang_0871/post/DeYA0-iG2_f/%E4%B8%AD%E6%96%87%E6%A8%99%E9%A1%8C',
+      author: 'steven_wang_0871',
+      id: 'DeYA0-iG2_f',
+      clean: 'https://www.threads.com/@steven_wang_0871/post/DeYA0-iG2_f',
+      expectDetail: true
+    },
+    {
+      path: '/@steven_wang_0871/post/DeYA0-iG2_f/media',
+      author: 'steven_wang_0871',
+      id: 'DeYA0-iG2_f',
+      clean: 'https://www.threads.com/@steven_wang_0871/post/DeYA0-iG2_f',
+      expectDetail: true
+    },
+    {
+      path: '/post/DeYA0-iG2_f/some-slug',
+      author: '',
+      id: 'DeYA0-iG2_f',
+      clean: 'https://www.threads.com/post/DeYA0-iG2_f',
+      expectDetail: true
+    },
+    {
+      path: '/@steven_wang_0871/post/DeYA0-iG2_f/activity',
+      author: '',
+      id: null,
+      clean: null,
+      expectDetail: false
+    }
+  ];
+
+  for (const sc of slugCases) {
+    drawerCtx.window.location.pathname = sc.path;
+    const kind = drawerTco.FeedAdapter.getPageFeedKind();
+    const info = drawerTco.FeedAdapter.getPostDetailInfo(sc.path);
+    if (sc.expectDetail) {
+      assert(kind === 'detail', `22 expected kind=detail for ${sc.path}, got ${kind}`);
+      assert(info?.detailId === sc.id, `22 expected detailId=${sc.id} for ${sc.path}, got ${info?.detailId}`);
+      assert(info?.detailAuthor === sc.author, `22 expected detailAuthor=${sc.author} for ${sc.path}, got ${info?.detailAuthor}`);
+      const cleaned = drawerTco.FeedAdapter.buildCleanPostUrl(`https://www.threads.com${sc.path}`);
+      assert(cleaned === sc.clean, `22 expected clean=${sc.clean}, got ${cleaned}`);
+    } else {
+      assert(kind !== 'detail' && info === null, `22 expected non-detail for ${sc.path}, got kind=${kind}`);
+    }
+  }
+  drawerCtx.window.location.pathname = '/';
+
   return casesRun;
 }
 
