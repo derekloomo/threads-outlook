@@ -6,6 +6,20 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-18
+
+繁體中文
+
+Direct Messages（Beta）回覆區補強：支援指定訊息回覆（輸入框上方顯示回覆預覽條，按 `Esc` 可取消；支援純文字、媒體與分享貼文卡片引用定位，相容無 `aria-label` 的原生回覆按鈕）；支援附圖傳送（選檔、輸入框貼上圖片、拖放圖片，單次上限 10 張，支援純圖或圖文混送與預覽移除）；新增音訊／語音訊息解析與原生 `<audio>` 播放器渲染；新增跨對話防誤送保護（送出前核對目前對話 ID，避免快速切換對話時誤送對象）。
+
+修復 DM Unsend（收回訊息）：補齊原生工具列 hover 觸發、`<svg><title>More</title></svg>` 按鈕辨識與選單／確認視窗輪詢機制，並加上對話 ID 核對；Store 新增 `removeDmMessage` 與短期防復活保護，收回後立即自畫面移除並更新對話預覽，不被背景輪詢覆蓋還原。
+
+English
+
+Direct Messages (Beta) Composer Upgrades: Add reply-to-message composing with preview bar (`Esc` to cancel) and reliable targeting for text, media, and shared posts (including unlabeled native reply buttons); support image attachments (file picker, paste, and drag-and-drop up to 10 images, image-only or mixed sends with thumbnail removal); add audio/voice message parsing and inline `<audio>` playback; add wrong-thread send protection.
+
+Fix DM Unsend: Restore unsend reliability with proper toolbar hover triggering, `<svg><title>More</title></svg>` button detection, menu/dialog polling, and thread ID verification, paired with immediate Store removal (`removeDmMessage`) and a short-term anti-resurrection guard so background polling does not restore unsent messages.
+
 ## [1.7.0] - 2026-12-18
 
 繁體中文
