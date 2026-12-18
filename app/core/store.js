@@ -155,6 +155,7 @@
       this._dmMsgOrder = new Set();
       this.pending = {
         likes: Object.create(null),
+        reposts: Object.create(null),
         replies: Object.create(null)
       };
       this.ui = {
@@ -435,6 +436,35 @@
       };
     }
 
+    applyPendingRepostToPost(post) {
+      if (!post?.id) return post;
+      const lock = this.pending.reposts[post.id];
+      if (!lock) return post;
+      if (lock.expiresAt <= Date.now()) {
+        delete this.pending.reposts[post.id];
+        return post;
+      }
+      if (
+        Boolean(post.viewerState?.isReposted) === lock.reposted &&
+        post.metrics?.reposts === lock.reposts &&
+        post.metrics?.repostsLabel === lock.repostsLabel
+      ) {
+        return post;
+      }
+      return {
+        ...post,
+        viewerState: {
+          ...post.viewerState,
+          isReposted: lock.reposted
+        },
+        metrics: {
+          ...post.metrics,
+          reposts: lock.reposts,
+          repostsLabel: lock.repostsLabel
+        }
+      };
+    }
+
     resolvePost(idOrPost) {
       const raw = typeof idOrPost === 'string'
         ? (this.entities.posts[idOrPost] || this.postsById.get(idOrPost) || (this.detailPost?.id === idOrPost ? this.detailPost : null))
@@ -491,7 +521,7 @@
           };
         }
       }
-      return this.applyPendingLikeToPost(post);
+      return this.applyPendingRepostToPost(this.applyPendingLikeToPost(post));
     }
 
     upsertEntities({ users, posts } = {}, { silent = false } = {}) {
@@ -564,7 +594,7 @@
           if (prevE && prevE.timestamp > 0 && (!mergedE.timestamp || mergedE.timestamp <= 0)) {
             mergedE = { ...mergedE, timestamp: prevE.timestamp, rawTime: mergedE.rawTime || prevE.rawTime };
           }
-          this.entities.posts[ep.id] = this.applyPendingLikeToPost(mergedE);
+          this.entities.posts[ep.id] = this.applyPendingRepostToPost(this.applyPendingLikeToPost(mergedE));
           touchPostOrder(ep.id);
         };
 
@@ -638,10 +668,18 @@
             author: { ...merged.author, avatarUrl: prev.author.avatarUrl }
           };
         }
-        merged = this.applyPendingLikeToPost(merged);
+        if (prev && prev.viewerState?.isReposted !== undefined && merged.viewerState?.isReposted === undefined) {
+          merged = {
+            ...merged,
+            viewerState: { ...merged.viewerState, isReposted: prev.viewerState.isReposted }
+          };
+        }
+        merged = this.applyPendingRepostToPost(this.applyPendingLikeToPost(merged));
         touchPostOrder(id);
 
-        const isChanged = !prev || (TCO.Schema?.hasPostChanged ? TCO.Schema.hasPostChanged(prev, merged) : prev !== merged);
+        const isChanged = !prev ||
+          (TCO.Schema?.hasPostChanged ? TCO.Schema.hasPostChanged(prev, merged) : prev !== merged) ||
+          Boolean(prev.viewerState?.isReposted) !== Boolean(merged.viewerState?.isReposted);
         if (!prev || isChanged) {
           this.entities.posts[id] = merged;
           if (!this.knownReplyIds.has(id)) {
@@ -1399,6 +1437,74 @@
       return { rolledBack: false };
     }
 
+    applyOptimisticRepost(postId, reposted, reposts, ttlMs = 4500, repostsLabel = null) {
+      if (!postId) return null;
+      const id = String(postId);
+      const target = this.getPost(id) || this.findPostById(id);
+      const existingPending = this.pending.reposts[id];
+      const prevReposted = existingPending ? existingPending.prevReposted : Boolean(target?.viewerState?.isReposted);
+      const prevReposts = existingPending ? existingPending.prevReposts : Number(target?.metrics?.reposts || 0);
+      const prevRepostsLabel = existingPending ? existingPending.prevRepostsLabel : String(target?.metrics?.repostsLabel || '');
+      const nextReposted = Boolean(reposted);
+      const nextReposts = Math.max(0, Number(reposts) || 0);
+      let nextLabel = repostsLabel !== null && repostsLabel !== undefined ? String(repostsLabel) : '';
+      if (repostsLabel === null || repostsLabel === undefined) {
+        const prevLabel = String(target?.metrics?.repostsLabel || '').trim();
+        if (prevLabel && !/^\d[\d,]*$/.test(prevLabel)) {
+          nextLabel = prevLabel;
+        } else {
+          nextLabel = nextReposts > 0 ? String(nextReposts) : '';
+        }
+      }
+
+      this.pending.reposts[id] = {
+        prevReposted,
+        prevReposts,
+        prevRepostsLabel,
+        reposted: nextReposted,
+        reposts: nextReposts,
+        repostsLabel: nextLabel,
+        expiresAt: Date.now() + ttlMs
+      };
+
+      this._patchPostEverywhere(id, (p) => this.applyPendingRepostToPost(p));
+      this.notifySlices(['feed', 'reading']);
+      return this.getPost(id) || this.findPostById(id);
+    }
+
+    reconcileRepostMutation(postId, { ok, reposted, reposts, repostsLabel } = {}) {
+      if (!postId) return { rolledBack: false };
+      const id = String(postId);
+      const lock = this.pending.reposts[id];
+      delete this.pending.reposts[id];
+
+      if (!ok) {
+        if (!lock) return { rolledBack: false };
+        this._patchPostEverywhere(id, (p) => ({
+          ...p,
+          viewerState: { ...p.viewerState, isReposted: lock.prevReposted },
+          metrics: { ...p.metrics, reposts: lock.prevReposts, repostsLabel: lock.prevRepostsLabel }
+        }));
+        this.notifySlices(['feed', 'reading']);
+        return { rolledBack: true };
+      }
+
+      if (reposted !== undefined || reposts !== undefined || repostsLabel !== undefined) {
+        this._patchPostEverywhere(id, (p) => {
+          const nextReposted = reposted !== undefined ? Boolean(reposted) : Boolean(p.viewerState?.isReposted);
+          const nextReposts = reposts !== undefined ? Math.max(0, Number(reposts) || 0) : Number(p.metrics?.reposts || 0);
+          const nextLbl = repostsLabel !== undefined ? String(repostsLabel) : String(p.metrics?.repostsLabel || '');
+          return {
+            ...p,
+            viewerState: { ...p.viewerState, isReposted: nextReposted },
+            metrics: { ...p.metrics, reposts: nextReposts, repostsLabel: nextLbl }
+          };
+        });
+      }
+      this.notifySlices(['feed', 'reading']);
+      return { rolledBack: false };
+    }
+
     reconcileReplyMutation(parentId, realReplyPost, { ok } = {}) {
       if (!parentId) return { rolledBack: false };
       const pid = String(parentId);
@@ -1518,6 +1624,9 @@
           }
         }
         for (const pid of Object.keys(this.pending.likes || {})) {
+          protectId(pid);
+        }
+        for (const pid of Object.keys(this.pending.reposts || {})) {
           protectId(pid);
         }
         for (const [tid, item] of Object.entries(this.pending.replies || {})) {
@@ -1950,6 +2059,12 @@
   );
   Store.reconcileLikeMutation = (postId, result) => (
     activeStore ? activeStore.reconcileLikeMutation(postId, result) : { rolledBack: false }
+  );
+  Store.applyOptimisticRepost = (postId, reposted, reposts, ttlMs, repostsLabel) => (
+    activeStore ? activeStore.applyOptimisticRepost(postId, reposted, reposts, ttlMs, repostsLabel) : null
+  );
+  Store.reconcileRepostMutation = (postId, result) => (
+    activeStore ? activeStore.reconcileRepostMutation(postId, result) : { rolledBack: false }
   );
   Store.reconcileReplyMutation = (parentId, realReplyPost, result) => (
     activeStore ? activeStore.reconcileReplyMutation(parentId, realReplyPost, result) : { rolledBack: false }

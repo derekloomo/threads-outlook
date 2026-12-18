@@ -2477,6 +2477,178 @@ function runOfflineFixtureTests(tco, errors) {
   );
   themeView.unmount();
 
+  // 27. Phase 1-B: Optimistic repost, reconciliation rollback & GraphQL-first toggleRepost
+  casesRun++;
+  let repDomClicks = 0;
+  let repFetchCalls = 0;
+  let repLastFetchUrl = '';
+  let repLastFetchBody = '';
+  const repMockBtn = {
+    tagName: 'BUTTON',
+    childNodes: [],
+    getAttribute(attr) { return attr === 'aria-label' ? 'Repost' : null; },
+    querySelector() { return null; },
+    closest(sel) {
+      if (sel === '[data-pressable-container="true"]') return repMockHost;
+      if (sel === '[hidden]' || sel === '#tco-app-root' || sel === 'a[href*="login"]') return null;
+      return null;
+    },
+    click() { repDomClicks++; }
+  };
+  const repMockAnchor = {
+    tagName: 'A',
+    getAttribute(attr) { return attr === 'href' ? '/@alice/post/P_REP_1' : null; },
+    closest(sel) {
+      if (sel === '[data-pressable-container="true"]') return repMockHost;
+      return null;
+    }
+  };
+  const repMockHost = {
+    tagName: 'DIV',
+    closest() { return null; },
+    querySelectorAll(sel) {
+      return sel.includes('button') ? [repMockBtn] : [];
+    }
+  };
+  const repSandbox = {
+    console,
+    URL,
+    URLSearchParams,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    RegExp,
+    JSON,
+    Promise,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Error,
+    TypeError,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-verify' },
+    document: {
+      cookie: '',
+      body: { contains: (n) => n === repMockHost },
+      contains: (n) => n === repMockHost || n === repMockBtn,
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        return sel.includes('/post/') ? [repMockAnchor] : [];
+      }
+    },
+    fetch: (url, opts) => {
+      repFetchCalls++;
+      repLastFetchUrl = String(url || '');
+      repLastFetchBody = String(opts?.body || '');
+      return Promise.resolve({ ok: true, text: async () => '{"data":{"repost":true}}' });
+    },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {}
+  };
+  repSandbox.window = repSandbox;
+  repSandbox.self = repSandbox;
+  repSandbox.globalThis = repSandbox;
+  const repCtx = vm.createContext(repSandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/feed-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, repCtx, { filename: rel });
+  }
+  const repTco = repCtx.window.TCO;
+  const repStore = new repTco.Store(repTco.DEFAULT_CONFIG);
+  const seedRepPost = repTco.Schema.createPostRecord({
+    id: 'P_REP_1',
+    pk: '777001',
+    username: 'alice',
+    text: 'Repostable post',
+    reposts: 3,
+    repostsLabel: '3'
+  });
+  repStore.upsertEntities({ posts: [seedRepPost] });
+
+  // 27a: applyOptimisticRepost & reconcileRepostMutation({ ok: false }) rollback
+  repStore.applyOptimisticRepost('P_REP_1', true, 4, 4500, '4');
+  const optResolved = repStore.resolvePost('P_REP_1');
+  assert(
+    optResolved?.viewerState?.isReposted === true &&
+    optResolved?.metrics?.reposts === 4 &&
+    optResolved?.metrics?.repostsLabel === '4',
+    `27a expected optimistic repost state, got ${JSON.stringify(optResolved?.viewerState)} / ${JSON.stringify(optResolved?.metrics)}`
+  );
+  const rbRes = repStore.reconcileRepostMutation('P_REP_1', { ok: false });
+  const afterRb = repStore.resolvePost('P_REP_1');
+  assert(
+    rbRes?.rolledBack === true &&
+    afterRb?.viewerState?.isReposted === false &&
+    afterRb?.metrics?.reposts === 3 &&
+    afterRb?.metrics?.repostsLabel === '3',
+    `27a expected rollback on failure, got rb=${JSON.stringify(rbRes)} metrics=${JSON.stringify(afterRb?.metrics)}`
+  );
+
+  // 27b: handleRelayTapMessage RepostMutation failure triggers rollback
+  repStore.applyOptimisticRepost('P_REP_1', true, 4, 4500, '4');
+  repTco.FeedAdapter.handleRelayTapMessage({
+    payload: { errors: [{ message: 'repost failed' }] },
+    meta: { ok: false, friendlyName: 'BarcelonaRepostMutation', variables: { mediaID: '777001' } }
+  });
+  const afterTapRb = repStore.resolvePost('P_REP_1');
+  assert(
+    afterTapRb?.viewerState?.isReposted === false &&
+    afterTapRb?.metrics?.reposts === 3 &&
+    afterTapRb?.metrics?.repostsLabel === '3',
+    `27b expected handleRelayTapMessage failure rollback, got ${JSON.stringify(afterTapRb?.viewerState)} / ${JSON.stringify(afterTapRb?.metrics)}`
+  );
+
+  // 27c: toggleRepost DOM fallback before cache, then GraphQL-first after caching repostQuery + lsd
+  repTco.FeedAdapter.toggleRepost('P_REP_1', true);
+  assert(
+    repDomClicks === 1 && repFetchCalls === 0,
+    `27c expected DOM fallback before cache, got domClicks=${repDomClicks} fetchCalls=${repFetchCalls}`
+  );
+  repTco.FeedAdapter.handleRelayTapMessage({
+    payload: { data: {} },
+    meta: {
+      ok: true,
+      friendlyName: 'BarcelonaRepostMutation',
+      docId: '99901',
+      lsd: 'LSD_REP',
+      variables: { mediaID: '777001' }
+    }
+  });
+  assert(
+    repTco.FeedAdapter._inspectRelaySessionCache?.().repostQuery?.docId === '99901',
+    '27c expected repostQuery docId=99901 to be cached'
+  );
+  repTco.FeedAdapter.toggleRepost('P_REP_1', true);
+  assert(
+    repFetchCalls === 1 &&
+    repDomClicks === 1 &&
+    repLastFetchUrl.endsWith('/api/graphql') &&
+    repLastFetchBody.includes('doc_id=99901') &&
+    repLastFetchBody.includes('lsd=LSD_REP') &&
+    repLastFetchBody.includes('BarcelonaRepostMutation') &&
+    repLastFetchBody.includes('777001'),
+    `27c expected GraphQL toggleRepost dispatch, got fetchCalls=${repFetchCalls} domClicks=${repDomClicks} url=${repLastFetchUrl} body=${repLastFetchBody}`
+  );
+
   return casesRun;
 }
 
