@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.6.3';
-  TCO.VERSION_DISPLAY = '1.6.3';
+  TCO.VERSION = '1.7.0';
+  TCO.VERSION_DISPLAY = '1.7.0';
 
   TCO.getBuildVersion = () => {
     try {
@@ -157,6 +157,12 @@
       const qa = post.content.quotedPost.author?.username || 'user';
       base = zh ? `轉寄：${qa} 的訊息` : `FW: Message from ${qa}`;
     }
+    if (!base && post.content?.repostedPost) {
+      const rp = post.content.repostedPost;
+      const rpFirst = String(rp.content?.text || '').split('\n').map((s) => s.trim()).find(Boolean) || '';
+      const ra = rp.author?.username || 'user';
+      base = rpFirst || (zh ? `轉發：${ra} 的貼文` : `Reposted from ${ra}`);
+    }
     if (!base) base = zh ? `來自 ${post.author.username} 的新訊息` : `New message from ${post.author.username}`;
     const trimmed = base.length > 72 ? `${base.slice(0, 72)}…` : base;
     return trimmed;
@@ -169,6 +175,10 @@
     if (body) return body.slice(0, 120);
     if (post.content?.quotedPost) {
       return `FW: ${post.content.quotedPost.author?.username || ''}: ${post.content.quotedPost.content?.text || ''}`.slice(0, 120);
+    }
+    if (post.content?.repostedPost) {
+      const rp = post.content.repostedPost;
+      return `${rp.author?.username ? `@${rp.author.username}: ` : ''}${rp.content?.text || ''}`.slice(0, 120);
     }
     if ((post.content?.media || []).length) {
       return zh ? '（此郵件包含多媒體附件）' : '(This message contains media attachments)';
@@ -304,6 +314,12 @@
         showSubReplies: 'Show replies',
         forwardedFrom: 'Forwarded from',
         quotedFallback: '(Quoted message)',
+        repostedBy: (u) => `Reposted by @${u}`,
+        replyingTo: (u) => `Replying to @${u}`,
+        originalPost: 'Original post',
+        viewOriginalPost: 'View original post',
+        backToPreviousPost: '← Back to previous post',
+        repostFallback: '(Reposted message)',
         imgBadge: (i) => `Image #${i} (Click to show)`,
         vidBadge: (i) => `Video #${i} (Muted)`,
         close: 'Close',
@@ -332,6 +348,8 @@
         suggestedSub: (n) => `Suggested Contact: ${n}`,
         dmTitle: (n) => `Direct Message — ${n}`,
         loadOlder: 'Load older',
+        dmLoadingOlder: 'Loading older messages…',
+        dmBeginningOfThread: 'Beginning of conversation',
         sync: 'Sync',
         dmMediaBlocked: 'Pictures and media were blocked. Press Space or click to show.',
         dmMediaShown: 'Media attachments are shown.',
@@ -573,6 +591,12 @@
         showSubReplies: '顯示回覆',
         forwardedFrom: '轉寄自',
         quotedFallback: '（引用內容）',
+        repostedBy: (u) => `由 @${u} 轉發`,
+        replyingTo: (u) => `回覆 @${u}`,
+        originalPost: '原貼文',
+        viewOriginalPost: '檢視原貼文',
+        backToPreviousPost: '← 返回上一篇',
+        repostFallback: '（轉發內容）',
         imgBadge: (i) => `圖片附件 #${i}（點擊顯示）`,
         vidBadge: (i) => `影片附件 #${i}（預設靜音）`,
         close: '關閉',
@@ -601,6 +625,8 @@
         suggestedSub: (n) => `連絡人建議：${n}`,
         dmTitle: (n) => `私人訊息 — ${n}`,
         loadOlder: '載入較早訊息',
+        dmLoadingOlder: '載入較早訊息中…',
+        dmBeginningOfThread: '已達對話起點',
         sync: '同步',
         dmMediaBlocked: '已封鎖對話中的圖片與媒體（按空白鍵或點擊顯示）。',
         dmMediaShown: '已顯示對話中的圖片／影片附件。',

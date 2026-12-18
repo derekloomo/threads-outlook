@@ -6,6 +6,28 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-18
+
+繁體中文
+
+原貼文脈絡與閱讀窗格原地導航：完整顯示轉發原貼文、回覆串文的上層原貼文鏈（含垂直連接線）與引用卡片；點擊原貼文可直接於閱讀窗格原地切換，並支援「← 返回上一篇」退回。
+
+閱讀區去 DOM 化與互動升級：轉發改採背景優先樂觀更新與失敗自動回滾，回覆展開與載入更多優先採用背景資料載入，操作更流暢。
+
+Direct Messages（Beta）全面強化：歷史訊息升級為背景優先混合分頁，支援捲頂自動載入與防跳動捲軸鎖定，並防止背景輪詢覆蓋已翻頁進度；新增引用回覆（點擊跳轉高亮）、表情回應膠囊、GIF／動態貼圖與不可用訊息低調卡片。
+
+貼文連結與可擴充主題地基：支援帶尾段文字（含中文網址與媒體路徑）的 `/post/<ID>/...` 貼文直開連結，並建立可擴充的語意化主題樣式架構。
+
+English
+
+Original Post Context & In-Pane Navigation: Displays reposted sources, ancestor thread chains with vertical connectors, and quoted cards—click any original post to view it in place with "Back to previous post" history navigation.
+
+JSON-First Reading Actions: Upgraded Repost to background-first optimistic updates with automatic failure rollback, and prioritized background data loading for expanding and paginating replies.
+
+Direct Messages (Beta) Upgrades: Hybrid background pagination with scroll-top auto-load, anti-jump scroll locking, and poll cursor protection; adds clickable reply-to quotes with jump highlight, reaction pills, GIFs/animated stickers, and styled unavailable message cards.
+
+Permalink & Extensible Theme Foundation: Supports `/post/<ID>/<slug>` URLs (including encoded CJK slugs and `/media`) and introduces an extensible semantic CSS theme architecture.
+
 ## [1.6.3] - 2026-12-17
 
 繁體中文

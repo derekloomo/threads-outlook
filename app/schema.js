@@ -49,7 +49,9 @@
       parentAuthor: asStr(src.parentAuthor),
       isOp: Boolean(src.isOp),
       hasExpandReplies: Boolean(src.hasExpandReplies),
-      expandRepliesLabel: asStr(src.expandRepliesLabel)
+      expandRepliesLabel: asStr(src.expandRepliesLabel),
+      replyToAuthor: asStr(src.replyToAuthor),
+      replyToPostId: asStr(src.replyToPostId)
     };
   }
 
@@ -83,22 +85,40 @@
     const rawQuoted = src.quotedPost !== undefined ? src.quotedPost : contentSrc?.quotedPost;
     const quotedPost =
       depth < 1 && rawQuoted && typeof rawQuoted === 'object'
-        ? createPostRecord({ ...rawQuoted, quotedPost: null }, depth + 1)
+        ? createPostRecord({ ...rawQuoted, quotedPost: null, repostedPost: null }, depth + 1)
         : null;
     const quotedPostId = asStr(src.quotedPostId ?? contentSrc?.quotedPostId ?? quotedPost?.id ?? '');
+
+    const rawReposted = src.repostedPost !== undefined ? src.repostedPost : contentSrc?.repostedPost;
+    const repostedPost =
+      depth < 1 && rawReposted && typeof rawReposted === 'object'
+        ? createPostRecord({ ...rawReposted, quotedPost: null, repostedPost: null }, depth + 1)
+        : null;
+    const repostedPostId = asStr(src.repostedPostId ?? contentSrc?.repostedPostId ?? repostedPost?.id ?? '');
+    const repostedBy = asStr(src.repostedBy ?? contentSrc?.repostedBy ?? '');
+    const replyToAuthor = asStr(src.replyToAuthor ?? threadSrc?.replyToAuthor ?? '');
+    const replyToPostId = asStr(src.replyToPostId ?? threadSrc?.replyToPostId ?? '');
 
     const likesLabel = asStr(src.likesLabel ?? metricsSrc?.likesLabel);
     const repliesLabel = asStr(src.repliesLabel ?? metricsSrc?.repliesLabel);
     const repostsLabel = asStr(src.repostsLabel ?? metricsSrc?.repostsLabel);
 
     const thread = normalizeThread(
-      threadSrc || {
-        depth: src.replyDepth ?? 0,
-        parentAuthor: src.parentAuthor ?? '',
-        isOp: src.isOp,
-        hasExpandReplies: src.hasExpandReplies,
-        expandRepliesLabel: src.expandRepliesLabel ?? ''
-      }
+      threadSrc
+        ? {
+            ...threadSrc,
+            replyToAuthor: replyToAuthor || threadSrc.replyToAuthor,
+            replyToPostId: replyToPostId || threadSrc.replyToPostId
+          }
+        : {
+            depth: src.replyDepth ?? 0,
+            parentAuthor: src.parentAuthor ?? '',
+            isOp: src.isOp,
+            hasExpandReplies: src.hasExpandReplies,
+            expandRepliesLabel: src.expandRepliesLabel ?? '',
+            replyToAuthor,
+            replyToPostId
+          }
     );
 
     const pk = asStr(src.pk).split('_')[0];
@@ -130,9 +150,16 @@
         media,
         linkCards,
         quotedPostId,
-        quotedPost
+        quotedPost,
+        repostedPostId,
+        repostedPost,
+        repostedBy
       },
       quotedPostId,
+      repostedPostId,
+      repostedBy,
+      replyToAuthor,
+      replyToPostId,
       metrics: {
         likesLabel,
         repliesLabel,
@@ -145,7 +172,7 @@
         isLiked: Boolean(src.isLiked ?? viewerSrc?.isLiked)
       },
       thread,
-      hasMedia: media.length > 0
+      hasMedia: media.length > 0 || Boolean(repostedPost?.hasMedia)
     };
   }
 
@@ -214,6 +241,39 @@
     };
   }
 
+  function normalizeDmReplyRef(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const id = asStr(raw.id).trim();
+    const senderName = asStr(raw.senderName).trim();
+    const text = asStr(raw.text);
+    const hasMedia = Boolean(raw.hasMedia);
+    if (!id && !senderName && !text && !hasMedia) return null;
+    return {
+      id,
+      senderName,
+      isSelf: Boolean(raw.isSelf),
+      text,
+      hasMedia
+    };
+  }
+
+  function normalizeDmReactions(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    for (const r of raw) {
+      if (!r || typeof r !== 'object') continue;
+      const emoji = asStr(r.emoji).trim();
+      if (!emoji) continue;
+      out.push({
+        emoji,
+        count: Math.max(1, Math.floor(asFiniteNum(r.count, 1))),
+        senderNames: Array.isArray(r.senderNames) ? r.senderNames.map((n) => asStr(n).trim()).filter(Boolean) : [],
+        viewerReacted: Boolean(r.viewerReacted)
+      });
+    }
+    return out;
+  }
+
   function createDmMessage(input) {
     const src = input && typeof input === 'object' ? input : {};
     const media = (Array.isArray(src.media) ? src.media : []).map(normalizeMediaItem).filter(Boolean);
@@ -228,7 +288,10 @@
       timestamp: Math.max(0, asFiniteNum(src.timestamp, 0)),
       media,
       sharedPosts,
-      hasMedia: media.length > 0 || Boolean(src.hasMedia)
+      hasMedia: media.length > 0 || Boolean(src.hasMedia),
+      isUnavailable: Boolean(src.isUnavailable),
+      replyTo: normalizeDmReplyRef(src.replyTo),
+      reactions: normalizeDmReactions(src.reactions)
     };
   }
 
@@ -240,6 +303,10 @@
       prev.content.firstThread !== next.content.firstThread ||
       prev.content.media.length !== next.content.media.length ||
       prev.content.linkCards.length !== next.content.linkCards.length ||
+      (prev.quotedPostId || '') !== (next.quotedPostId || '') ||
+      (prev.repostedPostId || '') !== (next.repostedPostId || '') ||
+      (prev.replyToPostId || '') !== (next.replyToPostId || '') ||
+      (prev.replyToAuthor || '') !== (next.replyToAuthor || '') ||
       prev.metrics.likesLabel !== next.metrics.likesLabel ||
       prev.metrics.repliesLabel !== next.metrics.repliesLabel ||
       prev.metrics.repostsLabel !== next.metrics.repostsLabel ||
@@ -265,19 +332,30 @@
       next.content.quotedPost && prev.content.quotedPost
         ? preserveVideoPosters(prev.content.quotedPost, next.content.quotedPost)
         : next.content.quotedPost;
+    const repostedPost =
+      next.content.repostedPost && prev.content.repostedPost
+        ? preserveVideoPosters(prev.content.repostedPost, next.content.repostedPost)
+        : next.content.repostedPost;
     return {
       ...next,
-      content: { ...next.content, media, quotedPost }
+      content: { ...next.content, media, quotedPost, repostedPost }
     };
   }
 
   function dmMessageSignature(msg) {
+    const replySig = msg.replyTo ? `${msg.replyTo.id || ''}:${msg.replyTo.text || ''}` : '';
+    const reactSig = (Array.isArray(msg.reactions) ? msg.reactions : [])
+      .map((r) => `${r.emoji || ''}:${r.count || 1}:${r.viewerReacted ? '1' : '0'}`)
+      .join(',');
     return [
       msg.kind,
       msg.isSelf ? '1' : '0',
+      msg.isUnavailable ? '1' : '0',
       msg.text || '',
       (msg.media || []).map((m) => m.url || m.poster || '').join(','),
-      (msg.sharedPosts || []).map((s) => s.url).join(',')
+      (msg.sharedPosts || []).map((s) => s.url).join(','),
+      replySig,
+      reactSig
     ].join('\x1f');
   }
 
@@ -375,8 +453,10 @@
       collections: {
         feedsByKey: Object.create(null),
         repliesByPostId: Object.create(null),
+        ancestorsByPostId: Object.create(null),
         replyPageInfoByPostId: Object.create(null),
-        dmMessageIdsByThreadId: Object.create(null)
+        dmMessageIdsByThreadId: Object.create(null),
+        dmPageInfoByThreadId: Object.create(null)
       }
     };
   }
@@ -392,6 +472,8 @@
     createDmThread,
     createDmThreadRecord: createDmThread,
     createDmSharedCard,
+    normalizeDmReplyRef,
+    normalizeDmReactions,
     createDmMessage,
     createDmMessageRecord: createDmMessage,
     hasPostChanged,

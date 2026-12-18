@@ -175,6 +175,36 @@
     }];
   }
 
+  const loggedParentShapes = new Set();
+  const PARENT_SHAPE_LOG_MAX = 10;
+
+  function maybeLogParentShape(rawPost, appInfo) {
+    if (!TCO.isDevBuild?.() || loggedParentShapes.size >= PARENT_SHAPE_LOG_MAX) return;
+    const hasSignal = Boolean(
+      appInfo?.share_info ||
+      rawPost?.is_repost ||
+      rawPost?.reposted_post ||
+      rawPost?.reposted_by ||
+      appInfo?.reply_to_author ||
+      rawPost?.reply_to_author ||
+      rawPost?.reply_to_post_id ||
+      rawPost?.in_reply_to
+    );
+    if (!hasSignal) return;
+    const shareKeys = appInfo?.share_info && typeof appInfo.share_info === 'object'
+      ? Object.keys(appInfo.share_info).sort().join(',')
+      : '';
+    const rawKeys = Object.keys(rawPost || {}).filter((k) => /repost|quote|reply|share|parent/i.test(k)).sort().join(',');
+    const sig = `${shareKeys}|${rawKeys}`;
+    if (!sig || loggedParentShapes.has(sig)) return;
+    loggedParentShapes.add(sig);
+    console.debug('[TCO-PARENT-SHAPE]', {
+      rawKeys,
+      shareInfoShape: appInfo?.share_info ? redactDmShape(appInfo.share_info, 0, 3) : null,
+      inReplyToShape: rawPost?.in_reply_to ? redactDmShape(rawPost.in_reply_to, 0, 3) : null
+    });
+  }
+
   function relayPostToRecord(rawPost, depth = 0) {
     if (!rawPost || typeof rawPost !== 'object') return null;
     const code = typeof rawPost.code === 'string' ? rawPost.code.trim() : '';
@@ -191,6 +221,44 @@
     const appInfo = rawPost.text_post_app_info || {};
     const quotedRaw = depth < 1 ? (appInfo.share_info?.quoted_post || rawPost.quoted_post) : null;
     const quotedPost = quotedRaw ? relayPostToRecord(quotedRaw, depth + 1) : null;
+
+    const repostedRaw = depth < 1 ? (appInfo.share_info?.reposted_post || rawPost.reposted_post || null) : null;
+    const repostedPost = repostedRaw ? relayPostToRecord(repostedRaw, depth + 1) : null;
+    const repostedPostId = String(
+      repostedPost?.id ||
+      appInfo.share_info?.reposted_post_id ||
+      rawPost.reposted_post_id ||
+      ''
+    ).trim();
+    const reposterFromRaw = String(
+      rawPost.reposted_by?.username ||
+      appInfo.share_info?.reposted_by?.username ||
+      ''
+    ).trim();
+    const repostedBy = reposterFromRaw || ((repostedPost || rawPost.is_repost) ? username : '');
+
+    const replyToAuthor = String(
+      appInfo.reply_to_author?.username ||
+      rawPost.reply_to_author?.username ||
+      rawPost.in_reply_to_user?.username ||
+      rawPost.in_reply_to?.user?.username ||
+      ''
+    ).trim();
+    const rawReplyId =
+      appInfo.reply_to_post_code ||
+      rawPost.reply_to_post_code ||
+      rawPost.in_reply_to?.code ||
+      appInfo.reply_to_post_id ||
+      rawPost.reply_to_post_id ||
+      rawPost.in_reply_to_post_id ||
+      rawPost.in_reply_to?.pk ||
+      rawPost.in_reply_to?.id ||
+      '';
+    const replyToPostId = String(rawReplyId || '').trim().split('_')[0];
+
+    if (depth === 0 && !quotedPost && !repostedPost && !replyToAuthor && !replyToPostId) {
+      maybeLogParentShape(rawPost, appInfo);
+    }
 
     const likeCountNum = Number(rawPost.like_count);
     const replyCountNum = Number(appInfo.direct_reply_count);
@@ -211,6 +279,11 @@
       linkCards: extractLinkCardsFromRelayPost(rawPost),
       quotedPostId: quotedPost?.id || '',
       quotedPost,
+      repostedPostId,
+      repostedPost,
+      repostedBy,
+      replyToAuthor,
+      replyToPostId,
       likesLabel: formatApiCount(rawPost.like_count),
       repliesLabel: formatApiCount(appInfo.direct_reply_count),
       repostsLabel: formatApiCount(appInfo.repost_count),
@@ -233,6 +306,10 @@
     const targetPostId = String(meta?.targetPostId || opts.targetPostId || opts.focalPostId || '');
     const targetPostPk = String(meta?.targetPostPk || opts.targetPostPk || '').split('_')[0];
     const source = String(meta?.source || opts.source || 'relay');
+    const isUpward = Boolean(
+      opts.isUpward ||
+      /BarcelonaPostPageUpwardQuery/i.test(String(meta?.friendlyName || ''))
+    );
     const isPermalink = source === 'permalink_sjs' || Boolean(meta?.targetPostId || opts.targetPostId || opts.detailOnly);
     const focalPostId = targetPostId;
     const feedKey = normalizeFeedKey(opts.feedKey || inferFeedKey(meta, opts.pathname || '', rawPayload));
@@ -249,12 +326,28 @@
     const chains = [];
     const replyChains = [];
     const orderedFeedIds = [];
-    const quotedIds = new Set();
+    const embeddedIds = new Set();
     let containingChain = null;
     let replyPageInfo = null;
     let replyPageInfoPriority = 0;
     let steps = 0;
     const MAX_NODES = 40000;
+
+    const recordAncestors = (postId, ancestorRecs) => {
+      if (!postId || !Array.isArray(ancestorRecs) || !ancestorRecs.length) return;
+      const pid = String(postId);
+      const ids = [];
+      const seen = new Set([pid]);
+      for (const rec of ancestorRecs) {
+        const aid = typeof rec === 'string' ? rec : rec?.id;
+        if (!aid || seen.has(aid)) continue;
+        seen.add(aid);
+        ids.push(aid);
+      }
+      if (ids.length) {
+        batch.collections.ancestorsByPostId[pid] = ids;
+      }
+    };
 
     const considerReplyPageInfo = (pi, priority) => {
       if (!pi || typeof pi.has_next_page !== 'boolean') return;
@@ -294,7 +387,14 @@
         const quotedRawUser = rawPost?.text_post_app_info?.share_info?.quoted_post?.user || rawPost?.quoted_post?.user;
         addUser(quotedRawUser);
         batch.entities.posts[qRec.id] = qRec;
-        quotedIds.add(qRec.id);
+        embeddedIds.add(qRec.id);
+      }
+      const rRec = rec.content?.repostedPost;
+      if (rRec && rRec.id && rRec.id !== rec.id) {
+        const repostedRawUser = rawPost?.text_post_app_info?.share_info?.reposted_post?.user || rawPost?.reposted_post?.user;
+        addUser(repostedRawUser);
+        batch.entities.posts[rRec.id] = rRec;
+        embeddedIds.add(rRec.id);
       }
       batch.entities.posts[rec.id] = rec;
       return rec;
@@ -452,7 +552,7 @@
     const detailId = targetPostId || ((replyChains.length > 0 || containingChain) ? (focalRec?.id || '') : '');
     const replyIds = new Set();
 
-    if (detailId && (isPermalink || replyChains.length > 0 || containingChain || (focalPostId && chains.length > 0))) {
+    if (detailId && (isPermalink || isUpward || replyChains.length > 0 || containingChain || (focalPostId && chains.length > 0))) {
       const mainPost = matchFocalInEntities() || focalRec || null;
       const opAuthor = mainPost?.author?.username || String(opts.opAuthor || meta?.opAuthor || '');
 
@@ -463,88 +563,143 @@
         ? focalChain.findIndex((c) => isRootPost(c) || c?.id === detailId)
         : -1;
       if (focalChain && focalIdx >= 0) {
+        if (focalIdx > 0) {
+          recordAncestors(detailId, focalChain.slice(0, focalIdx));
+        }
         for (let i = 0; i <= focalIdx; i++) {
           if (focalChain[i]?.id) seenIds.add(focalChain[i].id);
         }
       } else if (containingChain) {
+        const anc = [];
         for (const c of containingChain) {
-          if (c?.id) seenIds.add(c.id);
+          if (!c?.id) continue;
+          seenIds.add(c.id);
+          if (c.id !== detailId && !isRootPost(c)) anc.push(c);
         }
+        if (anc.length) recordAncestors(detailId, anc);
       }
 
-      const targetChains = [];
-      for (const ch of replyChains) {
-        targetChains.push(ch);
-      }
-      if (isPermalink || !replyChains.length) {
-        for (const ch of chains) {
-          if (!Array.isArray(ch) || !ch.length) continue;
-          if (focalChain && ch === focalChain) continue;
+      if (isUpward) {
+        if (!batch.collections.ancestorsByPostId[detailId]?.length) {
+          const upwardAnc = [];
+          const pickUpward = (rec) => {
+            if (!rec?.id || rec.id === detailId || isRootPost(rec) || embeddedIds.has(rec.id)) return;
+            upwardAnc.push(rec);
+          };
+          for (const ch of chains) {
+            if (focalChain && ch === focalChain) continue;
+            for (const c of ch || []) pickUpward(c);
+          }
+          for (const fid of orderedFeedIds) {
+            pickUpward(batch.entities.posts[fid]);
+          }
+          for (const rec of Object.values(batch.entities.posts)) {
+            pickUpward(rec);
+          }
+          recordAncestors(detailId, upwardAnc);
+        }
+      } else {
+        const targetChains = [];
+        for (const ch of replyChains) {
           targetChains.push(ch);
         }
-      }
-
-      const replies = [];
-      const pushReply = (item, depth, parentAuthor) => {
-        if (!item?.id || isRootPost(item) || seenIds.has(item.id) || quotedIds.has(item.id)) return;
-        seenIds.add(item.id);
-        const isOp = Boolean(opAuthor && item.author?.username === opAuthor);
-        const replyRec = TCO.Schema.withThreadMeta(item, {
-          isOp,
-          depth,
-          parentAuthor
-        });
-        batch.entities.posts[replyRec.id] = replyRec;
-        replies.push(replyRec);
-        replyIds.add(replyRec.id);
-      };
-
-      if (focalChain && focalIdx >= 0 && focalIdx + 1 < focalChain.length) {
-        for (let i = focalIdx + 1; i < focalChain.length; i++) {
-          pushReply(focalChain[i], 0, '');
+        if (isPermalink || !replyChains.length) {
+          for (const ch of chains) {
+            if (!Array.isArray(ch) || !ch.length) continue;
+            if (focalChain && ch === focalChain) continue;
+            targetChains.push(ch);
+          }
         }
-      }
 
-      for (const chain of targetChains) {
-        const rootAuthor = chain[0]?.author?.username || '';
-        for (let i = 0; i < chain.length; i++) {
-          pushReply(chain[i], i === 0 ? 0 : 1, i === 0 ? '' : rootAuthor);
-        }
-      }
-
-      if (isPermalink) {
-        for (const fid of orderedFeedIds) {
-          const rec = batch.entities.posts[fid];
-          if (rec) pushReply(rec, 0, '');
-        }
-        for (const rec of Object.values(batch.entities.posts)) {
-          pushReply(rec, 0, '');
-        }
-      }
-
-      if (replies.length) {
-        batch.collections.repliesByPostId[detailId] = replies.map((r) => r.id);
-      }
-      if (replyPageInfo) {
-        batch.collections.replyPageInfoByPostId[detailId] = {
-          endCursor: replyPageInfo.end_cursor ? String(replyPageInfo.end_cursor) : '',
-          hasNextPage: Boolean(replyPageInfo.has_next_page && replyPageInfo.end_cursor),
-          loadingMore: false
+        const replies = [];
+        const pushReply = (item, depth, parentAuthor) => {
+          if (!item?.id || isRootPost(item) || seenIds.has(item.id) || embeddedIds.has(item.id)) return;
+          seenIds.add(item.id);
+          const isOp = Boolean(opAuthor && item.author?.username === opAuthor);
+          const replyRec = TCO.Schema.withThreadMeta(item, {
+            isOp,
+            depth,
+            parentAuthor
+          });
+          batch.entities.posts[replyRec.id] = replyRec;
+          replies.push(replyRec);
+          replyIds.add(replyRec.id);
         };
+
+        if (focalChain && focalIdx >= 0 && focalIdx + 1 < focalChain.length) {
+          for (let i = focalIdx + 1; i < focalChain.length; i++) {
+            pushReply(focalChain[i], 0, '');
+          }
+        }
+
+        for (const chain of targetChains) {
+          const rootAuthor = chain[0]?.author?.username || '';
+          for (let i = 0; i < chain.length; i++) {
+            pushReply(chain[i], i === 0 ? 0 : 1, i === 0 ? '' : rootAuthor);
+          }
+        }
+
+        if (isPermalink) {
+          for (const fid of orderedFeedIds) {
+            const rec = batch.entities.posts[fid];
+            if (rec) pushReply(rec, 0, '');
+          }
+          for (const rec of Object.values(batch.entities.posts)) {
+            pushReply(rec, 0, '');
+          }
+        }
+
+        if (replies.length) {
+          batch.collections.repliesByPostId[detailId] = replies.map((r) => r.id);
+        }
+        if (replyPageInfo) {
+          batch.collections.replyPageInfoByPostId[detailId] = {
+            endCursor: replyPageInfo.end_cursor ? String(replyPageInfo.end_cursor) : '',
+            hasNextPage: Boolean(replyPageInfo.has_next_page && replyPageInfo.end_cursor),
+            loadingMore: false
+          };
+        }
       }
     }
 
-    const isDetailPayload = Boolean(isPermalink || targetPostId || containingChain || replyChains.length > 0);
+    const isDetailPayload = Boolean(isPermalink || isUpward || targetPostId || containingChain || replyChains.length > 0);
     if (!isDetailPayload) {
+      for (const ch of chains) {
+        if (!Array.isArray(ch) || ch.length < 2) continue;
+        for (let i = 1; i < ch.length; i++) {
+          const curRec = ch[i];
+          const prevRec = ch[i - 1];
+          if (!curRec?.id || !prevRec?.id) continue;
+          recordAncestors(curRec.id, ch.slice(0, i));
+          const stored = batch.entities.posts[curRec.id];
+          if (stored) {
+            const nextReplyAuthor = stored.replyToAuthor || prevRec.author?.username || '';
+            const nextReplyId = stored.replyToPostId || prevRec.id || '';
+            if (nextReplyAuthor !== stored.replyToAuthor || nextReplyId !== stored.replyToPostId) {
+              batch.entities.posts[curRec.id] = {
+                ...stored,
+                replyToAuthor: nextReplyAuthor,
+                replyToPostId: nextReplyId,
+                thread: {
+                  ...stored.thread,
+                  replyToAuthor: nextReplyAuthor,
+                  replyToPostId: nextReplyId
+                }
+              };
+            }
+          }
+        }
+      }
+
       const seenFeed = new Set();
       const feedIds = [];
       for (const id of orderedFeedIds) {
-        if (!id || seenFeed.has(id) || replyIds.has(id)) continue;
+        if (!id || seenFeed.has(id) || replyIds.has(id) || embeddedIds.has(id)) continue;
         seenFeed.add(id);
         feedIds.push(id);
       }
       for (const id of Object.keys(batch.entities.posts)) {
-        if (!seenFeed.has(id) && !replyIds.has(id) && !quotedIds.has(id)) {
+        if (!seenFeed.has(id) && !replyIds.has(id) && !embeddedIds.has(id)) {
           seenFeed.add(id);
           feedIds.push(id);
         }
@@ -753,6 +908,27 @@
 
   const loggedDmShapes = new Set();
   const DM_SHAPE_LOG_MAX = 10;
+  const loggedDmMetaShapes = { reactions: 0, replied_to_message: 0 };
+  const DM_META_SHAPE_LOG_MAX = 5;
+
+  function logDmMetaShape(kind, rawVal) {
+    if (!TCO.isDevBuild?.()) return;
+    if ((loggedDmMetaShapes[kind] || 0) >= DM_META_SHAPE_LOG_MAX) return;
+    loggedDmMetaShapes[kind] = (loggedDmMetaShapes[kind] || 0) + 1;
+    console.warn('[TCO-DM-META-SHAPE]', { kind, shape: redactDmShape(rawVal, 0, 4) });
+  }
+
+  function hasMeaningfulDmValue(val, depth = 0) {
+    if (val === null || val === undefined || val === '' || val === false || val === 0) return false;
+    if (typeof val !== 'object') return true;
+    if (depth >= 3) return true;
+    if (Array.isArray(val)) return val.some((item) => hasMeaningfulDmValue(item, depth + 1));
+    for (const [k, v] of Object.entries(val)) {
+      if (k === '__typename') continue;
+      if (hasMeaningfulDmValue(v, depth + 1)) return true;
+    }
+    return false;
+  }
   const DM_TEXT_KEYS = new Set([
     'text_body',
     'xma_text_body',
@@ -768,7 +944,7 @@
     'caption',
     'title_text'
   ]);
-  const DM_SKIP_TEXT_SUBTREES = new Set(['xma', 'xma_attachment', 'shared_post']);
+  const DM_SKIP_TEXT_SUBTREES = new Set(['xma', 'xma_attachment', 'shared_post', 'placeholder']);
   const DM_HTTP_URL_RE = /^https?:\/\/\S+$/i;
 
   function collectSlideContentObjects(rawContent) {
@@ -844,10 +1020,15 @@
     return out;
   }
 
-  function extractSlideMessageContent(mi, rawMsg) {
+  function isNonNullPlaceholder(ph) {
+    return ph !== null && ph !== undefined && ph !== '' && ph !== false;
+  }
+
+  function extractSlideMessageContent(mi, rawMsg, { silent = false } = {}) {
     const origin = getBaseOrigin();
     const rawContent = mi?.content !== undefined ? mi.content : rawMsg?.content;
     const contentObjs = collectSlideContentObjects(rawContent);
+    let isUnavailable = false;
 
     let text = '';
     if (typeof rawContent === 'string') {
@@ -892,7 +1073,7 @@
       }
     }
     if (!text) {
-      const msgCandidates = [mi?.text_body, mi?.text, mi?.snippet, mi?.body, extractDmItemText(mi)];
+      const msgCandidates = [mi?.text_body, mi?.text, mi?.snippet, mi?.body, mi?.message, mi?.action_log?.description, mi?.link?.text];
       for (const c of msgCandidates) {
         if (typeof c === 'string' && c.trim()) {
           text = c.trim();
@@ -921,14 +1102,28 @@
     const pushSlideAttachment = (att) => {
       if (!att || typeof att !== 'object') return;
       const a = att.as_micg_interface || att;
+      const webpUrl = String(a.attachment_webp_url || '').trim();
+      const mp4Url = String(a.attachment_mp4_url || '').trim();
+      const previewCdn = String(a.preview_cdn_url || '').trim();
+      const defaultAlt = String(a.accessibility_caption || (a.is_sticker ? 'Sticker' : ((webpUrl || mp4Url) ? 'GIF' : '')));
+
+      if (webpUrl && /^https?:/i.test(webpUrl)) {
+        pushMediaItem({
+          type: 'image',
+          url: webpUrl,
+          alt: defaultAlt
+        });
+        return;
+      }
+
       const isVideoAtt = /video/i.test(String(a.__typename || a.attachment_type || ''));
       const vidUrl = String(
+        (mp4Url && /^https?:/i.test(mp4Url) ? mp4Url : '') ||
         a.playable_url ||
         a.video_url ||
         a.video_versions?.[0]?.url ||
         (isVideoAtt ? (a.attachment_cdn_url || a.attachment_cdn_fallback_url || '') : '')
       ).trim();
-      const previewCdn = String(a.preview_cdn_url || '').trim();
       const imgUrl = String(
         vidUrl
           ? (
@@ -960,13 +1155,13 @@
           poster: imgUrl,
           liveKey: '',
           isLiveStream: false,
-          alt: String(a.accessibility_caption || '')
+          alt: defaultAlt
         });
       } else if (imgUrl && /^https?:/i.test(imgUrl)) {
         const item = {
           type: 'image',
           url: imgUrl,
-          alt: String(a.accessibility_caption || '')
+          alt: defaultAlt
         };
         if (previewCdn && /^https?:/i.test(previewCdn)) {
           item.thumbUrl = previewCdn;
@@ -975,9 +1170,9 @@
       }
     };
 
-    const attSources = [mi?.attachments, mi?.media, mi?.images, mi?.videos];
+    const attSources = [mi?.attachments, mi?.media, mi?.images, mi?.videos, mi?.animated_media];
     for (const cObj of contentObjs) {
-      attSources.push(cObj.attachments, cObj.media, cObj.images, cObj.videos);
+      attSources.push(cObj.attachments, cObj.media, cObj.images, cObj.videos, cObj.animated_media);
     }
     for (const src of attSources) {
       if (Array.isArray(src)) {
@@ -1068,8 +1263,26 @@
       }
     }
 
+    if (!text && !media.length && !sharedPosts.length) {
+      const hasPlaceholderSignal = Boolean(
+        isNonNullPlaceholder(mi?.placeholder) ||
+        isNonNullPlaceholder(rawMsg?.placeholder) ||
+        contentObjs.some((cObj) =>
+          isNonNullPlaceholder(cObj.placeholder) ||
+          cObj.xma?.__typename === 'MessagePlaceholderXMALayout' ||
+          cObj.xma?.as_micg_interface?.__typename === 'MessagePlaceholderXMALayout' ||
+          cObj.placeholder?.__typename === 'MessageDefaultXMAPlaceholder' ||
+          cObj.placeholder?.as_micg_interface?.__typename === 'MessageDefaultXMAPlaceholder'
+        )
+      );
+      if (hasPlaceholderSignal) {
+        isUnavailable = true;
+        text = 'This message is unavailable.';
+      }
+    }
+
     if (!text && !media.length && !sharedPosts.length && rawContent && typeof rawContent === 'object' && Object.keys(rawContent).length > 0) {
-      if (TCO.isDevBuild?.() && loggedDmShapes.size < DM_SHAPE_LOG_MAX) {
+      if (!silent && TCO.isDevBuild?.() && loggedDmShapes.size < DM_SHAPE_LOG_MAX) {
         const sig = `${rawContent.__typename || ''}|${Object.keys(rawContent).sort().join(',')}`;
         if (!loggedDmShapes.has(sig)) {
           loggedDmShapes.add(sig);
@@ -1081,11 +1294,176 @@
       text = /video|photo|image|media|gif|sticker|audio|voice/i.test(typeStr) ? '[Media]' : '[Attachment]';
     }
 
-    return { text, media, sharedPosts };
+    return { text, media, sharedPosts, isUnavailable };
   }
 
-  function normalizeDmPayload(rawPayload, _meta = null, opts = {}) {
-    const batch = TCO.Schema.createStandardBatch(opts.source || 'dm-relay', null);
+  function resolveSlideActorName(senderObj, rObj, participantMap) {
+    const direct = String(
+      senderObj?.name ||
+      senderObj?.full_name ||
+      senderObj?.username ||
+      rObj?.user?.full_name ||
+      rObj?.user?.username ||
+      rObj?.actor?.name ||
+      rObj?.actor?.username ||
+      ''
+    ).trim();
+    if (direct) return direct;
+    if (participantMap && typeof participantMap.get === 'function') {
+      const candidates = [
+        rObj?.sender_fbid,
+        senderObj?.id,
+        rObj?.sender_id,
+        rObj?.user_id,
+        rObj?.actor_id,
+        senderObj?.igid,
+        senderObj?.linked_ig_user_igid
+      ];
+      for (const cid of candidates) {
+        const key = cid !== undefined && cid !== null ? String(cid).trim() : '';
+        if (!key) continue;
+        const part = participantMap.get(key);
+        if (part?.displayName) return part.displayName;
+      }
+    }
+    return '';
+  }
+
+  function extractSlideReactions(mi, rawMsg, participantMap, viewerFbid, viewerIgid, vId) {
+    const rawReactions = mi?.reactions !== undefined ? mi.reactions : rawMsg?.reactions;
+    if (!rawReactions || typeof rawReactions !== 'object') return [];
+    const rr = (rawReactions.as_micg_interface && typeof rawReactions.as_micg_interface === 'object')
+      ? rawReactions.as_micg_interface
+      : rawReactions;
+
+    const rawItems = [];
+    const pushList = (list, unwrapEdge = false) => {
+      if (!Array.isArray(list)) return;
+      for (const entry of list) {
+        const item = unwrapEdge && entry && typeof entry === 'object' ? (entry.node || entry) : entry;
+        if (item && typeof item === 'object') rawItems.push(item);
+      }
+    };
+    if (Array.isArray(rr)) pushList(rr);
+    pushList(rr.nodes);
+    pushList(rr.edges, true);
+    pushList(rr.emojis);
+    pushList(rr.likes);
+
+    const byEmoji = new Map();
+    for (const rawItem of rawItems) {
+      const r = (rawItem.as_micg_interface && typeof rawItem.as_micg_interface === 'object')
+        ? rawItem.as_micg_interface
+        : rawItem;
+      const emoji = String(
+        r.reaction ||
+        r.emoji ||
+        r.reaction_emoji ||
+        r.emoji_unicode ||
+        r.text ||
+        r.reaction_type ||
+        ''
+      ).trim();
+      if (!emoji) continue;
+
+      const senderObj = (r.sender && typeof r.sender === 'object')
+        ? (r.sender.as_micg_interface || r.sender)
+        : null;
+      const senderId = String(r.sender_fbid || senderObj?.id || r.sender_id || r.user_id || r.actor_id || '').trim();
+      const senderIgid = String(senderObj?.igid || senderObj?.linked_ig_user_igid || '').trim();
+      const senderName = resolveSlideActorName(senderObj, r, participantMap);
+      const isViewer = Boolean(
+        r.is_viewer ||
+        r.is_sent_by_viewer ||
+        r.viewer_has_reacted ||
+        rawItem.is_viewer ||
+        (viewerFbid && senderId && senderId === viewerFbid) ||
+        (viewerIgid && ((senderIgid && senderIgid === viewerIgid) || (senderId && senderId === viewerIgid))) ||
+        (vId && senderId && senderId === vId)
+      );
+      const rawCount = Number(r.count ?? r.reaction_count);
+      const addCount = Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 1;
+
+      let agg = byEmoji.get(emoji);
+      if (!agg) {
+        agg = { emoji, count: 0, senderNames: [], _seenNames: new Set(), viewerReacted: false };
+        byEmoji.set(emoji, agg);
+      }
+      agg.count += addCount;
+      if (isViewer) agg.viewerReacted = true;
+      if (senderName && !agg._seenNames.has(senderName)) {
+        agg._seenNames.add(senderName);
+        agg.senderNames.push(senderName);
+      }
+    }
+
+    const out = Array.from(byEmoji.values()).map(({ emoji, count, senderNames, viewerReacted }) => ({
+      emoji,
+      count,
+      senderNames,
+      viewerReacted
+    }));
+
+    if (!out.length && hasMeaningfulDmValue(rawReactions)) {
+      logDmMetaShape('reactions', rawReactions);
+    }
+    return out;
+  }
+
+  function extractSlideReplyTo(mi, rawMsg, participantMap, viewerFbid, viewerIgid, vId) {
+    const rawReplied = mi?.replied_to_message !== undefined ? mi.replied_to_message : rawMsg?.replied_to_message;
+    if (!rawReplied || typeof rawReplied !== 'object' || Array.isArray(rawReplied)) return null;
+
+    let rm = rawReplied.node && typeof rawReplied.node === 'object' ? rawReplied.node : rawReplied;
+    if (rm.as_micg_interface && typeof rm.as_micg_interface === 'object') rm = rm.as_micg_interface;
+    if (rm.message && typeof rm.message === 'object') {
+      rm = (rm.message.as_micg_interface && typeof rm.message.as_micg_interface === 'object')
+        ? rm.message.as_micg_interface
+        : rm.message;
+    }
+
+    const id = String(rm.message_id || rm.id || rm.offline_threading_id || rm.item_id || rawReplied.message_id || rawReplied.id || '').trim();
+    const senderObj = (rm.sender && typeof rm.sender === 'object')
+      ? (rm.sender.as_micg_interface || rm.sender)
+      : null;
+    const senderFbid = String(rm.sender_fbid || senderObj?.id || rm.sender_id || '').trim();
+    const senderIgid = String(senderObj?.igid || senderObj?.linked_ig_user_igid || '').trim();
+    const senderRawId = String(rm.user_id || rm.sender_id || rm.user?.pk || '').trim();
+
+    const isSelf = typeof rm.is_sent_by_viewer === 'boolean'
+      ? rm.is_sent_by_viewer
+      : (typeof rawReplied.is_sent_by_viewer === 'boolean'
+        ? rawReplied.is_sent_by_viewer
+        : Boolean(
+            (viewerFbid && senderFbid && senderFbid === viewerFbid) ||
+            (viewerIgid && ((senderIgid && senderIgid === viewerIgid) || (senderFbid && senderFbid === viewerIgid))) ||
+            (vId && senderRawId && senderRawId === vId)
+          ));
+
+    const senderName = resolveSlideActorName(senderObj, rm, participantMap);
+    const contentRes = extractSlideMessageContent(rm, rawReplied, { silent: true });
+    let text = contentRes.text;
+    if (!text) {
+      if (contentRes.media.length) text = '[Media]';
+      else if (contentRes.sharedPosts.length) text = '[Shared Post]';
+      else if (contentRes.isUnavailable) text = 'This message is unavailable.';
+      else {
+        const fallback = extractDmItemText(rm) || extractDmItemText(rawReplied);
+        if (fallback) text = fallback;
+      }
+    }
+    const hasMedia = Boolean(contentRes.media.length);
+
+    if (!text && hasMeaningfulDmValue(rawReplied)) {
+      logDmMetaShape('replied_to_message', rawReplied);
+    }
+    if (!id && !senderName && !text && !hasMedia) return null;
+    return { id, senderName, isSelf, text, hasMedia };
+  }
+
+  function normalizeDmPayload(rawPayload, meta = null, opts = {}) {
+    const source = String(opts.source || meta?.source || 'dm-relay');
+    const batch = TCO.Schema.createStandardBatch(source, null);
     if (!rawPayload || typeof rawPayload !== 'object') return batch;
 
     const { viewerIgid, viewerFbid } = detectSlideViewerIds(rawPayload);
@@ -1093,8 +1471,219 @@
     const activeId = opts.activeThreadId || (typeof TCO.DmAdapter?.getDmThreadId === 'function' ? TCO.DmAdapter.getDmThreadId() : null);
     const stack = [rawPayload];
     const visited = new WeakSet();
+    const handledMessageContainers = new WeakSet();
+    const inboxListThreads = new WeakSet();
+    const INBOX_QUERY_RE = /ThreadList|Inbox|Mailbox|Folder|ThreadsByFolder|Pending|Request|Search/i;
+    const payloadIsInboxList = Boolean(
+      INBOX_QUERY_RE.test(String(meta?.friendlyName || '')) ||
+      source === 'dm-inbox-sjs' ||
+      rawPayload?.data?.threads_by_folder ||
+      rawPayload?.threads_by_folder
+    );
+    const BACKWARD_VAR_KEYS = new Set([
+      'before',
+      'start_cursor',
+      'prev_cursor',
+      'oldest_cursor',
+      'messages_before',
+      'before_timestamp_ms',
+      'max_timestamp_ms',
+      'reference_timestamp_ms',
+      'min_timestamp_ms',
+      'before_time_ms'
+    ]);
+    const FORWARD_VAR_KEYS = new Set(['after', 'end_cursor', 'messages_after']);
+    const hasNonEmptyVarValue = (val) => val !== undefined && val !== null && String(val).trim() !== '';
+
+    const paginationDir = (() => {
+      if (opts.pageDirection === 'backward' || opts.pageDirection === 'forward') {
+        return opts.pageDirection;
+      }
+      const vars = meta?.variables;
+      if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return '';
+      let hasBackward = false;
+      let hasForward = false;
+      const queue = [{ obj: vars, depth: 0 }];
+      const seenVars = new WeakSet();
+      while (queue.length) {
+        const { obj, depth } = queue.shift();
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj) || seenVars.has(obj)) continue;
+        seenVars.add(obj);
+        for (const [k, v] of Object.entries(obj)) {
+          if (BACKWARD_VAR_KEYS.has(k) && hasNonEmptyVarValue(v)) {
+            hasBackward = true;
+          } else if (FORWARD_VAR_KEYS.has(k) && hasNonEmptyVarValue(v)) {
+            hasForward = true;
+          } else if (depth < 3 && v && typeof v === 'object' && !Array.isArray(v)) {
+            queue.push({ obj: v, depth: depth + 1 });
+          }
+        }
+      }
+      if (hasBackward) return 'backward';
+      if (hasForward) return 'forward';
+      return '';
+    })();
     let steps = 0;
     const MAX_NODES = 20000;
+
+    const extractThreadIdFromMeta = (m) => {
+      const vars = m?.variables;
+      if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return '';
+      const keys = ['thread_id', 'threadId', 'threadID', 'thread_fbid', 'threadFbid', 'slide_thread_id', 'id'];
+      const queue = [{ obj: vars, depth: 0 }];
+      const seenVars = new WeakSet();
+      while (queue.length) {
+        const { obj, depth } = queue.shift();
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj) || seenVars.has(obj)) continue;
+        seenVars.add(obj);
+        for (const k of keys) {
+          const val = obj[k];
+          if (val !== undefined && val !== null && String(val).trim()) {
+            return String(val).trim();
+          }
+        }
+        if (depth < 3) {
+          for (const v of Object.values(obj)) {
+            if (v && typeof v === 'object' && !Array.isArray(v)) {
+              queue.push({ obj: v, depth: depth + 1 });
+            }
+          }
+        }
+      }
+      return '';
+    };
+
+    const extractDmPageInfo = (msgContainer, rawNode, parsedMsgs, { fromInboxList = false } = {}) => {
+      const pageInfo =
+        msgContainer?.page_info ||
+        msgContainer?.pageInfo ||
+        rawNode?.messages?.page_info ||
+        rawNode?.messages?.pageInfo ||
+        (rawNode === msgContainer ? (rawNode?.page_info || rawNode?.pageInfo) : null) ||
+        null;
+      const startCandidates = [
+        pageInfo?.start_cursor,
+        rawNode?.oldest_cursor,
+        rawNode?.prev_cursor,
+        msgContainer?.oldest_cursor,
+        msgContainer?.prev_cursor
+      ];
+      let startCursor = '';
+      for (const c of startCandidates) {
+        if (typeof c === 'string' && c.trim()) {
+          startCursor = c.trim();
+          break;
+        }
+      }
+      const endCursor = (typeof pageInfo?.end_cursor === 'string' && pageInfo.end_cursor.trim())
+        ? pageInfo.end_cursor.trim()
+        : '';
+      const cursor = startCursor || endCursor || '';
+
+      let hasPreviousPage;
+      if (typeof pageInfo?.has_previous_page === 'boolean') {
+        hasPreviousPage = pageInfo.has_previous_page;
+      } else if (typeof rawNode?.has_older === 'boolean') {
+        hasPreviousPage = rawNode.has_older;
+      } else if (typeof msgContainer?.has_older === 'boolean') {
+        hasPreviousPage = msgContainer.has_older;
+      }
+
+      const hasNextPage = typeof pageInfo?.has_next_page === 'boolean' ? pageInfo.has_next_page : undefined;
+      const hasExplicitLegacyEnd = rawNode?.has_older === false || msgContainer?.has_older === false;
+
+      // Never mark exhausted from an inbox list preview snapshot, and never coerce single-side initial false into exhausted.
+      let hasMore;
+      if (!fromInboxList) {
+        if (paginationDir === 'backward') {
+          if (typeof hasPreviousPage === 'boolean') {
+            hasMore = hasPreviousPage;
+          } else if (hasExplicitLegacyEnd) {
+            hasMore = false;
+          }
+        } else if (paginationDir === 'forward') {
+          if (typeof hasNextPage === 'boolean') {
+            hasMore = hasNextPage;
+          } else if (hasExplicitLegacyEnd) {
+            hasMore = false;
+          }
+        } else {
+          if (hasPreviousPage === true || hasNextPage === true) {
+            hasMore = true;
+          } else if ((hasPreviousPage === false && hasNextPage === false) || hasExplicitLegacyEnd) {
+            hasMore = false;
+          }
+        }
+      }
+
+      let oldestTimestampMs = 0;
+      for (const pm of parsedMsgs || []) {
+        const ts = Number(pm?.timestamp || 0);
+        if (Number.isFinite(ts) && ts > 0 && (oldestTimestampMs === 0 || ts < oldestTimestampMs)) {
+          oldestTimestampMs = ts;
+        }
+      }
+
+      if (!cursor && typeof hasPreviousPage !== 'boolean' && typeof hasNextPage !== 'boolean' && !oldestTimestampMs) {
+        return null;
+      }
+      return {
+        cursor,
+        startCursor,
+        endCursor,
+        hasPreviousPage,
+        hasNextPage,
+        hasMore,
+        fromInboxList: Boolean(fromInboxList),
+        oldestTimestampMs
+      };
+    };
+
+    const mergeBatchDmPageInfo = (tid, info, parsedCount = 0) => {
+      if (!tid || !info) return;
+      const prev = batch.collections.dmPageInfoByThreadId[tid] || {};
+      const nextStartCursor = info.startCursor || prev.startCursor || '';
+      const nextEndCursor = info.endCursor || prev.endCursor || '';
+      const nextCursor = nextStartCursor || nextEndCursor || info.cursor || prev.cursor || '';
+      const prevFromInbox = prev.fromInboxList;
+      const nextFromInbox = info.fromInboxList === false ? false : (prevFromInbox === false ? false : Boolean(info.fromInboxList));
+
+      let nextHasPrev = prev.hasPreviousPage;
+      if (typeof info.hasPreviousPage === 'boolean' && (!info.fromInboxList || typeof prev.hasPreviousPage !== 'boolean')) {
+        nextHasPrev = info.hasPreviousPage;
+      }
+      let nextHasNext = prev.hasNextPage;
+      if (typeof info.hasNextPage === 'boolean' && (!info.fromInboxList || typeof prev.hasNextPage !== 'boolean')) {
+        nextHasNext = info.hasNextPage;
+      }
+      let nextHasMore = prev.hasMore;
+      if (!info.fromInboxList && typeof info.hasMore === 'boolean') {
+        if (prev.hasMore === true && info.hasMore === false && parsedCount === 0 && source !== 'dm-graphql-older') {
+          nextHasMore = true;
+        } else {
+          nextHasMore = info.hasMore;
+        }
+      }
+      if (nextFromInbox) {
+        nextHasMore = undefined;
+      }
+
+      const prevOldest = Number(prev.oldestTimestampMs || 0);
+      const nextOldest = Number(info.oldestTimestampMs || 0);
+      const oldestTimestampMs = (prevOldest > 0 && nextOldest > 0)
+        ? Math.min(prevOldest, nextOldest)
+        : (nextOldest || prevOldest || 0);
+      batch.collections.dmPageInfoByThreadId[tid] = {
+        cursor: nextCursor,
+        startCursor: nextStartCursor,
+        endCursor: nextEndCursor,
+        hasPreviousPage: nextHasPrev,
+        hasNextPage: nextHasNext,
+        hasMore: nextHasMore,
+        fromInboxList: nextFromInbox,
+        oldestTimestampMs
+      };
+    };
 
     const addParticipant = (rawUser) => {
       if (!rawUser || typeof rawUser !== 'object') return;
@@ -1132,8 +1721,76 @@
       return combined;
     };
 
-    const ingestSlideThread = (node) => {
+    const parseSlideMessageEntry = (m, tid, idx, participantMap = null) => {
+      if (!m || typeof m !== 'object') return null;
+      const mi = (m.as_micg_interface && typeof m.as_micg_interface === 'object') ? m.as_micg_interface : m;
+      const mid = String(mi.message_id || mi.id || m.id || mi.offline_threading_id || mi.item_id || m.item_id || `dm-${tid}-${idx}`).trim();
+      const timestamp = formatDmTimestampMs(mi.timestamp_ms || m.timestamp_ms || mi.timestamp || m.created_at || 0);
+      const senderFbid = String(mi.sender_fbid || mi.sender?.id || m.sender_fbid || '').trim();
+      const senderIgid = String(mi.sender?.igid || mi.sender?.linked_ig_user_igid || '').trim();
+      const senderRawId = String(mi.user_id || mi.sender_id || m.user_id || mi.user?.pk || '').trim();
+      const isSelf = typeof mi.is_sent_by_viewer === 'boolean'
+        ? mi.is_sent_by_viewer
+        : (typeof m.is_sent_by_viewer === 'boolean'
+          ? m.is_sent_by_viewer
+          : Boolean(
+              (viewerFbid && senderFbid && senderFbid === viewerFbid) ||
+              (viewerIgid && senderIgid && senderIgid === viewerIgid) ||
+              (vId && senderRawId && senderRawId === vId)
+            ));
+      let { text, media, sharedPosts, isUnavailable } = extractSlideMessageContent(mi, m);
+      if (!text && !media.length && !sharedPosts.length) {
+        for (const c of [m?.text, m?.message, m?.action_log?.description, m?.link?.text]) {
+          if (typeof c === 'string' && c.trim()) {
+            text = c.trim();
+            break;
+          }
+        }
+        media = extractDmItemMedia(m);
+        sharedPosts = extractDmItemSharedPosts(m);
+      }
+      if (!text && !media.length && !sharedPosts.length) {
+        if (isNonNullPlaceholder(mi.placeholder) || isNonNullPlaceholder(m.placeholder)) {
+          isUnavailable = true;
+          text = 'This message is unavailable.';
+        } else {
+          const actionText = String(mi.action_log?.description || m.action_log?.description || '').trim();
+          if (actionText) {
+            text = actionText;
+          } else if (mi.is_unsent || m.is_unsent || mi.unsent_timestamp_ms || m.unsent_timestamp_ms) {
+            text = '[Message unsent]';
+          } else if (
+            (mi.content && typeof mi.content === 'object' && Object.keys(mi.content).length > 0) ||
+            (m.content && typeof m.content === 'object' && Object.keys(m.content).length > 0)
+          ) {
+            text = '[Attachment]';
+          }
+        }
+      }
+      if (!text && !media.length && !sharedPosts.length) return null;
+
+      const replyTo = extractSlideReplyTo(mi, m, participantMap, viewerFbid, viewerIgid, vId);
+      const reactions = extractSlideReactions(mi, m, participantMap, viewerFbid, viewerIgid, vId);
+
+      return TCO.Schema.createDmMessageRecord({
+        id: mid,
+        kind: 'message',
+        isSelf,
+        text,
+        timestamp,
+        media,
+        sharedPosts,
+        hasMedia: media.length > 0,
+        isUnavailable: Boolean(isUnavailable),
+        replyTo,
+        reactions
+      });
+    };
+
+    const ingestSlideThread = (node, { fromInboxList = false } = {}) => {
       if (!node || typeof node !== 'object') return;
+      const isInbox = Boolean(fromInboxList || payloadIsInboxList || inboxListThreads.has(node));
+      if (isInbox) inboxListThreads.add(node);
       const iface = (node.as_micg_interface && typeof node.as_micg_interface === 'object')
         ? node.as_micg_interface
         : node;
@@ -1150,6 +1807,7 @@
       }
 
       const participants = [];
+      const participantMap = new Map();
       const seenPart = new Set();
       for (const entry of rawMembers) {
         const u = (entry.as_micg_interface && typeof entry.as_micg_interface === 'object')
@@ -1163,7 +1821,10 @@
         const dedupKey = fbid || igid || username;
         if (!dedupKey || seenPart.has(dedupKey)) continue;
         seenPart.add(dedupKey);
-        participants.push({ fbid, igid, username, fullName, avatarUrl });
+        const pInfo = { fbid, igid, username, fullName, avatarUrl, displayName: fullName || username };
+        participants.push(pInfo);
+        if (fbid) participantMap.set(fbid, pInfo);
+        if (igid) participantMap.set(igid, pInfo);
         if (username) {
           addParticipant({ username, full_name: fullName, profile_pic_url: avatarUrl });
         }
@@ -1198,6 +1859,9 @@
       );
 
       const rawMsgEntries = [];
+      for (const msgBox of [node.messages, iface.messages]) {
+        if (msgBox && typeof msgBox === 'object') handledMessageContainers.add(msgBox);
+      }
       for (const src of [node.messages?.edges, node.messages?.nodes, iface.messages?.edges, iface.messages?.nodes]) {
         if (Array.isArray(src)) {
           for (const edge of src) {
@@ -1208,60 +1872,20 @@
 
       const msgs = [];
       for (let idx = 0; idx < rawMsgEntries.length; idx++) {
-        const m = rawMsgEntries[idx];
-        if (!m || typeof m !== 'object') continue;
-        const mi = (m.as_micg_interface && typeof m.as_micg_interface === 'object') ? m.as_micg_interface : m;
-        const mid = String(mi.message_id || mi.id || m.id || mi.offline_threading_id || `dm-${id}-${idx}`).trim();
-        const timestamp = formatDmTimestampMs(mi.timestamp_ms || m.timestamp_ms || mi.timestamp || 0);
-        const senderFbid = String(mi.sender_fbid || mi.sender?.id || m.sender_fbid || '').trim();
-        const senderIgid = String(mi.sender?.igid || mi.sender?.linked_ig_user_igid || '').trim();
-        const isSelf = typeof mi.is_sent_by_viewer === 'boolean'
-          ? mi.is_sent_by_viewer
-          : Boolean(
-              (viewerFbid && senderFbid && senderFbid === viewerFbid) ||
-              (viewerIgid && senderIgid && senderIgid === viewerIgid)
-            );
-        let { text, media, sharedPosts } = extractSlideMessageContent(mi, m);
-        if (!text && !media.length && !sharedPosts.length) {
-          const ph = mi.placeholder || m.placeholder || null;
-          const phText = String(
-            (typeof ph === 'string' ? ph : '') ||
-            ph?.message ||
-            ph?.text ||
-            ph?.title ||
-            ph?.subtitle ||
-            mi.action_log?.description ||
-            m.action_log?.description ||
-            ''
-          ).trim();
-          if (phText) {
-            text = phText;
-          } else if (ph && typeof ph === 'object') {
-            text = '[Message unavailable]';
-          } else if (mi.is_unsent || m.is_unsent || mi.unsent_timestamp_ms || m.unsent_timestamp_ms) {
-            text = '[Message unsent]';
-          } else if (
-            (mi.content && typeof mi.content === 'object' && Object.keys(mi.content).length > 0) ||
-            (m.content && typeof m.content === 'object' && Object.keys(m.content).length > 0)
-          ) {
-            text = '[Attachment]';
-          }
-        }
-        if (!text && !media.length && !sharedPosts.length) continue;
-
-        msgs.push(TCO.Schema.createDmMessageRecord({
-          id: mid,
-          kind: 'message',
-          isSelf,
-          text,
-          timestamp,
-          media,
-          sharedPosts,
-          hasMedia: media.length > 0
-        }));
+        const parsedMsg = parseSlideMessageEntry(rawMsgEntries[idx], id, idx, participantMap);
+        if (parsedMsg) msgs.push(parsedMsg);
       }
 
       const mergedMsgs = mergeThreadMessagesIntoBatch(id, msgs);
+      const slidePageInfo = extractDmPageInfo(
+        node.messages || iface.messages,
+        node.messages ? node : iface,
+        mergedMsgs.length ? mergedMsgs : msgs,
+        { fromInboxList: isInbox }
+      );
+      if (slidePageInfo) {
+        mergeBatchDmPageInfo(id, slidePageInfo, msgs.length);
+      }
       const newestMsg = mergedMsgs[mergedMsgs.length - 1] || null;
       const snippetText = String(
         iface.snippet ||
@@ -1296,8 +1920,10 @@
       batch.entities.dmThreads[id] = nextThread;
     };
 
-    const ingestRawThread = (raw) => {
+    const ingestRawThread = (raw, { fromInboxList = false } = {}) => {
       if (!raw || typeof raw !== 'object') return;
+      const isInbox = Boolean(fromInboxList || payloadIsInboxList || inboxListThreads.has(raw));
+      if (isInbox) inboxListThreads.add(raw);
       const id = String(raw.thread_v2_id || raw.thread_id || raw.id || '').trim();
       if (!id) return;
 
@@ -1346,6 +1972,12 @@
       if (explicitUnread === undefined) rawThreadRec.unread = undefined;
       batch.entities.dmThreads[id] = rawThreadRec;
 
+      if (raw.messages && typeof raw.messages === 'object') {
+        handledMessageContainers.add(raw.messages);
+      }
+      if (Array.isArray(raw.items)) {
+        handledMessageContainers.add(raw.items);
+      }
       const rawItems = Array.isArray(raw.items)
         ? raw.items
         : (Array.isArray(raw.messages?.edges)
@@ -1354,42 +1986,102 @@
 
       const msgs = [];
       for (let idx = 0; idx < rawItems.length; idx++) {
-        const item = rawItems[idx];
-        if (!item || typeof item !== 'object') continue;
-        const mid = String(item.item_id || item.client_context || item.id || `dm-${id}-${idx}`);
-        const timestamp = formatDmTimestampMs(item.timestamp || item.created_at || 0);
-        const senderId = String(item.user_id || item.sender_id || item.user?.pk || item.user?.id || '');
-        const isSelf = typeof item.is_sent_by_viewer === 'boolean'
-          ? item.is_sent_by_viewer
-          : Boolean(vId && senderId && senderId === vId);
-        const text = extractDmItemText(item);
-        const media = extractDmItemMedia(item);
-        const sharedPosts = extractDmItemSharedPosts(item);
-        if (!text && !media.length && !sharedPosts.length) continue;
-
-        msgs.push(TCO.Schema.createDmMessageRecord({
-          id: mid,
-          kind: 'message',
-          isSelf,
-          text,
-          timestamp,
-          media,
-          sharedPosts,
-          hasMedia: media.length > 0
-        }));
+        const parsedMsg = parseSlideMessageEntry(rawItems[idx], id, idx);
+        if (parsedMsg) msgs.push(parsedMsg);
       }
 
-      if (msgs.length) {
-        if (msgs.length > 1) {
-          msgs.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-        }
-        const ids = [];
-        for (const m of msgs) {
-          batch.entities.dmMessages[m.id] = m;
-          ids.push(m.id);
-        }
-        batch.collections.dmMessageIdsByThreadId[id] = ids;
+      const mergedRawMsgs = msgs.length ? mergeThreadMessagesIntoBatch(id, msgs) : [];
+      const rawPageInfo = extractDmPageInfo(raw.messages, raw, mergedRawMsgs.length ? mergedRawMsgs : msgs, { fromInboxList: isInbox });
+      if (rawPageInfo) {
+        mergeBatchDmPageInfo(id, rawPageInfo, msgs.length);
       }
+    };
+
+    const isDmMessageLikeEntry = (entry) => {
+      const n = entry?.node || entry;
+      if (!n || typeof n !== 'object') return false;
+      const mi = (n.as_micg_interface && typeof n.as_micg_interface === 'object') ? n.as_micg_interface : n;
+      return Boolean(
+        mi.message_id ||
+        mi.item_id ||
+        n.message_id ||
+        n.item_id ||
+        n.__typename === 'SlideMessage' ||
+        mi.__typename === 'SlideMessage' ||
+        n.__typename === 'TH1To1Message' ||
+        mi.__typename === 'TH1To1Message'
+      );
+    };
+
+    const ingestStandaloneDmMessages = (node) => {
+      if (!node || typeof node !== 'object') return false;
+      const iface = (node.as_micg_interface && typeof node.as_micg_interface === 'object') ? node.as_micg_interface : null;
+      const explicitMsgObj =
+        (node.messages && typeof node.messages === 'object' && !Array.isArray(node.messages)) ? node.messages :
+        ((iface?.messages && typeof iface.messages === 'object' && !Array.isArray(iface.messages)) ? iface.messages : null);
+      const isMsgConnTyped = /Message.*Connection/i.test(String(node.__typename || '')) &&
+        (Array.isArray(node.edges) || Array.isArray(node.nodes));
+      const hasEdgeMsg = Array.isArray(node.edges) && node.edges.length > 0 && node.edges.some(isDmMessageLikeEntry);
+      const hasNodeMsg = Array.isArray(node.nodes) && node.nodes.length > 0 && node.nodes.some(isDmMessageLikeEntry);
+      const msgConn = explicitMsgObj || ((isMsgConnTyped || hasEdgeMsg || hasNodeMsg) ? node : null);
+      const directItems = (
+        Array.isArray(node.items) &&
+        !Array.isArray(node.users) &&
+        node.items.length > 0 &&
+        node.items.some(isDmMessageLikeEntry)
+      ) ? node.items : null;
+      if (!msgConn && !directItems) return false;
+
+      const containerKey = msgConn || directItems;
+      if (containerKey && handledMessageContainers.has(containerKey)) return false;
+
+      // Do not fabricate a thread when thread metadata is absent.
+      const hasThreadMeta = Boolean(
+        Array.isArray(iface?.participants?.nodes) ||
+        Array.isArray(node.participants?.nodes) ||
+        Array.isArray(node.members?.nodes) ||
+        Array.isArray(node.users) ||
+        iface?.thread_title ||
+        node.thread_title ||
+        iface?.snippet ||
+        node.snippet
+      );
+      if (hasThreadMeta) return false;
+
+      const candidateTid = String(
+        node.thread_v2_id ||
+        node.thread_id ||
+        node.thread_fbid ||
+        node.slide_thread_id ||
+        iface?.thread_id ||
+        iface?.id ||
+        (/Thread/i.test(String(node.__typename || '')) ? node.id : '') ||
+        opts.targetThreadId ||
+        extractThreadIdFromMeta(meta) ||
+        activeId ||
+        ''
+      ).trim();
+      if (!candidateTid) return false;
+
+      if (containerKey) handledMessageContainers.add(containerKey);
+      const rawEntries = directItems
+        ? directItems
+        : (Array.isArray(msgConn.edges)
+          ? msgConn.edges.map((e) => e?.node || e)
+          : (Array.isArray(msgConn.nodes) ? msgConn.nodes : []));
+
+      const msgs = [];
+      for (let idx = 0; idx < rawEntries.length; idx++) {
+        const parsedMsg = parseSlideMessageEntry(rawEntries[idx], candidateTid, idx);
+        if (parsedMsg) msgs.push(parsedMsg);
+      }
+
+      const merged = msgs.length ? mergeThreadMessagesIntoBatch(candidateTid, msgs) : [];
+      const pageInfo = extractDmPageInfo(msgConn, node, merged.length ? merged : msgs, { fromInboxList: payloadIsInboxList });
+      if (pageInfo) {
+        mergeBatchDmPageInfo(candidateTid, pageInfo, msgs.length);
+      }
+      return Boolean(msgs.length || pageInfo);
     };
 
     while (stack.length && steps < MAX_NODES) {
@@ -1406,30 +2098,64 @@
       }
 
       const inboxObj = cur.inbox || cur.direct_inbox || null;
-      if (inboxObj && Array.isArray(inboxObj.threads)) {
-        for (const rt of inboxObj.threads) ingestRawThread(rt);
-      }
-
-      if (Array.isArray(cur.threads_by_folder?.edges)) {
-        for (const edge of cur.threads_by_folder.edges) {
-          if (edge?.node) ingestSlideThread(edge.node);
-          else if (edge) ingestSlideThread(edge);
+      if (inboxObj && typeof inboxObj === 'object') {
+        handledMessageContainers.add(inboxObj);
+        if (Array.isArray(inboxObj.threads)) {
+          for (const rt of inboxObj.threads) {
+            if (rt && typeof rt === 'object') inboxListThreads.add(rt);
+            ingestRawThread(rt, { fromInboxList: true });
+          }
         }
       }
+
+      if (cur.threads_by_folder && typeof cur.threads_by_folder === 'object') {
+        handledMessageContainers.add(cur.threads_by_folder);
+      }
+      if (Array.isArray(cur.threads_by_folder?.edges)) {
+        for (const edge of cur.threads_by_folder.edges) {
+          const tNode = edge?.node || edge;
+          if (tNode && typeof tNode === 'object') inboxListThreads.add(tNode);
+          if (tNode?.as_micg_interface && typeof tNode.as_micg_interface === 'object') {
+            inboxListThreads.add(tNode.as_micg_interface);
+          }
+          if (tNode) ingestSlideThread(tNode, { fromInboxList: true });
+        }
+      }
+      let matchedSlideOrRawThread = false;
       if (
         cur.__typename === 'SlideThread' ||
         cur.as_micg_interface?.__isTHMessagingViewerThread ||
         (cur.as_micg_interface?.participants?.nodes && (cur.id || cur.as_micg_interface.id))
       ) {
         ingestSlideThread(cur);
+        matchedSlideOrRawThread = true;
       }
 
-      if (cur.thread && typeof cur.thread === 'object' && (cur.thread.thread_id || cur.thread.thread_v2_id)) {
+      const hasRawThreadMeta = (obj) => Boolean(
+        obj && typeof obj === 'object' && (
+          Array.isArray(obj.users) ||
+          obj.thread_title ||
+          obj.last_permanent_item ||
+          obj.unread_count !== undefined ||
+          obj.read_state !== undefined ||
+          obj.has_unread !== undefined ||
+          obj.last_activity_at
+        )
+      );
+
+      if (cur.thread && typeof cur.thread === 'object' && (cur.thread.thread_id || cur.thread.thread_v2_id) && hasRawThreadMeta(cur.thread)) {
         ingestRawThread(cur.thread);
-      } else if (cur.direct_thread && typeof cur.direct_thread === 'object') {
+        matchedSlideOrRawThread = true;
+      } else if (cur.direct_thread && typeof cur.direct_thread === 'object' && hasRawThreadMeta(cur.direct_thread)) {
         ingestRawThread(cur.direct_thread);
-      } else if ((cur.thread_id || cur.thread_v2_id) && (Array.isArray(cur.users) || Array.isArray(cur.items) || cur.last_permanent_item || cur.messages)) {
+        matchedSlideOrRawThread = true;
+      } else if ((cur.thread_id || cur.thread_v2_id) && hasRawThreadMeta(cur)) {
         ingestRawThread(cur);
+        matchedSlideOrRawThread = true;
+      }
+
+      if (!matchedSlideOrRawThread) {
+        ingestStandaloneDmMessages(cur);
       }
 
       const vals = Object.values(cur);

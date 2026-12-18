@@ -30,17 +30,43 @@
     }) || boxes[0] || null;
   }
 
-  function ingestDmBatch(payload, meta = null, activeOverride = null) {
+  function ingestDmBatch(payload, meta = null, activeOverride = null, extraOpts = null) {
     if (!payload || typeof payload !== 'object' || !TCO.RelayParser?.normalizeDmPayload) return null;
     const activeId = activeOverride !== null ? activeOverride : getDmThreadId();
-    const batch = TCO.RelayParser.normalizeDmPayload(payload, meta, { activeThreadId: activeId });
+    const normOpts = {
+      ...(extraOpts && typeof extraOpts === 'object' ? extraOpts : {}),
+      source: extraOpts?.source || meta?.source || 'dm-relay',
+      activeThreadId: activeId
+    };
+    const batch = TCO.RelayParser.normalizeDmPayload(payload, meta, normOpts);
     const threadsCount = Object.keys(batch.entities?.dmThreads || {}).length;
     const msgIdsByThread = batch.collections?.dmMessageIdsByThreadId || {};
     const messagesCount = Object.values(msgIdsByThread).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0);
-    if (threadsCount > 0 || messagesCount > 0) {
-      TCO.Store?.ingestBatch?.(batch, { commitFeed: false, activeThreadId: activeId || undefined });
+    const pageInfoCount = Object.keys(batch.collections?.dmPageInfoByThreadId || {}).length;
+    if (TCO.isDevBuild?.() && pageInfoCount > 0) {
+      for (const [tid, pi] of Object.entries(batch.collections?.dmPageInfoByThreadId || {})) {
+        if (!tid || !pi) continue;
+        console.debug('[TCO-DM-PAGE]', {
+          event: 'page_info',
+          friendlyName: meta?.friendlyName || meta?.source || null,
+          tid,
+          hasPreviousPage: pi.hasPreviousPage,
+          hasNextPage: pi.hasNextPage,
+          hasStartCursor: Boolean(pi.startCursor),
+          hasEndCursor: Boolean(pi.endCursor),
+          fromInboxList: pi.fromInboxList,
+          hasMore: pi.hasMore
+        });
+      }
     }
-    return { batch, threadsCount, messagesCount };
+    if (threadsCount > 0 || messagesCount > 0 || pageInfoCount > 0) {
+      TCO.Store?.ingestBatch?.(batch, {
+        commitFeed: false,
+        activeThreadId: activeId || undefined,
+        preferPrepend: Boolean(extraOpts?.preferPrepend)
+      });
+    }
+    return { batch, threadsCount, messagesCount, pageInfoCount };
   }
 
   function getBaseOrigin() {
@@ -226,15 +252,370 @@
     return task;
   }
 
+  const DM_QUERY_FRIENDLY_RE = /Slide.*Message|THMessaging.*Message|BarcelonaMessages|Direct.*Message|Thread.*Message|Message.*Pagination|MessageList/i;
+  const DM_QUERY_BLACKLIST_RE = /ThreadList|Inbox|Mailbox|Folder|ThreadsByFolder|Pending|Request|Search/i;
+  const DM_THREAD_ID_KEYS = ['thread_id', 'threadId', 'threadID', 'thread_fbid', 'threadFbid', 'slide_thread_id', 'id'];
+  const DM_CURSOR_KEYS = [
+    'before',
+    'after',
+    'cursor',
+    'start_cursor',
+    'end_cursor',
+    'prev_cursor',
+    'oldest_cursor',
+    'messages_before',
+    'messages_after',
+    'pagination_cursor'
+  ];
+  const DM_TS_KEYS = [
+    'before_timestamp_ms',
+    'max_timestamp_ms',
+    'reference_timestamp_ms',
+    'min_timestamp_ms',
+    'timestamp_ms',
+    'before_time_ms',
+    'watermark_timestamp_ms'
+  ];
+  const DM_BACKWARD_CURSOR_RE = /^(?:before|start_cursor|prev_cursor|oldest_cursor|messages_before)$/i;
+  const DM_FORWARD_CURSOR_RE = /^(?:after|end_cursor|messages_after)$/i;
+
+  const dmRelaySessionCache = {
+    lsd: '',
+    fbDtsg: '',
+    olderMessagesQuery: null
+  };
+  const dmOlderInFlight = new Map();
+
+  function getCursorDirection(cursorKey) {
+    const k = String(cursorKey || '').trim();
+    if (DM_BACKWARD_CURSOR_RE.test(k)) return 'backward';
+    if (DM_FORWARD_CURSOR_RE.test(k)) return 'forward';
+    return 'generic';
+  }
+
+  function collectVarKeyNames(vars, maxDepth = 3) {
+    if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return [];
+    const keys = [];
+    const seen = new WeakSet();
+    const walk = (obj, prefix, depth) => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj) || seen.has(obj)) return;
+      seen.add(obj);
+      for (const [k, v] of Object.entries(obj)) {
+        const path = prefix ? `${prefix}.${k}` : k;
+        if (depth < maxDepth && v && typeof v === 'object' && !Array.isArray(v)) {
+          walk(v, path, depth + 1);
+        } else {
+          keys.push(path);
+        }
+      }
+    };
+    walk(vars, '', 0);
+    return keys;
+  }
+
+  function inspectDmResponsePayloads(payloads) {
+    let hasThreadsByFolder = false;
+    let hasMessages = false;
+    const list = Array.isArray(payloads) ? payloads : (payloads ? [payloads] : []);
+    for (const root of list) {
+      if (!root || typeof root !== 'object') continue;
+      const stack = [root];
+      const visited = new WeakSet();
+      let steps = 0;
+      while (stack.length && steps < 4000) {
+        steps++;
+        const cur = stack.pop();
+        if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
+        visited.add(cur);
+        if (Array.isArray(cur)) {
+          for (let i = cur.length - 1; i >= 0; i--) {
+            if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
+          }
+          continue;
+        }
+        if (cur.threads_by_folder || cur.direct_inbox || Array.isArray(cur.inbox?.threads)) {
+          hasThreadsByFolder = true;
+        }
+        if (
+          Array.isArray(cur.messages?.edges) ||
+          Array.isArray(cur.messages?.nodes) ||
+          cur.__typename === 'SlideMessage' ||
+          cur.__typename === 'TH1To1Message'
+        ) {
+          hasMessages = true;
+        } else if (Array.isArray(cur.items) && cur.items.some((it) => it && typeof it === 'object' && (it.item_id || it.message_id || it.timestamp_ms || it.timestamp))) {
+          hasMessages = true;
+        } else if (Array.isArray(cur.edges) && cur.edges.some((e) => {
+          const n = e?.node || e;
+          const mi = n?.as_micg_interface || n;
+          return Boolean(mi && (mi.message_id || mi.item_id || n?.__typename === 'SlideMessage' || mi.__typename === 'TH1To1Message'));
+        })) {
+          hasMessages = true;
+        } else if (Array.isArray(cur.nodes) && cur.nodes.some((n) => {
+          const mi = n?.as_micg_interface || n;
+          return Boolean(mi && (mi.message_id || mi.item_id || n?.__typename === 'SlideMessage' || mi.__typename === 'TH1To1Message'));
+        })) {
+          hasMessages = true;
+        }
+        if (hasThreadsByFolder && hasMessages) break;
+        const vals = Object.values(cur);
+        for (let i = vals.length - 1; i >= 0; i--) {
+          if (vals[i] && typeof vals[i] === 'object' && !visited.has(vals[i])) {
+            stack.push(vals[i]);
+          }
+        }
+      }
+      if (hasThreadsByFolder && hasMessages) break;
+    }
+    return { hasThreadsByFolder, hasMessages };
+  }
+
+  function extractDmTokensFromDom() {
+    if (dmRelaySessionCache.lsd && dmRelaySessionCache.fbDtsg) return;
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+    try {
+      const scripts = document.querySelectorAll('script');
+      for (const el of scripts) {
+        if (isForeign(el)) continue;
+        const txt = el?.textContent || '';
+        if (!txt) continue;
+        if (!dmRelaySessionCache.lsd && txt.includes('LSD')) {
+          const m =
+            txt.match(/\["LSD"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
+            txt.match(/"LSD"[^}]{0,120}"token"\s*:\s*"([^"]+)"/);
+          if (m?.[1]) dmRelaySessionCache.lsd = String(m[1]);
+        }
+        if (!dmRelaySessionCache.fbDtsg && txt.includes('DTSGInitialData')) {
+          const m =
+            txt.match(/\["DTSGInitialData"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
+            txt.match(/"DTSGInitialData"[^}]{0,120}"token"\s*:\s*"([^"]+)"/);
+          if (m?.[1]) dmRelaySessionCache.fbDtsg = String(m[1]);
+        }
+        if (dmRelaySessionCache.lsd && dmRelaySessionCache.fbDtsg) break;
+      }
+      if (!dmRelaySessionCache.fbDtsg && typeof document.querySelector === 'function') {
+        const dtsgInput = document.querySelector('input[name="fb_dtsg"]');
+        if (dtsgInput && !isForeign(dtsgInput) && dtsgInput.value) {
+          dmRelaySessionCache.fbDtsg = String(dtsgInput.value);
+        }
+      }
+    } catch (_) {}
+  }
+
+  const hasNonEmptyVarValue = (val) => val !== null && val !== undefined && String(val).trim() !== '';
+
+  function findVarKey(vars, candidates, maxDepth = 3, opts = {}) {
+    if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return null;
+    const requireNonEmpty = Boolean(opts?.requireNonEmpty);
+    const queue = [{ obj: vars, pathPrefix: [], depth: 0 }];
+    const seen = new WeakSet();
+    while (queue.length) {
+      const { obj, pathPrefix, depth } = queue.shift();
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj) || seen.has(obj)) continue;
+      seen.add(obj);
+      for (const k of candidates) {
+        if (Object.prototype.hasOwnProperty.call(obj, k)) {
+          if (requireNonEmpty && !hasNonEmptyVarValue(obj[k])) continue;
+          return { key: k, path: [...pathPrefix, k] };
+        }
+      }
+      if (depth < maxDepth) {
+        for (const [k, v] of Object.entries(obj)) {
+          if (v && typeof v === 'object' && !Array.isArray(v)) {
+            queue.push({ obj: v, pathPrefix: [...pathPrefix, k], depth: depth + 1 });
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function inspectDmQueryVariables(vars, friendlyName = '') {
+    const tidHit =
+      findVarKey(vars, DM_THREAD_ID_KEYS, 3, { requireNonEmpty: true }) ||
+      findVarKey(vars, DM_THREAD_ID_KEYS, 3);
+    let curHit = findVarKey(vars, DM_CURSOR_KEYS, 3, { requireNonEmpty: true });
+    const tsHit = findVarKey(vars, DM_TS_KEYS, 3, { requireNonEmpty: true });
+
+    if (!curHit && !tsHit && /Pagination/i.test(String(friendlyName || '')) && vars && typeof vars === 'object') {
+      const queue = [{ obj: vars, pathPrefix: [], depth: 0 }];
+      const seen = new WeakSet();
+      while (queue.length && !curHit) {
+        const { obj, pathPrefix, depth } = queue.shift();
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj) || seen.has(obj)) continue;
+        seen.add(obj);
+        if (Object.prototype.hasOwnProperty.call(obj, 'after') && Number(obj.first) > 0 && obj.last == null) {
+          curHit = { key: 'after', path: [...pathPrefix, 'after'] };
+          break;
+        }
+        if (Object.prototype.hasOwnProperty.call(obj, 'before') && Number(obj.last) > 0 && obj.first == null) {
+          curHit = { key: 'before', path: [...pathPrefix, 'before'] };
+          break;
+        }
+        if (depth < 3) {
+          for (const [k, v] of Object.entries(obj)) {
+            if (v && typeof v === 'object' && !Array.isArray(v)) {
+              queue.push({ obj: v, pathPrefix: [...pathPrefix, k], depth: depth + 1 });
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      threadIdKey: tidHit?.key || '',
+      threadIdPath: tidHit?.path || null,
+      cursorKey: curHit?.key || '',
+      cursorPath: curHit?.path || null,
+      timestampKey: tsHit?.key || '',
+      timestampPath: tsHit?.path || null
+    };
+  }
+
+  function cloneVarsWithDmParams(template, tid, cursor, oldestTs) {
+    const vars = JSON.parse(JSON.stringify(template.variables || {}));
+    const applyVal = (pathArr, fallbackKey, value) => {
+      const path = Array.isArray(pathArr) && pathArr.length ? pathArr : (fallbackKey ? [fallbackKey] : null);
+      if (!path || !path.length) return null;
+      let target = vars;
+      for (let i = 0; i < path.length - 1; i++) {
+        const seg = path[i];
+        if (!target || typeof target !== 'object') return null;
+        target = target[seg];
+      }
+      const leaf = path[path.length - 1];
+      if (!target || typeof target !== 'object') return null;
+      const orig = target[leaf];
+      if (typeof orig === 'number' && typeof value === 'number') {
+        target[leaf] = value;
+      } else if (typeof orig === 'number' && /^\d+$/.test(String(value))) {
+        target[leaf] = Number(value);
+      } else {
+        target[leaf] = value;
+      }
+      return target;
+    };
+    applyVal(template.threadIdPath, template.threadIdKey, tid);
+    if (template.cursorKey && cursor) {
+      const curTarget = applyVal(template.cursorPath, template.cursorKey, cursor);
+      if (curTarget) {
+        if (DM_FORWARD_CURSOR_RE.test(template.cursorKey)) {
+          for (const k of Object.keys(curTarget)) {
+            if (DM_BACKWARD_CURSOR_RE.test(k)) curTarget[k] = null;
+          }
+        } else if (DM_BACKWARD_CURSOR_RE.test(template.cursorKey)) {
+          for (const k of Object.keys(curTarget)) {
+            if (DM_FORWARD_CURSOR_RE.test(k)) curTarget[k] = null;
+          }
+        }
+      }
+    }
+    if (template.timestampKey && oldestTs > 0) {
+      applyVal(template.timestampPath, template.timestampKey, oldestTs);
+    }
+    return vars;
+  }
+
+  function learnDmQueryFromMeta(meta, payloads = null) {
+    if (!meta || typeof meta !== 'object') return false;
+    if (typeof meta.lsd === 'string' && meta.lsd.trim()) {
+      dmRelaySessionCache.lsd = meta.lsd.trim();
+    }
+    if (typeof meta.fbDtsg === 'string' && meta.fbDtsg.trim()) {
+      dmRelaySessionCache.fbDtsg = meta.fbDtsg.trim();
+    }
+    const friendlyName = String(meta.friendlyName || '').trim();
+    const docId = String(meta.docId || '').trim();
+    const vars = meta.variables;
+    const varKeys = collectVarKeyNames(vars);
+    const { hasThreadsByFolder, hasMessages } = inspectDmResponsePayloads(payloads);
+
+    if (
+      TCO.isDevBuild?.() &&
+      friendlyName &&
+      (DM_QUERY_FRIENDLY_RE.test(friendlyName) || DM_QUERY_BLACKLIST_RE.test(friendlyName) || hasThreadsByFolder || hasMessages)
+    ) {
+      console.debug('[TCO-DM-PAGE]', {
+        event: 'seen',
+        friendlyName,
+        docId: docId || null,
+        varKeys,
+        hasThreadsByFolder,
+        hasMessages
+      });
+    }
+
+    if (!friendlyName || !docId || !vars || typeof vars !== 'object') return false;
+    if (DM_QUERY_BLACKLIST_RE.test(friendlyName)) return false;
+    if (hasThreadsByFolder || !hasMessages) return false;
+
+    const info = inspectDmQueryVariables(vars, friendlyName);
+    if (!info.threadIdKey || !(info.cursorKey || info.timestampKey)) return false;
+
+    const prevQuery = dmRelaySessionCache.olderMessagesQuery;
+    if (prevQuery && /Pagination/i.test(String(prevQuery.friendlyName || '')) && !/Pagination/i.test(friendlyName)) {
+      return false;
+    }
+
+    try {
+      dmRelaySessionCache.olderMessagesQuery = {
+        friendlyName,
+        docId,
+        variables: JSON.parse(JSON.stringify(vars)),
+        ...info
+      };
+      if (TCO.isDevBuild?.()) {
+        console.debug('[TCO-DM-PAGE]', {
+          event: 'learn',
+          friendlyName,
+          docId,
+          threadIdKey: info.threadIdKey,
+          cursorKey: info.cursorKey || null,
+          timestampKey: info.timestampKey || null
+        });
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function parseGraphqlResponseChunks(rawText) {
+    if (typeof rawText !== 'string' || !rawText) return [];
+    if (TCO.RelayParser?.parseTapMessagePayloads) {
+      return TCO.RelayParser.parseTapMessagePayloads({ rawText });
+    }
+    const cleaned = rawText.replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
+    if (!cleaned) return [];
+    try {
+      const obj = JSON.parse(cleaned);
+      return obj && typeof obj === 'object' ? [obj] : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('message', (event) => {
       if (event.source !== window || event.data?.source !== 'tco-net-tap') return;
       const payloads = TCO.RelayParser?.parseTapMessagePayloads
         ? TCO.RelayParser.parseTapMessagePayloads(event.data)
         : (event.data.payload ? [event.data.payload] : []);
+      const meta = event.data.meta || null;
+      if (meta) learnDmQueryFromMeta(meta, payloads);
+      const { hasThreadsByFolder, hasMessages } = inspectDmResponsePayloads(payloads);
+      const fname = String(meta?.friendlyName || '');
+      const tapUrl = String(meta?.url || '');
+      const isDmPacket = Boolean(
+        hasMessages ||
+        hasThreadsByFolder ||
+        (fname && (DM_QUERY_FRIENDLY_RE.test(fname) || DM_QUERY_BLACKLIST_RE.test(fname))) ||
+        /direct_v2|\/messages(?:\/|\?|$)/i.test(tapUrl)
+      );
+      if (!isDmPacket) return;
       for (const payload of payloads) {
         try {
-          ingestDmBatch(payload, event.data.meta || null);
+          ingestDmBatch(payload, meta);
         } catch (err) {
           console.warn('[TCO] normalizeDmPayload error:', err);
         }
@@ -270,31 +651,243 @@
   }
 
   // ---- DM Action Drivers ----
-  function navigateMessages() {
-    const links = Array.from(document.querySelectorAll('a[href="/messages/"], a[href="/messages"], a[href^="/messages/t/"]'))
-      .filter((a) => !isForeign(a) && !a.closest('[hidden]'));
-    const pick =
-      links.find((a) => /^\/messages\/?$/i.test(a.getAttribute('href') || '') && a.getBoundingClientRect().width > 0) ||
-      links.find((a) => { const r = a.getBoundingClientRect(); return r.width > 0 && r.width < 160 && r.height > 0; }) ||
-      links[0];
-    if (pick) { pick.click(); return true; }
-    if (/^https?:$/i.test(location.protocol)) { location.href = '/messages/'; return true; }
-    return false;
+  let dmPageNavInFlight = null;
+  let dmThreadNavSeq = 0;
+
+  const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function clickWithoutWindowScroll(el) {
+    if (!el || typeof el.click !== 'function') return;
+    const prevActive = (
+      document.activeElement &&
+      document.activeElement !== document.body &&
+      document.activeElement.closest?.('#tco-app-root')
+    ) ? document.activeElement : null;
+    const sx = window.scrollX || 0;
+    const sy = window.scrollY || 0;
+    try {
+      el.click();
+    } catch (_) {}
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo(sx, sy);
+    }
+    const restore = () => {
+      if (typeof window.scrollTo === 'function') {
+        window.scrollTo(sx, sy);
+      }
+      if (prevActive && (!document.contains || document.contains(prevActive)) && typeof prevActive.focus === 'function') {
+        try { prevActive.focus({ preventScroll: true }); } catch (_) {}
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(restore);
+    } else {
+      setTimeout(restore, 0);
+    }
   }
 
-  function openDmThread(threadId, opts = {}) {
-    if (!threadId) return false;
-    const cached = dmThreadIndex.get(threadId);
-    if (cached && document.contains(cached)) { cached.click(); return true; }
-    const matches = Array.from(document.querySelectorAll(`a[href*="/messages/t/${threadId}"]`))
-      .filter((a) => !isForeign(a));
-    const fresh = matches.find((a) => a.getBoundingClientRect().width >= 120) || matches[0] || null;
-    if (fresh) { dmThreadIndex.set(threadId, fresh); fresh.click(); return true; }
-    if (opts?.allowHardNav === true && /^https?:$/i.test(location.protocol)) {
-      location.href = `/messages/t/${encodeURIComponent(threadId)}/`;
+  function extractAnchorPath(a) {
+    const rawHref = (a?.getAttribute?.('href') || '').trim();
+    if (!rawHref) return '';
+    try {
+      const base = /^https?:$/i.test(location.protocol) ? location.origin : 'https://www.threads.com';
+      const u = new URL(rawHref, base);
+      return u.pathname || '';
+    } catch (_) {
+      return rawHref.split('?')[0].split('#')[0];
+    }
+  }
+
+  function isVisibleNavControl(el) {
+    if (!el || isForeign(el) || el.closest('[hidden], [aria-hidden="true"]')) return false;
+    const r = el.getBoundingClientRect?.();
+    return Boolean(r && r.width > 0 && r.height > 0);
+  }
+
+  function findMessagesNavControl() {
+    const anchors = Array.from(document.querySelectorAll('a[href]'))
+      .filter((a) => !isForeign(a) && !a.closest('[data-pressable-container="true"], [role="dialog"]'))
+      .filter((a) => /^\/messages(?:\/|$)/i.test(extractAnchorPath(a)));
+
+    const exactLinks = anchors.filter((a) => /^\/messages\/?$/i.test(extractAnchorPath(a)));
+    const visibleExact = exactLinks.filter(isVisibleNavControl);
+    const inNav = (el) => Boolean(el.closest('nav, [role="navigation"], [role="tablist"], aside, header'));
+    const pick =
+      visibleExact.find(inNav) ||
+      visibleExact[0] ||
+      exactLinks.find(inNav) ||
+      exactLinks[0] ||
+      anchors.find((a) => isVisibleNavControl(a) && inNav(a)) ||
+      anchors.find(isVisibleNavControl) ||
+      anchors.find(inNav) ||
+      anchors[0] ||
+      null;
+    if (pick) return pick;
+
+    const msgLabelPat = /^(Messages|Direct|Chat|Inbox|訊息|私訊|聊天室)$/i;
+    return Array.from(document.querySelectorAll('button, [role="button"], [role="link"]'))
+      .filter((el) => isVisibleNavControl(el) && !el.closest('[data-pressable-container="true"], [role="dialog"]'))
+      .find((el) => {
+        const lbl = (controlLabel(el) || el.textContent || '').trim();
+        return Boolean(lbl && msgLabelPat.test(lbl));
+      }) || null;
+  }
+
+  function escapeRegex(s) {
+    return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function findNativeDmThreadEl(threadId) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return null;
+
+    const cached = dmThreadIndex.get(tid);
+    if (cached && document.contains(cached) && !isForeign(cached)) {
+      return cached;
+    }
+
+    const threadPathRe = new RegExp(`^/messages/t/${escapeRegex(tid)}(?:/|$)`, 'i');
+    const links = Array.from(document.querySelectorAll('a[href]'))
+      .filter((a) => !isForeign(a) && !a.closest('[hidden]'))
+      .filter((a) => {
+        const p = extractAnchorPath(a);
+        return threadPathRe.test(p) || String(a.getAttribute('href') || '').includes(`/messages/t/${tid}`);
+      });
+    const freshLink =
+      links.find((a) => {
+        const r = a.getBoundingClientRect?.();
+        return Boolean(r && r.width >= 120 && r.height > 0);
+      }) ||
+      links.find(isVisibleNavControl) ||
+      links[0] ||
+      null;
+    if (freshLink) {
+      dmThreadIndex.set(tid, freshLink);
+      return freshLink;
+    }
+
+    const rowCached = dmRowIndex?.get?.(tid);
+    if (rowCached && document.contains(rowCached) && !isForeign(rowCached)) {
+      return rowCached;
+    }
+
+    const threads = TCO.Store?.getDmThreads?.() || [];
+    const matched = threads.find((t) => String(t?.id || '') === tid);
+    const nameTargets = [matched?.name, matched?.partnerUsername]
+      .map((s) => String(s || '').trim())
+      .filter((s) => s.length >= 2 && !/^Thread\s+\S+$/i.test(s) && !/^Direct Message$/i.test(s));
+    if (!nameTargets.length) return null;
+
+    const scope = document.querySelector('[role="main"]') || document.body;
+    const rows = Array.from(scope.querySelectorAll('[role="row"], [role="listitem"], [role="link"], [role="button"], a[href^="/messages"]'))
+      .filter((el) => !isForeign(el) && !el.closest('[hidden], [role="grid"]'));
+    for (const targetName of nameTargets) {
+      const lower = targetName.toLowerCase();
+      const hit = rows.find((el) => {
+        const txt = String(el.textContent || '').trim().toLowerCase();
+        if (!txt) return false;
+        return txt === lower || txt.startsWith(lower) || txt.includes(lower);
+      });
+      if (hit) {
+        dmRowIndex?.set?.(tid, hit);
+        return hit;
+      }
+    }
+    return null;
+  }
+
+  function navigateMessages() {
+    if (isOnMessagesPage()) return true;
+    const pick = findMessagesNavControl();
+    if (pick) {
+      clickWithoutWindowScroll(pick);
       return true;
     }
     return false;
+  }
+
+  function openDmThread(threadId, _opts = {}) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return false;
+    if (getDmThreadId() === tid) return true;
+    const el = findNativeDmThreadEl(tid);
+    if (el) {
+      clickWithoutWindowScroll(el);
+      return true;
+    }
+    return false;
+  }
+
+  async function ensureNativeDmPage({ timeoutMs = 2500 } = {}) {
+    if (isOnMessagesPage()) return true;
+    if (dmPageNavInFlight) return dmPageNavInFlight;
+
+    const task = (async () => {
+      const deadline = Date.now() + timeoutMs;
+      let clickedAt = 0;
+      const tryClick = () => {
+        const ctrl = findMessagesNavControl();
+        if (ctrl) {
+          clickWithoutWindowScroll(ctrl);
+          clickedAt = Date.now();
+          return true;
+        }
+        return false;
+      };
+      tryClick();
+
+      while (Date.now() < deadline) {
+        if (isOnMessagesPage()) return true;
+        if (!clickedAt || Date.now() - clickedAt >= 450) {
+          tryClick();
+        }
+        await waitMs(80);
+      }
+      return isOnMessagesPage();
+    })().finally(() => {
+      dmPageNavInFlight = null;
+    });
+
+    dmPageNavInFlight = task;
+    return task;
+  }
+
+  async function ensureNativeDmThread(threadId, { timeoutMs = 3000 } = {}) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return ensureNativeDmPage({ timeoutMs });
+
+    const seq = ++dmThreadNavSeq;
+    if (getDmThreadId() === tid && findDmScrollTargets().targets.length > 0) {
+      return true;
+    }
+
+    const onDmPage = await ensureNativeDmPage({ timeoutMs: Math.min(2500, timeoutMs) });
+    if (seq !== dmThreadNavSeq || !onDmPage) return false;
+
+    const deadline = Date.now() + timeoutMs;
+    let lastClickAt = 0;
+    while (Date.now() < deadline) {
+      if (seq !== dmThreadNavSeq || !isOnMessagesPage()) return false;
+      const curTid = getDmThreadId();
+      if (curTid === tid) {
+        const { targets } = findDmScrollTargets();
+        if (targets.length > 0) return true;
+      } else if (!lastClickAt || Date.now() - lastClickAt >= 700) {
+        const el = findNativeDmThreadEl(tid);
+        if (el) {
+          clickWithoutWindowScroll(el);
+          lastClickAt = Date.now();
+        }
+      }
+      await waitMs(100);
+    }
+
+    return Boolean(
+      seq === dmThreadNavSeq &&
+      isOnMessagesPage() &&
+      getDmThreadId() === tid &&
+      findDmScrollTargets().targets.length > 0
+    );
   }
 
   function dmScrollContainers(grid) {
@@ -340,9 +933,175 @@
     return { grid: grid || targets[0] || null, targets };
   }
 
-  function loadOlderDm() {
-    const { grid, targets } = findDmScrollTargets();
-    if (!targets.length) return false;
+  async function loadOlderViaGraphql(tid, store, pageInfo) {
+    extractDmTokensFromDom();
+    const q = dmRelaySessionCache.olderMessagesQuery;
+    const tokenReady = Boolean(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg);
+    if (!q || !tokenReady || typeof fetch !== 'function') return null;
+
+    const dir = getCursorDirection(q.cursorKey);
+    if (dir === 'backward' && pageInfo?.hasPreviousPage === false && pageInfo?.fromInboxList === false && pageInfo?.hasMore === false) {
+      return { ok: true, via: 'exhausted', addedCount: 0, hasMore: false };
+    }
+    if (dir === 'forward' && pageInfo?.hasNextPage === false && pageInfo?.fromInboxList === false && pageInfo?.hasMore === false) {
+      return { ok: true, via: 'exhausted', addedCount: 0, hasMore: false };
+    }
+
+    const cursor = dir === 'backward'
+      ? String(pageInfo?.startCursor || pageInfo?.cursor || '').trim()
+      : (dir === 'forward'
+        ? String(pageInfo?.endCursor || pageInfo?.cursor || '').trim()
+        : String(pageInfo?.startCursor || pageInfo?.endCursor || pageInfo?.cursor || '').trim());
+    const oldestTs = Number(pageInfo?.oldestTimestampMs || 0);
+    const canUseCursor = Boolean(q.cursorKey && cursor);
+    const canUseTs = Boolean(q.timestampKey && oldestTs > 0);
+    if (!canUseCursor && !canUseTs) return null;
+
+    const clearMismatchedQuery = (reason, extra = {}) => {
+      dmRelaySessionCache.olderMessagesQuery = null;
+      if (TCO.isDevBuild?.()) {
+        console.debug('[TCO-DM-PAGE]', {
+          event: 'graphql-mismatch-fallback',
+          reason,
+          friendlyName: q.friendlyName,
+          docId: q.docId,
+          ...extra
+        });
+      }
+    };
+
+    const vars = cloneVarsWithDmParams(q, tid, canUseCursor ? cursor : '', canUseTs ? oldestTs : 0);
+    const body = new URLSearchParams();
+    body.set('doc_id', q.docId);
+    body.set('fb_api_req_friendly_name', q.friendlyName);
+    body.set('variables', JSON.stringify(vars));
+    body.set('server_timestamps', 'true');
+    body.set('fb_api_caller_class', 'RelayModern');
+    if (dmRelaySessionCache.lsd) body.set('lsd', dmRelaySessionCache.lsd);
+    if (dmRelaySessionCache.fbDtsg) body.set('fb_dtsg', dmRelaySessionCache.fbDtsg);
+
+    const headers = {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'X-FB-Friendly-Name': q.friendlyName,
+      'X-IG-App-ID': '238260118697367'
+    };
+    if (dmRelaySessionCache.lsd) headers['X-FB-LSD'] = dmRelaySessionCache.lsd;
+    if (typeof document !== 'undefined' && typeof document.cookie === 'string') {
+      const csrfMatch = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+      if (csrfMatch?.[1]) {
+        try {
+          headers['X-CSRFToken'] = decodeURIComponent(csrfMatch[1]);
+        } catch (_) {
+          headers['X-CSRFToken'] = csrfMatch[1];
+        }
+      }
+    }
+
+    const resp = await fetch(`${getBaseOrigin()}/api/graphql`, {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers,
+      body: body.toString()
+    });
+    const finalUrl = String(resp?.url || '');
+    if (resp?.status === 401 || resp?.status === 403 || /\/login(?:\/|\?|$)/i.test(finalUrl)) {
+      return { ok: false, via: 'graphql', addedCount: 0, reason: 'session_expired' };
+    }
+    if (!resp || !resp.ok) {
+      clearMismatchedQuery('http_error', { status: resp?.status || 0 });
+      return null;
+    }
+
+    const rawText = await resp.text();
+    const chunks = parseGraphqlResponseChunks(rawText);
+    if (!chunks.length) {
+      clearMismatchedQuery('empty_chunks');
+      return null;
+    }
+
+    const hasGraphqlError = chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0);
+    const { hasThreadsByFolder, hasMessages } = inspectDmResponsePayloads(chunks);
+    if (hasThreadsByFolder || (!hasMessages && hasGraphqlError) || !hasMessages) {
+      clearMismatchedQuery(hasGraphqlError ? 'graphql_errors' : (hasThreadsByFolder ? 'inbox_payload' : 'no_message_connection'), {
+        hasThreadsByFolder,
+        hasMessages
+      });
+      return null;
+    }
+
+    const reqMeta = {
+      friendlyName: q.friendlyName,
+      docId: q.docId,
+      variables: vars,
+      source: 'dm-graphql-older'
+    };
+    const beforeCount = (store?.getDmMessages?.(tid) || []).length;
+    if (store) store.dmOlderWindowUntil = Date.now() + 4500;
+
+    const pageDirection = (dir === 'backward' || dir === 'forward')
+      ? dir
+      : ((!canUseCursor && canUseTs) ? 'backward' : '');
+    let gotThreadOutput = false;
+    for (const chunk of chunks) {
+      if (!chunk || typeof chunk !== 'object') continue;
+      if (chunk.errors?.length && !chunk.data) continue;
+      const res = ingestDmBatch(chunk, reqMeta, null, {
+        targetThreadId: tid,
+        source: 'dm-graphql-older',
+        preferPrepend: true,
+        pageDirection
+      });
+      const hasTidMsgs = Boolean(res?.batch?.collections?.dmMessageIdsByThreadId?.[tid]);
+      const hasTidPageInfo = Boolean(res?.batch?.collections?.dmPageInfoByThreadId?.[tid]);
+      if (hasTidMsgs || hasTidPageInfo) {
+        gotThreadOutput = true;
+      }
+    }
+
+    if (!gotThreadOutput) {
+      clearMismatchedQuery('no_thread_output');
+      return null;
+    }
+
+    const afterCount = (store?.getDmMessages?.(tid) || []).length;
+    const addedCount = Math.max(0, afterCount - beforeCount);
+    const nextPi = store?.getDmPageInfo?.(tid);
+    if (TCO.isDevBuild?.()) {
+      console.debug('[TCO-DM-PAGE]', {
+        event: 'load',
+        via: 'graphql',
+        friendlyName: q.friendlyName,
+        docId: q.docId,
+        threadIdKey: q.threadIdKey,
+        cursorKey: q.cursorKey || null,
+        timestampKey: q.timestampKey || null,
+        addedCount,
+        hasMore: nextPi?.hasMore
+      });
+    }
+    return {
+      ok: true,
+      via: 'graphql',
+      addedCount,
+      hasMore: nextPi?.hasMore
+    };
+  }
+
+  async function loadOlderViaSpaScroll(tid, store, beforeCount) {
+    let { grid, targets } = findDmScrollTargets();
+    if (!targets.length || (tid && getDmThreadId() !== tid)) {
+      const ready = tid
+        ? await ensureNativeDmThread(tid)
+        : await ensureNativeDmPage();
+      if (!ready) {
+        return { ok: false, via: 'spa-scroll', addedCount: 0, hasMore: store?.getDmPageInfo?.(tid)?.hasMore };
+      }
+      ({ grid, targets } = findDmScrollTargets());
+    }
+    if (!targets.length) {
+      return { ok: false, via: 'spa-scroll', addedCount: 0, hasMore: store?.getDmPageInfo?.(tid)?.hasMore };
+    }
 
     const nudgeToOlderEdge = (el, toEdge) => {
       let colRev = false;
@@ -352,10 +1111,13 @@
         colRev = st.flexDirection === 'column-reverse' || childSt?.flexDirection === 'column-reverse';
       } catch (_) {}
 
+      const scrollable = Math.max(0, (el.scrollHeight || 0) - (el.clientHeight || 0));
+      const awayDist = Math.min(360, Math.max(160, Math.floor(scrollable * 0.5)));
+
       if (colRev) {
-        el.scrollTop = toEdge ? -el.scrollHeight : Math.min(0, -el.scrollHeight + 48);
+        el.scrollTop = toEdge ? -el.scrollHeight : Math.min(0, -scrollable + awayDist);
       } else {
-        el.scrollTop = toEdge ? 0 : Math.min(48, el.scrollHeight);
+        el.scrollTop = toEdge ? 0 : Math.min(awayDist, scrollable);
       }
       el.dispatchEvent(new Event('scroll', { bubbles: true }));
       if (toEdge && typeof WheelEvent === 'function') {
@@ -365,6 +1127,7 @@
       }
     };
 
+    if (store) store.dmOlderWindowUntil = Date.now() + 4500;
     for (const el of targets) nudgeToOlderEdge(el, false);
     const triggerOlder = () => {
       for (const el of targets) nudgeToOlderEdge(el, true);
@@ -373,9 +1136,84 @@
         try { spinner.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch (_) {}
       }
     };
-    requestAnimationFrame(triggerOlder);
+    await waitMs(90);
+    triggerOlder();
     setTimeout(triggerOlder, 240);
-    return true;
+
+    const pollDeadline = Date.now() + 2000;
+    while (Date.now() < pollDeadline) {
+      await waitMs(200);
+      const curLen = (store?.getDmMessages?.(tid) || []).length;
+      const curPi = store?.getDmPageInfo?.(tid);
+      if (curLen > beforeCount || curPi?.hasMore === false) break;
+    }
+
+    const afterCount = (store?.getDmMessages?.(tid) || []).length;
+    const addedCount = Math.max(0, afterCount - beforeCount);
+    const nextPi = store?.getDmPageInfo?.(tid);
+    if (TCO.isDevBuild?.()) {
+      console.debug('[TCO-DM-PAGE]', {
+        event: 'load',
+        via: 'spa-scroll',
+        addedCount,
+        hasMore: nextPi?.hasMore
+      });
+    }
+    return {
+      ok: true,
+      via: 'spa-scroll',
+      addedCount,
+      hasMore: nextPi?.hasMore
+    };
+  }
+
+  async function loadOlderDm(threadId) {
+    const store = TCO.Store?.getActive?.() || null;
+    const tid = String(
+      threadId ||
+      store?.dmActiveThreadId ||
+      getDmThreadId() ||
+      ''
+    ).trim();
+    if (!tid) {
+      return { ok: false, via: 'none', addedCount: 0, reason: 'no_thread' };
+    }
+
+    if (dmOlderInFlight.has(tid)) {
+      return dmOlderInFlight.get(tid);
+    }
+
+    const pi = store?.getDmPageInfo?.(tid);
+    if (pi && pi.hasMore === false) {
+      return { ok: true, via: 'exhausted', addedCount: 0, hasMore: false };
+    }
+
+    const task = (async () => {
+      const beforeCount = (store?.getDmMessages?.(tid) || []).length;
+      store?.setDmPageLoading?.(tid, true);
+      if (store) store.dmOlderWindowUntil = Date.now() + 4500;
+
+      // Track 1: pure GraphQL pagination (zero background SPA switch)
+      try {
+        const gqlRes = await loadOlderViaGraphql(tid, store, pi);
+        if (gqlRes) return gqlRes;
+      } catch (err) {
+        if (TCO.isDevBuild?.()) {
+          console.debug('[TCO-DM-PAGE]', { event: 'graphql-fallback', error: String(err?.message || err) });
+        }
+      }
+
+      // Track 2: SPA cold-start fallback (learns olderMessagesQuery via net-tap)
+      return loadOlderViaSpaScroll(tid, store, beforeCount);
+    })()
+      .catch((err) => ({ ok: false, via: 'error', addedCount: 0, reason: String(err?.message || 'error') }))
+      .finally(() => {
+        dmOlderInFlight.delete(tid);
+        store?.setDmPageLoading?.(tid, false);
+      });
+
+    dmOlderInFlight.set(tid, task);
+    return task;
   }
 
   function scrollDmLatest() {
@@ -739,6 +1577,8 @@
     fetchDmInbox,
     fetchDmThreadMessages,
     navigateMessages,
+    ensureNativeDmPage,
+    ensureNativeDmThread,
     openDmThread,
     loadOlderDm,
     scrollDmLatest,
@@ -746,6 +1586,14 @@
     unsendDm,
     startDmPolling,
     stopDmPolling,
-    pokeDmPolling
+    pokeDmPolling,
+    _learnDmQueryFromMeta: learnDmQueryFromMeta,
+    _inspectPaginationCache: () => ({
+      lsd: dmRelaySessionCache.lsd,
+      fbDtsg: dmRelaySessionCache.fbDtsg,
+      olderMessagesQuery: dmRelaySessionCache.olderMessagesQuery
+        ? { ...dmRelaySessionCache.olderMessagesQuery }
+        : null
+    })
   };
 })();

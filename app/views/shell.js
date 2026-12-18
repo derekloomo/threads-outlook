@@ -78,6 +78,10 @@
       `;
     }
 
+    resolveTheme() {
+      return String(this.store?.config?.theme || 'classic-mail').trim() || 'classic-mail';
+    }
+
     syncInitialRoute() {
       const kind = TCO.Extractor?.getPageFeedKind?.() || '';
       if (kind === 'dm') {
@@ -111,6 +115,7 @@
 
       const el = document.createElement('div');
       el.id = 'tco-app-root';
+      el.dataset.theme = this.resolveTheme();
       el.innerHTML = this.skeletonMarkup();
       document.body.appendChild(el);
       this.root = el;
@@ -144,6 +149,7 @@
 
     applyConfig(next) {
       this.store.applyConfig(next);
+      if (this.root) this.root.dataset.theme = this.resolveTheme();
       if (!this.store.config.enableBetaFeatures && this.store.readingOverlay === 'compose') {
         this.store.readingOverlay = null;
       }
@@ -359,15 +365,32 @@
           return;
         }
         const needInboxFetch = (store.getDmThreads?.() || []).length === 0 && typeof TCO.DmAdapter?.fetchDmInbox === 'function';
+        const activeTid = store.dmActiveThreadId || store.dmChat?.threadId || '';
         this._pendingNav = { targetKind: 'dm', navGen: gen, until: Date.now() + 4000 };
         if (!TCO.Extractor?.isOnMessagesPage?.()) {
           store.dmBusy = needInboxFetch;
           this.renderAll();
-          TCO.Extractor?.navigateMessages?.();
+          const syncNav = activeTid && typeof TCO.DmAdapter?.ensureNativeDmThread === 'function'
+            ? TCO.DmAdapter.ensureNativeDmThread(activeTid)
+            : (typeof TCO.DmAdapter?.ensureNativeDmPage === 'function'
+              ? TCO.DmAdapter.ensureNativeDmPage()
+              : Promise.resolve(Boolean(TCO.Extractor?.navigateMessages?.())));
+          Promise.resolve(syncNav)
+            .then((ok) => {
+              if (ok && store.navGen === gen) TCO.Runtime?.resync?.();
+            })
+            .catch(() => {});
           this.scheduleResyncs([450, 1200, 2400]);
         } else {
           store.dmBusy = needInboxFetch;
           this._pendingNav = null;
+          if (activeTid && TCO.DmAdapter?.getDmThreadId?.() !== activeTid) {
+            Promise.resolve(TCO.DmAdapter?.ensureNativeDmThread?.(activeTid))
+              .then((ok) => {
+                if (ok && store.navGen === gen) TCO.Runtime?.resync?.();
+              })
+              .catch(() => {});
+          }
           TCO.Runtime?.resync?.();
           this.renderAll();
         }

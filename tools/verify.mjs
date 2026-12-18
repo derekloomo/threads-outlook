@@ -1589,6 +1589,1190 @@ function runOfflineFixtureTests(tco, errors) {
     delete tco._forceDevBuild;
   }
 
+  // 17. Repost / Ancestor / Quote parsing + reading navigation history
+  casesRun++;
+  const repostRaw = {
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    code: 'RP_WRAP_1',
+                    pk: '71001',
+                    taken_at: 1710000100,
+                    user: { username: 'reposter_u' },
+                    is_repost: true,
+                    text_post_app_info: {
+                      share_info: {
+                        reposted_post: {
+                          code: 'RP_ORIG_1',
+                          pk: '71002',
+                          taken_at: 1710000050,
+                          user: { username: 'orig_u' },
+                          caption: { text: 'Original reposted content' }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  };
+  const repostBatch = tco.RelayParser.normalizeRelayPayload(repostRaw, { friendlyName: 'ForYouFeedQuery' });
+  assert(
+    repostBatch.entities.posts.RP_WRAP_1?.repostedPostId === 'RP_ORIG_1',
+    `expected repostedPostId=RP_ORIG_1, got ${repostBatch.entities.posts.RP_WRAP_1?.repostedPostId}`
+  );
+  assert(
+    Boolean(repostBatch.entities.posts.RP_ORIG_1),
+    'expected RP_ORIG_1 stored in entities.posts'
+  );
+  assert(
+    JSON.stringify(repostBatch.collections.feedsByKey.for_you) === '["RP_WRAP_1"]',
+    `expected only RP_WRAP_1 in feedsByKey.for_you, got ${JSON.stringify(repostBatch.collections.feedsByKey.for_you)}`
+  );
+
+  const detailAncRaw = {
+    data: {
+      containing_thread: {
+        thread_items: [
+          { post: { code: 'ANC_1', pk: '72001', taken_at: 1710000010, user: { username: 'u1' }, caption: { text: 'Root topic' } } },
+          { post: { code: 'ANC_2', pk: '72002', taken_at: 1710000020, user: { username: 'u2' }, caption: { text: 'Parent reply' } } },
+          { post: { code: 'FOCAL_1', pk: '72003', taken_at: 1710000030, user: { username: 'u3' }, caption: { text: 'Focal reply' } } }
+        ]
+      },
+      reply_threads: [
+        {
+          thread_items: [
+            { post: { code: 'CHILD_1', pk: '72004', taken_at: 1710000040, user: { username: 'u4' }, caption: { text: 'Child reply' } } }
+          ]
+        }
+      ]
+    }
+  };
+  const detailAncBatch = tco.RelayParser.normalizeRelayPayload(
+    detailAncRaw,
+    { source: 'permalink_sjs', targetPostId: 'FOCAL_1' },
+    { targetPostId: 'FOCAL_1', focalPostId: 'FOCAL_1', isPermalink: true }
+  );
+  assert(
+    JSON.stringify(detailAncBatch.collections.ancestorsByPostId.FOCAL_1) === '["ANC_1","ANC_2"]',
+    `expected ancestorsByPostId.FOCAL_1=["ANC_1","ANC_2"], got ${JSON.stringify(detailAncBatch.collections.ancestorsByPostId.FOCAL_1)}`
+  );
+  assert(
+    JSON.stringify(detailAncBatch.collections.repliesByPostId.FOCAL_1) === '["CHILD_1"]',
+    `expected repliesByPostId.FOCAL_1=["CHILD_1"] without ancestors, got ${JSON.stringify(detailAncBatch.collections.repliesByPostId.FOCAL_1)}`
+  );
+
+  const ctxStore = new tco.Store();
+  ctxStore.ingestBatch(repostBatch);
+  ctxStore.ingestBatch(detailAncBatch, { commitFeed: false });
+  assert(ctxStore.getPost('RP_ORIG_1')?.content?.text === 'Original reposted content', 'expected Store.getPost(RP_ORIG_1) resolved');
+  assert(
+    JSON.stringify(ctxStore.getAncestors('FOCAL_1').map((a) => a.id)) === '["ANC_1","ANC_2"]',
+    'expected Store.getAncestors(FOCAL_1) to preserve [ANC_1, ANC_2]'
+  );
+
+  ctxStore.selectedId = 'FOCAL_1';
+  assert(ctxStore.pushReadingPost('ANC_2') === true && ctxStore.selectedId === 'ANC_2', 'expected pushReadingPost(ANC_2)');
+  assert(ctxStore.pushReadingPost('ANC_1') === true && ctxStore.selectedId === 'ANC_1', 'expected pushReadingPost(ANC_1)');
+  assert(JSON.stringify(ctxStore.readingHistory) === '["FOCAL_1","ANC_2"]', 'expected readingHistory stack');
+  assert(ctxStore.popReadingPost() === 'ANC_2' && ctxStore.selectedId === 'ANC_2', 'expected popReadingPost -> ANC_2');
+  assert(ctxStore.popReadingPost() === 'FOCAL_1' && ctxStore.selectedId === 'FOCAL_1', 'expected popReadingPost -> FOCAL_1');
+  ctxStore.clearReadingHistory();
+  assert(ctxStore.readingHistory.length === 0, 'expected clearReadingHistory to empty stack');
+
+  // 18. DM pagination page_info extraction, inbox-list exhaustion guard & pure older-messages merge
+  casesRun++;
+  const dmPageStore = new tco.Store(tco.DEFAULT_CONFIG);
+  const slideInboxPayload = {
+    data: {
+      get_slide_mailbox_for_iris_subscription: {
+        id: 'viewer_fbid_1',
+        threads_by_folder: {
+          edges: [
+            {
+              node: {
+                __typename: 'SlideThread',
+                id: 'tid_18',
+                as_micg_interface: {
+                  __isTHMessagingViewerThread: 'THViewer1To1Thread',
+                  id: 'tid_18',
+                  participants: {
+                    nodes: [
+                      {
+                        __typename: 'THMessagingUser',
+                        as_micg_interface: {
+                          id: 'viewer_fbid_1',
+                          igid: 'viewer_igid_1',
+                          username: 'me_user',
+                          name: 'Me'
+                        }
+                      },
+                      {
+                        __typename: 'THMessagingUser',
+                        as_micg_interface: {
+                          id: 'alice_fbid',
+                          igid: 'alice_igid',
+                          username: 'alice_u',
+                          name: 'Alice',
+                          profile_pic_uri: 'https://example.com/alice.jpg'
+                        }
+                      }
+                    ]
+                  },
+                  messages: {
+                    page_info: {
+                      has_previous_page: false,
+                      has_next_page: false,
+                      start_cursor: 'CUR_OLDER_1',
+                      end_cursor: 'CUR_END_INBOX_1'
+                    },
+                    edges: [
+                      {
+                        node: {
+                          __typename: 'SlideMessage',
+                          message_id: 'dm_18_new_1',
+                          timestamp_ms: 1730002000000,
+                          sender_fbid: 'alice_fbid',
+                          content: { text: 'Message at 2000' }
+                        }
+                      },
+                      {
+                        node: {
+                          __typename: 'SlideMessage',
+                          message_id: 'dm_18_new_2',
+                          timestamp_ms: 1730003000000,
+                          sender_fbid: 'viewer_fbid_1',
+                          is_sent_by_viewer: true,
+                          content: { text: 'Message at 3000' }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  };
+
+  const slidePageBatch = tco.RelayParser.normalizeDmPayload(
+    slideInboxPayload,
+    { friendlyName: 'BarcelonaMessagesThreadListPaginationQuery' }
+  );
+  const initPageInfo = slidePageBatch.collections?.dmPageInfoByThreadId?.tid_18;
+  assert(initPageInfo?.fromInboxList === true, 'expected inbox payload pageInfo.fromInboxList=true');
+  assert(initPageInfo?.hasMore === undefined, `inbox payload must NEVER set hasMore=false, got ${initPageInfo?.hasMore}`);
+  assert(initPageInfo?.startCursor === 'CUR_OLDER_1', `expected startCursor=CUR_OLDER_1, got ${initPageInfo?.startCursor}`);
+  assert(initPageInfo?.endCursor === 'CUR_END_INBOX_1', `expected endCursor=CUR_END_INBOX_1, got ${initPageInfo?.endCursor}`);
+  assert(initPageInfo?.oldestTimestampMs === 1730002000000, `expected oldestTimestampMs=1730002000000, got ${initPageInfo?.oldestTimestampMs}`);
+
+  dmPageStore.ingestBatch(slidePageBatch, { commitFeed: false });
+  assert(dmPageStore.entities.dmThreads?.tid_18?.name === 'Alice', `expected initial thread name Alice, got ${dmPageStore.entities.dmThreads?.tid_18?.name}`);
+  assert(dmPageStore.entities.dmThreads?.tid_18?.avatarUrl === 'https://example.com/alice.jpg', 'expected initial Alice avatarUrl');
+  const inboxStorePi = dmPageStore.getDmPageInfo('tid_18');
+  assert(inboxStorePi.hasMore === undefined && inboxStorePi.exhausted === false, 'Store must NOT mark inbox thread exhausted');
+
+  const pureOlderPayload = {
+    data: {
+      thread_messages: {
+        page_info: {
+          has_previous_page: false,
+          start_cursor: 'CUR_START_18',
+          end_cursor: 'CUR_END_18'
+        },
+        edges: [
+          {
+            node: {
+              __typename: 'SlideMessage',
+              message_id: 'dm_18_old_1',
+              timestamp_ms: 1730001000000,
+              sender_fbid: 'alice_fbid',
+              content: { text: 'Older message at 1000' }
+            }
+          }
+        ]
+      }
+    }
+  };
+
+  const olderPageBatch = tco.RelayParser.normalizeDmPayload(
+    pureOlderPayload,
+    { friendlyName: 'BarcelonaMessagesOlderQuery', docId: '99999', variables: { thread_id: 'tid_18', before: 'CUR_OLDER_1' } },
+    { targetThreadId: 'tid_18', source: 'dm-graphql-older' }
+  );
+  assert(olderPageBatch.entities.dmThreads?.tid_18 === undefined, 'pure older-messages batch must NOT fabricate a Thread xxxx entity');
+  assert(
+    JSON.stringify(olderPageBatch.collections?.dmMessageIdsByThreadId?.tid_18) === '["dm_18_old_1"]',
+    `expected dm_18_old_1 extracted, got ${JSON.stringify(olderPageBatch.collections?.dmMessageIdsByThreadId?.tid_18)}`
+  );
+  const olderPi = olderPageBatch.collections?.dmPageInfoByThreadId?.tid_18;
+  assert(olderPi?.fromInboxList === false && olderPi?.hasMore === false, 'expected single-thread older batch hasMore=false & fromInboxList=false');
+  assert(olderPi?.startCursor === 'CUR_START_18' && olderPi?.endCursor === 'CUR_END_18', 'expected bidirectional cursors preserved');
+  assert(olderPi?.oldestTimestampMs === 1730001000000, 'expected pure older batch oldestTimestampMs=1730001000000');
+
+  dmPageStore.ingestBatch(olderPageBatch, { commitFeed: false, preferPrepend: true });
+  const mergedDm18 = dmPageStore.getDmMessages('tid_18').map((m) => m.id);
+  assert(
+    JSON.stringify(mergedDm18) === '["dm_18_old_1","dm_18_new_1","dm_18_new_2"]',
+    `expected ascending merged DM order, got ${JSON.stringify(mergedDm18)}`
+  );
+  assert(dmPageStore.entities.dmThreads?.tid_18?.name === 'Alice', 'pure older batch must preserve existing thread name Alice');
+  assert(dmPageStore.entities.dmThreads?.tid_18?.avatarUrl === 'https://example.com/alice.jpg', 'pure older batch must preserve existing avatarUrl');
+  const finalDm18Info = dmPageStore.getDmPageInfo('tid_18');
+  assert(finalDm18Info.hasMore === false && finalDm18Info.exhausted === true, 'expected Store dmPageInfo exhausted after final single-thread page');
+  assert(finalDm18Info.oldestTimestampMs === 1730001000000, `expected Store oldestTimestampMs=1730001000000, got ${finalDm18Info.oldestTimestampMs}`);
+
+  // 19. DM olderMessagesQuery blacklist & response payload cross-validation
+  casesRun++;
+  const learnSandbox = {
+    console,
+    URL,
+    URLSearchParams,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    RegExp,
+    JSON,
+    Promise,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Error,
+    TypeError,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/messages/t/tid_18/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/messages/t/tid_18/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-verify' },
+    document: {
+      querySelector() { return null; },
+      querySelectorAll() { return []; }
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {}
+  };
+  learnSandbox.window = learnSandbox;
+  learnSandbox.self = learnSandbox;
+  learnSandbox.globalThis = learnSandbox;
+  const learnCtx = vm.createContext(learnSandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/dm-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, learnCtx, { filename: rel });
+  }
+  const learnTco = learnCtx.window.TCO;
+  const learnFn = learnTco.DmAdapter?._learnDmQueryFromMeta;
+  const inspectCacheFn = learnTco.DmAdapter?._inspectPaginationCache;
+  assert(typeof learnFn === 'function' && typeof inspectCacheFn === 'function', 'expected _learnDmQueryFromMeta & _inspectPaginationCache on DmAdapter');
+
+  const msgOnlyPayload = [{
+    data: {
+      thread_messages: {
+        edges: [
+          { node: { __typename: 'SlideMessage', message_id: 'm19_1', timestamp_ms: 1730001000000 } }
+        ]
+      }
+    }
+  }];
+  // Blacklisted name must NEVER be learned even if messages exist
+  learnFn(
+    { friendlyName: 'BarcelonaMessagesThreadListPaginationQuery', docId: '11111', variables: { thread_id: 'tid_18', before: 'C1' }, lsd: 'LSD_1' },
+    msgOnlyPayload
+  );
+  assert(inspectCacheFn().olderMessagesQuery === null, 'blacklisted BarcelonaMessagesThreadListPaginationQuery must not be learned');
+
+  // Payload containing threads_by_folder must NEVER be learned
+  learnFn(
+    { friendlyName: 'BarcelonaMessagesCustomQuery', docId: '22222', variables: { thread_id: 'tid_18', before: 'C1' } },
+    [slideInboxPayload]
+  );
+  assert(inspectCacheFn().olderMessagesQuery === null, 'payload with threads_by_folder must not be learned');
+
+  // Payload without messages structure must NEVER be learned
+  learnFn(
+    { friendlyName: 'BarcelonaMessagesCustomQuery', docId: '33333', variables: { thread_id: 'tid_18', before: 'C1' } },
+    [{ data: { viewer: { id: '123' } } }]
+  );
+  assert(inspectCacheFn().olderMessagesQuery === null, 'payload without messages must not be learned');
+
+  // Valid single-thread older-messages query + message payload SHOULD be learned
+  learnFn(
+    { friendlyName: 'SlideThreadMessagesPaginationQuery', docId: '44444', variables: { thread_id: 'tid_18', before: 'C1' }, lsd: 'LSD_OK' },
+    msgOnlyPayload
+  );
+  const learnedQ = inspectCacheFn().olderMessagesQuery;
+  assert(learnedQ?.friendlyName === 'SlideThreadMessagesPaginationQuery', 'expected valid DM message pagination query to be learned');
+  assert(learnedQ?.docId === '44444' && learnedQ?.threadIdKey === 'thread_id' && learnedQ?.cursorKey === 'before', 'expected extracted threadIdKey & cursorKey');
+
+  // 20. Initial-load hasMore inference (BarcelonaMessageListContainerQuery), 3-level nested vars & Store merge guard
+  casesRun++;
+  const makePageInfoResp = (pageInfo) => ({
+    data: {
+      thread_messages: {
+        page_info: pageInfo,
+        edges: [
+          { node: { __typename: 'SlideMessage', message_id: 'm20_1', timestamp_ms: 1730001000000 } }
+        ]
+      }
+    }
+  });
+
+  // 20a: Initial query (no cursor in variables) with has_previous_page=false & has_next_page=true -> hasMore MUST be true (and NOT learned!)
+  const b20a = tco.RelayParser.normalizeDmPayload(
+    makePageInfoResp({ has_previous_page: false, has_next_page: true, end_cursor: 'c1' }),
+    { friendlyName: 'BarcelonaMessageListContainerQuery', docId: '66666', variables: { thread_id: 'tid_20' } },
+    { targetThreadId: 'tid_20' }
+  );
+  assert(
+    b20a.collections?.dmPageInfoByThreadId?.tid_20?.hasMore === true,
+    `20a expected hasMore=true, got ${b20a.collections?.dmPageInfoByThreadId?.tid_20?.hasMore}`
+  );
+  const learnedNoCursor = learnFn(
+    { friendlyName: 'BarcelonaMessageListContainerQuery', docId: '66666', variables: { thread_id: 'tid_20' } },
+    msgOnlyPayload
+  );
+  assert(learnedNoCursor === false, '20a query without cursorKey or timestampKey must NOT be learned');
+
+  // 20b: Initial query with only has_previous_page=false (no has_next_page) -> hasMore MUST be undefined
+  const b20b = tco.RelayParser.normalizeDmPayload(
+    makePageInfoResp({ has_previous_page: false, start_cursor: 's1' }),
+    { friendlyName: 'BarcelonaMessageListContainerQuery', docId: '66667', variables: { thread_id: 'tid_20' } },
+    { targetThreadId: 'tid_20' }
+  );
+  assert(
+    b20b.collections?.dmPageInfoByThreadId?.tid_20?.hasMore === undefined,
+    `20b expected hasMore=undefined, got ${b20b.collections?.dmPageInfoByThreadId?.tid_20?.hasMore}`
+  );
+
+  // 20c: Initial query with both has_previous_page=false & has_next_page=false -> hasMore === false
+  const b20c = tco.RelayParser.normalizeDmPayload(
+    makePageInfoResp({ has_previous_page: false, has_next_page: false }),
+    { friendlyName: 'BarcelonaMessageListContainerQuery', docId: '66668', variables: { thread_id: 'tid_20' } },
+    { targetThreadId: 'tid_20' }
+  );
+  assert(
+    b20c.collections?.dmPageInfoByThreadId?.tid_20?.hasMore === false,
+    `20c expected hasMore=false, got ${b20c.collections?.dmPageInfoByThreadId?.tid_20?.hasMore}`
+  );
+
+  // 20d: 3-level nested variable learning + backward direction exhaustion
+  const nestedVars = { input: { pagination: { thread_id: 'tid_20', messages_before: 'C_NEST_1' } } };
+  const learnedNested = learnFn(
+    { friendlyName: 'SlideNestedMessagesPaginationQuery', docId: '77777', variables: nestedVars },
+    msgOnlyPayload
+  );
+  assert(learnedNested === true, '20d expected 3-level nested query to be learned');
+  const nestedQ = inspectCacheFn().olderMessagesQuery;
+  assert(
+    JSON.stringify(nestedQ?.threadIdPath) === '["input","pagination","thread_id"]' &&
+    JSON.stringify(nestedQ?.cursorPath) === '["input","pagination","messages_before"]',
+    `20d expected 3-level paths, got tid=${JSON.stringify(nestedQ?.threadIdPath)} cur=${JSON.stringify(nestedQ?.cursorPath)}`
+  );
+  const b20d = tco.RelayParser.normalizeDmPayload(
+    makePageInfoResp({ has_previous_page: false, has_next_page: true }),
+    { friendlyName: 'SlideNestedMessagesPaginationQuery', docId: '77777', variables: nestedVars },
+    { targetThreadId: 'tid_20' }
+  );
+  assert(
+    b20d.collections?.dmPageInfoByThreadId?.tid_20?.hasMore === false,
+    `20d backward query with has_previous_page=false must resolve hasMore=false, got ${b20d.collections?.dmPageInfoByThreadId?.tid_20?.hasMore}`
+  );
+
+  // 20e: Store merge guard: undefined hasMore must not overwrite false, true resets exhausted=false
+  const guardStore = new tco.Store(tco.DEFAULT_CONFIG);
+  guardStore.commitDmPageInfo('tid_20', { hasMore: false, cursor: 'C1', fromInboxList: false });
+  assert(guardStore.getDmPageInfo('tid_20').hasMore === false && guardStore.getDmPageInfo('tid_20').exhausted === true, '20e setup false');
+  guardStore.commitDmPageInfo('tid_20', { hasMore: undefined, cursor: 'C2' });
+  assert(guardStore.getDmPageInfo('tid_20').hasMore === false && guardStore.getDmPageInfo('tid_20').cursor === 'C2', '20e undefined hasMore must preserve false');
+  guardStore.commitDmPageInfo('tid_20', { hasMore: true, fromInboxList: false });
+  assert(guardStore.getDmPageInfo('tid_20').hasMore === true && guardStore.getDmPageInfo('tid_20').exhausted === false, '20e true hasMore must reset exhausted=false');
+
+  // 21. DM Part A: threads_by_folder & unrelated empty connection page_info isolation + poll cursor protection
+  casesRun++;
+  const inboxWithActivePayload = {
+    data: {
+      threads_by_folder: {
+        page_info: { has_previous_page: false, has_next_page: false },
+        edges: [
+          {
+            node: {
+              __typename: 'SlideThread',
+              id: 'tid_21',
+              as_micg_interface: {
+                __isTHMessagingViewerThread: 'THViewer1To1Thread',
+                id: 'tid_21',
+                messages: {
+                  page_info: { has_previous_page: false, has_next_page: false, start_cursor: 'INB_1' },
+                  edges: []
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  };
+  const b21a = tco.RelayParser.normalizeDmPayload(inboxWithActivePayload, null, { activeThreadId: 'tid_21' });
+  assert(
+    b21a.collections?.dmPageInfoByThreadId?.tid_21?.hasMore !== false,
+    `21a threads_by_folder must not set active thread hasMore=false, got ${b21a.collections?.dmPageInfoByThreadId?.tid_21?.hasMore}`
+  );
+
+  const emptyParticipantsPayload = {
+    data: {
+      participants: {
+        edges: [],
+        page_info: { has_previous_page: false, has_next_page: false }
+      }
+    }
+  };
+  const b21b = tco.RelayParser.normalizeDmPayload(emptyParticipantsPayload, null, { activeThreadId: 'tid_21' });
+  assert(
+    b21b.collections?.dmPageInfoByThreadId?.tid_21 === undefined,
+    '21a unrelated empty participants connection must not emit dmPageInfoByThreadId for activeThreadId'
+  );
+
+  const sjsInboxBatch = tco.RelayParser.normalizeDmPayload(
+    {
+      data: {
+        threads: [
+          {
+            __typename: 'SlideThread',
+            id: 'tid_21',
+            as_micg_interface: {
+              __isTHMessagingViewerThread: 'THViewer1To1Thread',
+              id: 'tid_21',
+              participants: { nodes: [] },
+              messages: { page_info: { has_previous_page: false, has_next_page: false } }
+            }
+          }
+        ]
+      }
+    },
+    { source: 'dm-inbox-sjs' }
+  );
+  assert(sjsInboxBatch.source === 'dm-inbox-sjs', `21b expected batch.source=dm-inbox-sjs, got ${sjsInboxBatch.source}`);
+  assert(
+    sjsInboxBatch.collections?.dmPageInfoByThreadId?.tid_21?.hasMore === undefined,
+    `21b expected dm-inbox-sjs hasMore=undefined, got ${sjsInboxBatch.collections?.dmPageInfoByThreadId?.tid_21?.hasMore}`
+  );
+
+  const pollGuardStore = new tco.Store(tco.DEFAULT_CONFIG);
+  pollGuardStore.commitDmPageInfo('tid_21', {
+    cursor: 'CUR_OLD_21',
+    startCursor: 'CUR_OLD_21',
+    hasMore: true,
+    oldestTimestampMs: 1730001000000,
+    fromInboxList: false
+  });
+  pollGuardStore.commitDmPageInfo(
+    'tid_21',
+    {
+      cursor: 'CUR_NEW_21',
+      startCursor: 'CUR_NEW_21',
+      hasMore: false,
+      oldestTimestampMs: 1730005000000,
+      fromInboxList: false
+    },
+    { source: 'dm-thread-sjs' }
+  );
+  const kept21 = pollGuardStore.getDmPageInfo('tid_21');
+  assert(
+    kept21.cursor === 'CUR_OLD_21' &&
+    kept21.hasMore === true &&
+    kept21.oldestTimestampMs === 1730001000000 &&
+    kept21.exhausted === false,
+    `21c poll guard failed: ${JSON.stringify(kept21)}`
+  );
+
+  // 22. Part B: Post detail URLs with trailing slug / media / encoded CJK characters
+  casesRun++;
+  const slugCases = [
+    {
+      path: '/@steven_wang_0871/post/DeYA0-iG2_f/',
+      author: 'steven_wang_0871',
+      id: 'DeYA0-iG2_f',
+      clean: 'https://www.threads.com/@steven_wang_0871/post/DeYA0-iG2_f',
+      expectDetail: true
+    },
+    {
+      path: '/@steven_wang_0871/post/DeYA0-iG2_f/some-english-slug',
+      author: 'steven_wang_0871',
+      id: 'DeYA0-iG2_f',
+      clean: 'https://www.threads.com/@steven_wang_0871/post/DeYA0-iG2_f',
+      expectDetail: true
+    },
+    {
+      path: '/@steven_wang_0871/post/DeYA0-iG2_f/%E4%B8%AD%E6%96%87%E6%A8%99%E9%A1%8C',
+      author: 'steven_wang_0871',
+      id: 'DeYA0-iG2_f',
+      clean: 'https://www.threads.com/@steven_wang_0871/post/DeYA0-iG2_f',
+      expectDetail: true
+    },
+    {
+      path: '/@steven_wang_0871/post/DeYA0-iG2_f/media',
+      author: 'steven_wang_0871',
+      id: 'DeYA0-iG2_f',
+      clean: 'https://www.threads.com/@steven_wang_0871/post/DeYA0-iG2_f',
+      expectDetail: true
+    },
+    {
+      path: '/post/DeYA0-iG2_f/some-slug',
+      author: '',
+      id: 'DeYA0-iG2_f',
+      clean: 'https://www.threads.com/post/DeYA0-iG2_f',
+      expectDetail: true
+    },
+    {
+      path: '/@steven_wang_0871/post/DeYA0-iG2_f/activity',
+      author: '',
+      id: null,
+      clean: null,
+      expectDetail: false
+    }
+  ];
+
+  for (const sc of slugCases) {
+    drawerCtx.window.location.pathname = sc.path;
+    const kind = drawerTco.FeedAdapter.getPageFeedKind();
+    const info = drawerTco.FeedAdapter.getPostDetailInfo(sc.path);
+    if (sc.expectDetail) {
+      assert(kind === 'detail', `22 expected kind=detail for ${sc.path}, got ${kind}`);
+      assert(info?.detailId === sc.id, `22 expected detailId=${sc.id} for ${sc.path}, got ${info?.detailId}`);
+      assert(info?.detailAuthor === sc.author, `22 expected detailAuthor=${sc.author} for ${sc.path}, got ${info?.detailAuthor}`);
+      const cleaned = drawerTco.FeedAdapter.buildCleanPostUrl(`https://www.threads.com${sc.path}`);
+      assert(cleaned === sc.clean, `22 expected clean=${sc.clean}, got ${cleaned}`);
+    } else {
+      assert(kind !== 'detail' && info === null, `22 expected non-detail for ${sc.path}, got kind=${kind}`);
+    }
+  }
+  drawerCtx.window.location.pathname = '/';
+
+  // 23. DM cursor non-empty preference (before: null vs after), forward cross-direction & candidateTid precedence
+  casesRun++;
+  const pagOk = learnFn(
+    {
+      friendlyName: 'BarcelonaMessageListPaginationQuery',
+      docId: '88888',
+      variables: {
+        after: 'AQHT_sample',
+        before: null,
+        first: 20,
+        last: null,
+        id: '23952312401088180'
+      },
+      lsd: 'LSD_23'
+    },
+    msgOnlyPayload
+  );
+  assert(pagOk === true, '23a expected BarcelonaMessageListPaginationQuery to be learned');
+  const pagCached = inspectCacheFn().olderMessagesQuery;
+  assert(
+    pagCached?.cursorKey === 'after' && pagCached?.threadIdKey === 'id',
+    `23a expected cursorKey=after and threadIdKey=id, got cursorKey=${pagCached?.cursorKey} threadIdKey=${pagCached?.threadIdKey}`
+  );
+
+  // Non-Pagination query must NOT overwrite an already-learned Pagination query
+  const lowPriOk = learnFn(
+    {
+      friendlyName: 'SlideThreadMessagesCustomQuery',
+      docId: '88889',
+      variables: { thread_id: '23952312401088180', before: 'LOW_PRI' }
+    },
+    msgOnlyPayload
+  );
+  assert(
+    lowPriOk === false && inspectCacheFn().olderMessagesQuery?.friendlyName === 'BarcelonaMessageListPaginationQuery',
+    '23a non-Pagination query must not overwrite cached *Pagination* query'
+  );
+
+  // 23b: Initial container query with all-null cursors must NEVER be learned
+  const containerLearned = learnFn(
+    {
+      friendlyName: 'BarcelonaMessageListContainerQuery',
+      docId: '88890',
+      variables: { after: null, before: null, id: '23952312401088180' }
+    },
+    msgOnlyPayload
+  );
+  assert(containerLearned === false, '23b BarcelonaMessageListContainerQuery with null cursors must not be learned');
+
+  // 23c: Forward query receiving only has_previous_page=false (missing has_next_page) keeps hasMore=undefined
+  const b23c = tco.RelayParser.normalizeDmPayload(
+    makePageInfoResp({ has_previous_page: false }),
+    {
+      friendlyName: 'BarcelonaMessageListPaginationQuery',
+      docId: '88888',
+      variables: { id: 'tid_23', after: 'AQHT_1' }
+    },
+    { targetThreadId: 'tid_23' }
+  );
+  assert(
+    b23c.collections?.dmPageInfoByThreadId?.tid_23?.hasMore === undefined,
+    `23c forward query without has_next_page must keep hasMore=undefined, got ${b23c.collections?.dmPageInfoByThreadId?.tid_23?.hasMore}`
+  );
+
+  // 23d: Standalone DM message connection attaches to meta.variables.id before activeThreadId
+  const b23d = tco.RelayParser.normalizeDmPayload(
+    {
+      data: {
+        thread_messages: {
+          page_info: { has_next_page: true, end_cursor: 'AQHT_NEXT' },
+          edges: [
+            { node: { __typename: 'SlideMessage', message_id: 'm23_1', timestamp_ms: 1730001000000, content: { text: 'meta tid msg' } } }
+          ]
+        }
+      }
+    },
+    {
+      friendlyName: 'BarcelonaMessageListPaginationQuery',
+      variables: { id: 'tid_from_meta', after: 'AQHT_1' }
+    },
+    { activeThreadId: 'tid_from_url' }
+  );
+  assert(
+    Boolean(b23d.collections?.dmMessageIdsByThreadId?.tid_from_meta?.includes('m23_1')) &&
+    !b23d.collections?.dmMessageIdsByThreadId?.tid_from_url,
+    '23d expected standalone DM messages attached to meta.variables.id (tid_from_meta) rather than activeThreadId (tid_from_url)'
+  );
+
+  // 24. Slide DM THMessageGifsContent (animated_media) GIF & Sticker parsing
+  casesRun++;
+  const gifPayload = {
+    data: {
+      thread_messages: {
+        edges: [
+          {
+            node: {
+              __typename: 'SlideMessage',
+              message_id: 'm24_gif',
+              timestamp_ms: 1730001000000,
+              content: {
+                __typename: 'THMessageGifsContent',
+                animated_media: [
+                  {
+                    attachment_fbid: 'gif_1',
+                    attachment_mp4_url: 'https://cdn.example.com/gif1.mp4',
+                    attachment_webp_url: 'https://cdn.example.com/gif1.webp',
+                    is_sticker: false,
+                    preview_cdn_url: 'https://cdn.example.com/gif1_preview.jpg',
+                    preview_height: 200,
+                    preview_width: 320
+                  }
+                ]
+              }
+            }
+          },
+          {
+            node: {
+              __typename: 'SlideMessage',
+              message_id: 'm24_sticker',
+              timestamp_ms: 1730002000000,
+              content: {
+                __typename: 'THMessageGifsContent',
+                as_th_message_gifs_content: {
+                  animated_media: [
+                    {
+                      attachment_fbid: 'stk_1',
+                      attachment_mp4_url: 'https://cdn.example.com/stk1.mp4',
+                      attachment_webp_url: 'https://cdn.example.com/stk1.webp',
+                      is_sticker: true,
+                      preview_cdn_url: 'https://cdn.example.com/stk1_preview.jpg',
+                      preview_height: 160,
+                      preview_width: 160
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            node: {
+              __typename: 'SlideMessage',
+              message_id: 'm24_mp4',
+              timestamp_ms: 1730003000000,
+              content: {
+                __typename: 'THMessageGifsContent',
+                animated_media: [
+                  {
+                    attachment_fbid: 'gif_2',
+                    attachment_mp4_url: 'https://cdn.example.com/gif2.mp4',
+                    attachment_webp_url: null,
+                    is_sticker: false,
+                    preview_cdn_url: 'https://cdn.example.com/gif2_preview.jpg',
+                    preview_height: 240,
+                    preview_width: 240
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  };
+
+  const gifBatch = tco.RelayParser.normalizeDmPayload(
+    gifPayload,
+    { friendlyName: 'BarcelonaMessageListPaginationQuery', variables: { id: 'tid_24', after: 'C_24' } },
+    { targetThreadId: 'tid_24' }
+  );
+  const m24Gif = gifBatch.entities.dmMessages?.m24_gif;
+  const m24Sticker = gifBatch.entities.dmMessages?.m24_sticker;
+  const m24Mp4 = gifBatch.entities.dmMessages?.m24_mp4;
+
+  assert(
+    m24Gif?.media?.length === 1 &&
+    m24Gif.media[0].type === 'image' &&
+    m24Gif.media[0].url === 'https://cdn.example.com/gif1.webp' &&
+    m24Gif.media[0].alt === 'GIF' &&
+    m24Gif.media[0].thumbUrl === 'https://cdn.example.com/gif1.webp' &&
+    m24Gif.text === '',
+    `24a GIF extraction failed: ${JSON.stringify(m24Gif)}`
+  );
+  assert(
+    m24Sticker?.media?.length === 1 &&
+    m24Sticker.media[0].type === 'image' &&
+    m24Sticker.media[0].url === 'https://cdn.example.com/stk1.webp' &&
+    m24Sticker.media[0].alt === 'Sticker' &&
+    m24Sticker.text === '',
+    `24a Sticker extraction failed: ${JSON.stringify(m24Sticker)}`
+  );
+  assert(
+    m24Mp4?.media?.length === 1 &&
+    m24Mp4.media[0].type === 'video' &&
+    m24Mp4.media[0].url === 'https://cdn.example.com/gif2.mp4' &&
+    m24Mp4.media[0].poster === 'https://cdn.example.com/gif2_preview.jpg' &&
+    m24Mp4.media[0].alt === 'GIF' &&
+    m24Mp4.text === '',
+    `24b MP4 fallback failed: ${JSON.stringify(m24Mp4)}`
+  );
+
+  // 25. Slide DM inner content.placeholder (THTextPostAppLinkXMA + MessageDefaultXMAPlaceholder)
+  casesRun++;
+  const phPayload = {
+    data: {
+      thread_messages: {
+        edges: [
+          {
+            node: {
+              __typename: 'SlideMessage',
+              message_id: 'm25_full',
+              timestamp_ms: 1730001000000,
+              content: {
+                __typename: 'THTextPostAppLinkXMA',
+                text_body: '',
+                threads_post_json: null,
+                xma: { __typename: 'MessagePlaceholderXMALayout' },
+                placeholder: {
+                  __typename: 'MessageDefaultXMAPlaceholder',
+                  title: 'Unable to reply',
+                  description: 'This post is unavailable.'
+                }
+              }
+            }
+          },
+          {
+            node: {
+              __typename: 'SlideMessage',
+              message_id: 'm25_empty',
+              timestamp_ms: 1730002000000,
+              content: {
+                __typename: 'THTextPostAppLinkXMA',
+                text_body: '',
+                threads_post_json: null,
+                xma: { __typename: 'MessagePlaceholderXMALayout' },
+                placeholder: {
+                  __typename: 'MessageDefaultXMAPlaceholder',
+                  title: '',
+                  description: ''
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  };
+  const phBatch = tco.RelayParser.normalizeDmPayload(
+    phPayload,
+    { friendlyName: 'BarcelonaMessageListPaginationQuery', variables: { id: 'tid_25', after: 'C_25' } },
+    { targetThreadId: 'tid_25' }
+  );
+  const m25Full = phBatch.entities.dmMessages?.m25_full;
+  const m25Empty = phBatch.entities.dmMessages?.m25_empty;
+  assert(
+    m25Full?.text === 'This message is unavailable.' && m25Full?.isUnavailable === true,
+    `25a expected unified unavailable message, got text=${JSON.stringify(m25Full?.text)} isUnavailable=${m25Full?.isUnavailable}`
+  );
+  assert(
+    m25Empty?.text === 'This message is unavailable.' && m25Empty?.isUnavailable === true,
+    `25b expected unified unavailable message for empty placeholder, got text=${JSON.stringify(m25Empty?.text)} isUnavailable=${m25Empty?.isUnavailable}`
+  );
+  assert(
+    m25Full?.text !== '[Attachment]' && m25Full?.text !== '[Media]' && m25Empty?.text !== '[Attachment]' && m25Empty?.text !== '[Media]',
+    '25c unavailable placeholder must not fall back to [Attachment] or [Media]'
+  );
+
+  const schemaUnavail = tco.Schema.createDmMessageRecord({
+    id: 'm25_schema',
+    text: 'This message is unavailable.',
+    isUnavailable: true
+  });
+  const schemaAvail = tco.Schema.createDmMessageRecord({
+    id: 'm25_schema',
+    text: 'This message is unavailable.'
+  });
+  assert(schemaUnavail.isUnavailable === true, '25d expected createDmMessageRecord to preserve isUnavailable=true');
+  assert(schemaAvail.isUnavailable === false, '25d expected createDmMessageRecord to default isUnavailable=false');
+  assert(
+    tco.Schema.dmMessageSignature(schemaUnavail) !== tco.Schema.dmMessageSignature(schemaAvail),
+    '25d expected dmMessageSignature to include isUnavailable'
+  );
+
+  // 26. Theme foundation: MailboxView.mount() & applyConfig() data-theme sync
+  casesRun++;
+  const themeView = new tco.MailboxView({ ...tco.DEFAULT_CONFIG });
+  themeView.mount();
+  assert(
+    themeView.root?.id === 'tco-app-root' && themeView.root?.dataset?.theme === 'classic-mail',
+    `26a expected default data-theme="classic-mail" on #tco-app-root, got id=${themeView.root?.id} theme=${themeView.root?.dataset?.theme}`
+  );
+  themeView.applyConfig({ theme: 'gmail' });
+  assert(
+    themeView.root?.dataset?.theme === 'gmail',
+    `26b expected applyConfig({ theme: 'gmail' }) to update data-theme to "gmail", got ${themeView.root?.dataset?.theme}`
+  );
+  themeView.applyConfig({ theme: '   ' });
+  assert(
+    themeView.root?.dataset?.theme === 'classic-mail',
+    `26c expected blank theme to fall back to "classic-mail", got ${themeView.root?.dataset?.theme}`
+  );
+  themeView.applyConfig({ theme: undefined });
+  assert(
+    themeView.root?.dataset?.theme === 'classic-mail',
+    `26d expected undefined theme to fall back to "classic-mail", got ${themeView.root?.dataset?.theme}`
+  );
+  themeView.unmount();
+
+  // 27. Phase 1-B: Optimistic repost, reconciliation rollback & GraphQL-first toggleRepost
+  casesRun++;
+  let repDomClicks = 0;
+  let repFetchCalls = 0;
+  let repLastFetchUrl = '';
+  let repLastFetchBody = '';
+  const repMockBtn = {
+    tagName: 'BUTTON',
+    childNodes: [],
+    getAttribute(attr) { return attr === 'aria-label' ? 'Repost' : null; },
+    querySelector() { return null; },
+    closest(sel) {
+      if (sel === '[data-pressable-container="true"]') return repMockHost;
+      if (sel === '[hidden]' || sel === '#tco-app-root' || sel === 'a[href*="login"]') return null;
+      return null;
+    },
+    click() { repDomClicks++; }
+  };
+  const repMockAnchor = {
+    tagName: 'A',
+    getAttribute(attr) { return attr === 'href' ? '/@alice/post/P_REP_1' : null; },
+    closest(sel) {
+      if (sel === '[data-pressable-container="true"]') return repMockHost;
+      return null;
+    }
+  };
+  const repMockHost = {
+    tagName: 'DIV',
+    closest() { return null; },
+    querySelectorAll(sel) {
+      return sel.includes('button') ? [repMockBtn] : [];
+    }
+  };
+  const repSandbox = {
+    console,
+    URL,
+    URLSearchParams,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    RegExp,
+    JSON,
+    Promise,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Error,
+    TypeError,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-verify' },
+    document: {
+      cookie: '',
+      body: { contains: (n) => n === repMockHost },
+      contains: (n) => n === repMockHost || n === repMockBtn,
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        return sel.includes('/post/') ? [repMockAnchor] : [];
+      }
+    },
+    fetch: (url, opts) => {
+      repFetchCalls++;
+      repLastFetchUrl = String(url || '');
+      repLastFetchBody = String(opts?.body || '');
+      return Promise.resolve({ ok: true, text: async () => '{"data":{"repost":true}}' });
+    },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {}
+  };
+  repSandbox.window = repSandbox;
+  repSandbox.self = repSandbox;
+  repSandbox.globalThis = repSandbox;
+  const repCtx = vm.createContext(repSandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/feed-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, repCtx, { filename: rel });
+  }
+  const repTco = repCtx.window.TCO;
+  const repStore = new repTco.Store(repTco.DEFAULT_CONFIG);
+  const seedRepPost = repTco.Schema.createPostRecord({
+    id: 'P_REP_1',
+    pk: '777001',
+    username: 'alice',
+    text: 'Repostable post',
+    reposts: 3,
+    repostsLabel: '3'
+  });
+  repStore.upsertEntities({ posts: [seedRepPost] });
+
+  // 27a: applyOptimisticRepost & reconcileRepostMutation({ ok: false }) rollback
+  repStore.applyOptimisticRepost('P_REP_1', true, 4, 4500, '4');
+  const optResolved = repStore.resolvePost('P_REP_1');
+  assert(
+    optResolved?.viewerState?.isReposted === true &&
+    optResolved?.metrics?.reposts === 4 &&
+    optResolved?.metrics?.repostsLabel === '4',
+    `27a expected optimistic repost state, got ${JSON.stringify(optResolved?.viewerState)} / ${JSON.stringify(optResolved?.metrics)}`
+  );
+  const rbRes = repStore.reconcileRepostMutation('P_REP_1', { ok: false });
+  const afterRb = repStore.resolvePost('P_REP_1');
+  assert(
+    rbRes?.rolledBack === true &&
+    afterRb?.viewerState?.isReposted === false &&
+    afterRb?.metrics?.reposts === 3 &&
+    afterRb?.metrics?.repostsLabel === '3',
+    `27a expected rollback on failure, got rb=${JSON.stringify(rbRes)} metrics=${JSON.stringify(afterRb?.metrics)}`
+  );
+
+  // 27b: handleRelayTapMessage RepostMutation failure triggers rollback
+  repStore.applyOptimisticRepost('P_REP_1', true, 4, 4500, '4');
+  repTco.FeedAdapter.handleRelayTapMessage({
+    payload: { errors: [{ message: 'repost failed' }] },
+    meta: { ok: false, friendlyName: 'BarcelonaRepostMutation', variables: { mediaID: '777001' } }
+  });
+  const afterTapRb = repStore.resolvePost('P_REP_1');
+  assert(
+    afterTapRb?.viewerState?.isReposted === false &&
+    afterTapRb?.metrics?.reposts === 3 &&
+    afterTapRb?.metrics?.repostsLabel === '3',
+    `27b expected handleRelayTapMessage failure rollback, got ${JSON.stringify(afterTapRb?.viewerState)} / ${JSON.stringify(afterTapRb?.metrics)}`
+  );
+
+  // 27c: toggleRepost DOM fallback before cache, then GraphQL-first after caching repostQuery + lsd
+  repTco.FeedAdapter.toggleRepost('P_REP_1', true);
+  assert(
+    repDomClicks === 1 && repFetchCalls === 0,
+    `27c expected DOM fallback before cache, got domClicks=${repDomClicks} fetchCalls=${repFetchCalls}`
+  );
+  repTco.FeedAdapter.handleRelayTapMessage({
+    payload: { data: {} },
+    meta: {
+      ok: true,
+      friendlyName: 'BarcelonaRepostMutation',
+      docId: '99901',
+      lsd: 'LSD_REP',
+      variables: { mediaID: '777001' }
+    }
+  });
+  assert(
+    repTco.FeedAdapter._inspectRelaySessionCache?.().repostQuery?.docId === '99901',
+    '27c expected repostQuery docId=99901 to be cached'
+  );
+  repTco.FeedAdapter.toggleRepost('P_REP_1', true);
+  assert(
+    repFetchCalls === 1 &&
+    repDomClicks === 1 &&
+    repLastFetchUrl.endsWith('/api/graphql') &&
+    repLastFetchBody.includes('doc_id=99901') &&
+    repLastFetchBody.includes('lsd=LSD_REP') &&
+    repLastFetchBody.includes('BarcelonaRepostMutation') &&
+    repLastFetchBody.includes('777001'),
+    `27c expected GraphQL toggleRepost dispatch, got fetchCalls=${repFetchCalls} domClicks=${repDomClicks} url=${repLastFetchUrl} body=${repLastFetchBody}`
+  );
+
+  // 28. Phase 2-A: Slide DM replied_to_message & reactions parsing, schema & signature
+  casesRun++;
+  const metaPayload28 = {
+    data: {
+      get_slide_mailbox_for_iris_subscription: { id: 'viewer_fb_28' },
+      thread: {
+        __typename: 'SlideThread',
+        id: 'tid_28',
+        as_micg_interface: {
+          __isTHMessagingViewerThread: 'THViewer1To1Thread',
+          id: 'tid_28',
+          participants: {
+            nodes: [
+              { as_micg_interface: { __typename: 'THMessagingUser', id: 'viewer_fb_28', name: 'Me', username: 'me_user' } },
+              { as_micg_interface: { __typename: 'THMessagingUser', id: 'partner_fb_28', name: 'Alice Chan', username: 'alice_c' } }
+            ]
+          },
+          messages: {
+            edges: [
+              {
+                node: {
+                  __typename: 'SlideMessage',
+                  message_id: 'm28_orig',
+                  timestamp_ms: 1730001000000,
+                  sender_fbid: 'partner_fb_28',
+                  content: { __typename: 'THMessageTextContent', text_body: 'Original quoted message' }
+                }
+              },
+              {
+                node: {
+                  __typename: 'SlideMessage',
+                  as_micg_interface: {
+                    message_id: 'm28_reply',
+                    timestamp_ms: 1730002000000,
+                    sender_fbid: 'viewer_fb_28',
+                    is_sent_by_viewer: true,
+                    content: { __typename: 'THMessageTextContent', text_body: 'Replying to you!' },
+                    replied_to_message: {
+                      __typename: 'SlideMessage',
+                      as_micg_interface: {
+                        message_id: 'm28_orig',
+                        sender_fbid: 'partner_fb_28',
+                        content: { __typename: 'THMessageTextContent', text_body: 'Original quoted message' }
+                      }
+                    },
+                    reactions: {
+                      edges: [
+                        { node: { as_micg_interface: { reaction: '❤️', sender_fbid: 'partner_fb_28' } } },
+                        { node: { reaction: '❤️', sender_fbid: 'viewer_fb_28', is_viewer: true } },
+                        { node: { emoji: '😂', sender_fbid: 'partner_fb_28' } }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  };
+
+  const b28 = tco.RelayParser.normalizeDmPayload(
+    metaPayload28,
+    { friendlyName: 'BarcelonaMessageListContainerQuery', variables: { id: 'tid_28' } },
+    { targetThreadId: 'tid_28' }
+  );
+  const m28Reply = b28.entities.dmMessages?.m28_reply;
+  assert(
+    m28Reply?.replyTo?.id === 'm28_orig' &&
+    m28Reply?.replyTo?.senderName === 'Alice Chan' &&
+    m28Reply?.replyTo?.isSelf === false &&
+    m28Reply?.replyTo?.text === 'Original quoted message',
+    `28a expected replyTo parsed cleanly, got ${JSON.stringify(m28Reply?.replyTo)}`
+  );
+  const rHeart = m28Reply?.reactions?.find((r) => r.emoji === '❤️');
+  const rLaugh = m28Reply?.reactions?.find((r) => r.emoji === '😂');
+  assert(
+    m28Reply?.reactions?.length === 2 &&
+    rHeart?.count === 2 &&
+    rHeart?.viewerReacted === true &&
+    Array.isArray(rHeart?.senderNames) &&
+    rHeart.senderNames.includes('Alice Chan') &&
+    rLaugh?.count === 1 &&
+    rLaugh?.viewerReacted === false,
+    `28a expected aggregated reactions, got ${JSON.stringify(m28Reply?.reactions)}`
+  );
+
+  const m28SchemaBase = tco.Schema.createDmMessageRecord({
+    id: 'm28_s',
+    text: 'hi',
+    replyTo: { id: 'm28_orig', senderName: 'Alice Chan', isSelf: false, text: 'Original quoted message', hasMedia: false },
+    reactions: [
+      { emoji: '❤️', count: 2, senderNames: ['Alice Chan', 'Me'], viewerReacted: true },
+      { emoji: '   ', count: 1 }
+    ]
+  });
+  const m28SchemaReactChanged = tco.Schema.createDmMessageRecord({
+    id: 'm28_s',
+    text: 'hi',
+    replyTo: { id: 'm28_orig', senderName: 'Alice Chan', isSelf: false, text: 'Original quoted message', hasMedia: false },
+    reactions: [
+      { emoji: '❤️', count: 1, senderNames: ['Alice Chan'], viewerReacted: false }
+    ]
+  });
+  const m28SchemaReplyChanged = tco.Schema.createDmMessageRecord({
+    id: 'm28_s',
+    text: 'hi',
+    replyTo: { id: 'm28_other', senderName: 'Alice Chan', isSelf: false, text: 'Different quoted text', hasMedia: false },
+    reactions: [
+      { emoji: '❤️', count: 2, senderNames: ['Alice Chan', 'Me'], viewerReacted: true }
+    ]
+  });
+  assert(
+    m28SchemaBase.reactions.length === 1 &&
+    m28SchemaBase.replyTo?.id === 'm28_orig',
+    `28b expected Schema to normalize replyTo & filter empty emoji, got ${JSON.stringify(m28SchemaBase)}`
+  );
+  assert(
+    tco.Schema.dmMessageSignature(m28SchemaBase) !== tco.Schema.dmMessageSignature(m28SchemaReactChanged) &&
+    tco.Schema.dmMessageSignature(m28SchemaBase) !== tco.Schema.dmMessageSignature(m28SchemaReplyChanged),
+    '28b expected dmMessageSignature to reflect replyTo and reactions changes'
+  );
+
   return casesRun;
 }
 
