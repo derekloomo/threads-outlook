@@ -1246,29 +1246,171 @@
 
   let sendLocked = false;
 
-  function findNativeMsgRow(msgId, fallbackText = '') {
-    let row = dmRowIndex.get(msgId);
-    if (!row || !document.contains(row)) {
-      const grid = activeDmGrid();
-      const tid = getDmThreadId();
-      const targetMsg = tid ? (TCO.Store?.getDmMessages?.(tid) || []).find((m) => m.id === msgId) : null;
-      const needle = String(fallbackText || targetMsg?.text || '').trim();
-      if (grid && needle) {
-        const host = grid.firstElementChild || grid;
-        row = Array.from(host.children).find((el) => (el.innerText || el.textContent || '').includes(needle)) || null;
-        if (row) dmRowIndex.set(msgId, row);
+  const normText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+  function getAllBtnLabels(el) {
+    if (!el) return [];
+    const labels = new Set();
+    const add = (val) => {
+      const n = normText(val);
+      if (n) labels.add(n);
+    };
+    add(controlLabel(el));
+    add(el.getAttribute?.('aria-label'));
+    add(el.getAttribute?.('title'));
+    if (typeof el.querySelectorAll === 'function') {
+      for (const svg of el.querySelectorAll('svg[aria-label]')) {
+        add(svg.getAttribute?.('aria-label'));
+      }
+      for (const titleEl of el.querySelectorAll('svg title')) {
+        add(titleEl.textContent);
       }
     }
-    return row && document.contains(row) ? row : null;
+    add(el.innerText);
+    add(el.textContent);
+    return Array.from(labels);
+  }
+
+  const REPLY_BTN_RE = /^(Reply|Reply to|Reply to message|回覆|回覆訊息|回复)$/i;
+  const MORE_BTN_RE = /^(More|More options|更多|更多選項)$/i;
+  const NON_REPLY_BTN_RE = /^(React|Emoji|Add reaction|Edit|Copy|Unsend|Delete|表情|心情|編輯|複製|收回|刪除)/i;
+  const CANCEL_REPLY_RE = /^(Cancel reply|Remove reply|Cancel|Close|取消回覆|取消回复|移除回覆|取消|關閉|关闭)$/i;
+  const REPLYING_TEXT_RE = /replying\s+to|正在回覆|回覆給|已選擇回覆/i;
+  const PLACEHOLDER_MSG_RE = /^\[(Media|Attachment|Shared Post)\]$/i;
+
+  function getVisibleSmallRowButtons(row) {
+    if (!row || typeof row.querySelectorAll !== 'function') return [];
+    return Array.from(row.querySelectorAll('button, [role="button"]'))
+      .filter((b) => {
+        if (isForeign(b) || b.closest?.('[hidden]')) return false;
+        const r = b.getBoundingClientRect?.();
+        return Boolean(r && r.width >= 16 && r.width <= 48 && r.height >= 16 && r.height <= 48);
+      })
+      .sort((a, b) => (a.getBoundingClientRect?.().left || 0) - (b.getBoundingClientRect?.().left || 0));
+  }
+
+  function pickRowReplyButton(row) {
+    const smallBtns = getVisibleSmallRowButtons(row);
+    if (!smallBtns.length) return null;
+
+    const labeledHit = smallBtns.find((b) => getAllBtnLabels(b).some((lbl) => REPLY_BTN_RE.test(lbl)));
+    if (labeledHit) return labeledHit;
+
+    const candidates = smallBtns.filter((b) => {
+      const labels = getAllBtnLabels(b);
+      if (labels.some((lbl) => MORE_BTN_RE.test(lbl) || NON_REPLY_BTN_RE.test(lbl))) return false;
+      const popup = String(b.getAttribute?.('aria-haspopup') || '').trim().toLowerCase();
+      if (popup === 'dialog' || popup === 'menu') return false;
+      if (!b.querySelector?.('svg')) return false;
+      return true;
+    });
+    if (!candidates.length) return null;
+    if (candidates.length === 1) return candidates[0];
+
+    const singlePrim = candidates.filter((b) => {
+      const svg = b.querySelector?.('svg');
+      if (!svg || typeof svg.querySelectorAll !== 'function') return false;
+      return svg.querySelectorAll('path, circle, line, polyline, polygon, rect').length === 1;
+    });
+    const pool = singlePrim.length ? singlePrim : candidates;
+    if (pool.length === 1) return pool[0];
+    if (smallBtns.length === 3 && pool.includes(smallBtns[1])) return smallBtns[1];
+    return pool[0];
+  }
+
+  function findNativeMsgRow(msgId, fallbackText = '') {
+    const isValidRow = (el) => {
+      if (!el || !document.contains(el) || isForeign(el) || el.closest?.('[hidden]')) return false;
+      const r = el.getBoundingClientRect?.();
+      return Boolean(r && r.height >= 16);
+    };
+
+    const cached = msgId ? dmRowIndex.get(msgId) : null;
+    if (isValidRow(cached)) return cached;
+
+    const grid = activeDmGrid();
+    if (!grid) return null;
+
+    let rawRows = grid.firstElementChild ? Array.from(grid.firstElementChild.children) : [];
+    if (!rawRows.length && typeof grid.querySelectorAll === 'function') {
+      rawRows = Array.from(grid.querySelectorAll('[role="row"]'));
+    }
+    const rows = rawRows.filter(isValidRow);
+    if (!rows.length) return null;
+
+    const tid = getDmThreadId();
+    const targetMsg = tid && msgId ? (TCO.Store?.getDmMessages?.(tid) || []).find((m) => m.id === msgId) : null;
+    const msgTextNorm = normText(targetMsg?.text);
+    const fbNorm = normText(fallbackText);
+    const needle = msgTextNorm || (fbNorm && !PLACEHOLDER_MSG_RE.test(fbNorm) ? fbNorm : '');
+
+    let matched = null;
+    if (needle) {
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const r = rows[i];
+        const autoNodes = typeof r.querySelectorAll === 'function' ? Array.from(r.querySelectorAll('[dir="auto"]')) : [];
+        const hasExactAuto = autoNodes.some((n) => normText(n.innerText || n.textContent) === needle);
+        if (hasExactAuto || normText(r.innerText || r.textContent) === needle) {
+          matched = r;
+          break;
+        }
+      }
+      if (!matched) {
+        for (let i = rows.length - 1; i >= 0; i--) {
+          const r = rows[i];
+          if (normText(r.innerText || r.textContent).includes(needle)) {
+            matched = r;
+            break;
+          }
+        }
+      }
+    } else if (Array.isArray(targetMsg?.media) && targetMsg.media.length) {
+      const mediaUrl = String(targetMsg.media[0]?.url || targetMsg.media[0]?.poster || '').trim();
+      const basePath = mediaUrl.split(/[?#]/)[0];
+      const token = basePath.split('/').pop() || '';
+      if (token.length >= 10) {
+        for (let i = rows.length - 1; i >= 0; i--) {
+          const r = rows[i];
+          const mediaEls = typeof r.querySelectorAll === 'function'
+            ? Array.from(r.querySelectorAll('img[src], video[src], video[poster]'))
+            : [];
+          const hit = mediaEls.some((el) => {
+            const src = String(el.getAttribute?.('src') || el.src || '');
+            const poster = String(el.getAttribute?.('poster') || el.poster || '');
+            return src.includes(token) || poster.includes(token);
+          });
+          if (hit) {
+            matched = r;
+            break;
+          }
+        }
+      }
+    }
+
+    if (matched && msgId) dmRowIndex.set(msgId, matched);
+    return matched;
   }
 
   async function armNativeReply(msgId, fallbackText = '') {
-    const row = findNativeMsgRow(msgId, fallbackText);
-    if (!row) return { ok: false, reason: 'no-reply-target' };
+    const logDevDiag = (info) => {
+      if (TCO.isDevBuild?.()) {
+        console.debug('[TCO-DM-REPLY]', info);
+      }
+    };
 
-    const REPLY_BTN_RE = /^(Reply|Reply to|回覆|回复)$/i;
-    const MORE_BTN_RE = /^(More|More options|更多|更多選項)$/i;
-    const CANCEL_REPLY_RE = /^(Cancel reply|Remove reply|Close|取消回覆|取消回复|移除回覆|關閉|关闭)$/i;
+    const row = findNativeMsgRow(msgId, fallbackText);
+    if (!row) {
+      logDevDiag({
+        step: 'find-row',
+        foundRow: false,
+        smallBtnCount: 0,
+        clickedMode: null,
+        composerBtnsAfter: 0,
+        newBtnCount: 0,
+        textGrew: false
+      });
+      return { ok: false, reason: 'no-reply-target' };
+    }
 
     const closeAnyMenu = () => {
       try {
@@ -1283,78 +1425,147 @@
       } catch (_) {}
     };
 
-    const hasCancelReplyControl = () => {
+    const findComposerScope = () => {
       const box = findDmInput();
-      if (!box) return false;
+      if (!box) return null;
+      let best = box.parentElement || box;
       let cur = box.parentElement;
-      for (let depth = 0; depth < 6 && cur && !isForeign(cur); depth++) {
-        const btns = cur.querySelectorAll('button, [role="button"]');
-        for (const b of btns) {
-          if (isForeign(b) || b.closest('[hidden]')) continue;
-          const lbl = controlLabel(b);
-          const txt = (b.innerText || b.textContent || '').trim().replace(/\s+/g, ' ');
-          if (CANCEL_REPLY_RE.test(lbl) || CANCEL_REPLY_RE.test(txt)) {
-            return true;
-          }
-        }
+      for (let depth = 0; depth < 7 && cur && cur !== document.body && !isForeign(cur); depth++) {
+        if (typeof cur.querySelector === 'function' && cur.querySelector('[role="grid"]')) break;
+        best = cur;
         cur = cur.parentElement;
       }
-      return false;
+      return best;
     };
 
-    try {
-      row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-    } catch (_) {}
-    await new Promise((r) => setTimeout(r, 40));
+    const bubble = row.querySelector?.('[dir="auto"]') || row.querySelector?.('img, video') || row;
+    const hoverChain = [];
+    let curHover = bubble;
+    for (let depth = 0; depth < 10 && curHover; depth++) {
+      hoverChain.push(curHover);
+      if (curHover === row) break;
+      curHover = curHover.parentElement;
+    }
+    if (!hoverChain.includes(row)) hoverChain.push(row);
 
-    let replyBtn = Array.from(row.querySelectorAll('button, [role="button"]')).find((b) => {
-      if (isForeign(b) || b.closest('[hidden]')) return false;
-      const lbl = controlLabel(b);
-      const txt = (b.innerText || b.textContent || '').trim().replace(/\s+/g, ' ');
-      return REPLY_BTN_RE.test(lbl) || REPLY_BTN_RE.test(txt);
-    }) || null;
+    for (const node of hoverChain) {
+      const rect = node.getBoundingClientRect?.();
+      const clientX = rect ? rect.left + rect.width / 2 : 0;
+      const clientY = rect ? rect.top + rect.height / 2 : 0;
+      if (typeof PointerEvent === 'function') {
+        for (const [evName, bubbles] of [['pointerover', true], ['pointerenter', false], ['pointermove', true]]) {
+          try {
+            node.dispatchEvent(new PointerEvent(evName, { bubbles, cancelable: true, clientX, clientY, pointerType: 'mouse' }));
+          } catch (_) {}
+        }
+      }
+      for (const [evName, bubbles] of [['mouseover', true], ['mouseenter', false], ['mousemove', true]]) {
+        try {
+          node.dispatchEvent(new MouseEvent(evName, { bubbles, cancelable: true, clientX, clientY }));
+        } catch (_) {}
+      }
+    }
 
-    let clickedReply = false;
+    let replyBtn = null;
+    const inlineStart = Date.now();
+    while (Date.now() - inlineStart < 450) {
+      replyBtn = pickRowReplyButton(row);
+      if (replyBtn) break;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+
+    const scopeBefore = findComposerScope();
+    const beforeBtns = new Set(
+      scopeBefore && typeof scopeBefore.querySelectorAll === 'function'
+        ? Array.from(scopeBefore.querySelectorAll('button, [role="button"]'))
+        : []
+    );
+    const beforeText = scopeBefore ? normText(scopeBefore.innerText || scopeBefore.textContent) : '';
+
+    let clickedMode = null;
     if (replyBtn) {
       try {
         replyBtn.click();
-        clickedReply = true;
+        clickedMode = 'inline';
       } catch (_) {}
     } else {
-      const moreBtn = Array.from(row.querySelectorAll('button, [role="button"]'))
-        .find((b) => !isForeign(b) && !b.closest('[hidden]') && MORE_BTN_RE.test(controlLabel(b))) || null;
+      const smallBtns = getVisibleSmallRowButtons(row);
+      const moreBtn = smallBtns.find((b) => getAllBtnLabels(b).some((lbl) => MORE_BTN_RE.test(lbl)))
+        || Array.from(row.querySelectorAll('button, [role="button"]'))
+          .find((b) => !isForeign(b) && !b.closest?.('[hidden]') && getAllBtnLabels(b).some((lbl) => MORE_BTN_RE.test(lbl)))
+        || null;
       if (moreBtn) {
         try {
           moreBtn.click();
-          await new Promise((r) => setTimeout(r, 80));
-          const menuReply = Array.from(document.querySelectorAll('[role="menuitem"], button, [role="button"]')).find((el) => {
-            if (isForeign(el) || el.closest('[hidden]') || row.contains(el)) return false;
-            const r = el.getBoundingClientRect();
-            if (!r.width || !r.height) return false;
-            const lbl = controlLabel(el);
-            const txt = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
-            return REPLY_BTN_RE.test(lbl) || REPLY_BTN_RE.test(txt);
-          }) || null;
+          const menuStart = Date.now();
+          let menuReply = null;
+          while (Date.now() - menuStart < 300) {
+            menuReply = Array.from(document.querySelectorAll('[role="menuitem"], button, [role="button"]')).find((el) => {
+              if (isForeign(el) || el.closest?.('[hidden]') || row.contains(el)) return false;
+              const r = el.getBoundingClientRect?.();
+              if (!r || !r.width || !r.height) return false;
+              return getAllBtnLabels(el).some((lbl) => REPLY_BTN_RE.test(lbl));
+            }) || null;
+            if (menuReply) break;
+            await new Promise((r) => setTimeout(r, 50));
+          }
           if (menuReply) {
             menuReply.click();
-            clickedReply = true;
+            clickedMode = 'more-menu';
+          } else {
+            closeAnyMenu();
           }
         } catch (_) {}
       }
     }
 
-    if (!clickedReply) {
+    if (!clickedMode) {
       closeAnyMenu();
+      logDevDiag({
+        step: 'find-reply-btn',
+        foundRow: true,
+        smallBtnCount: getVisibleSmallRowButtons(row).length,
+        clickedMode: null,
+        composerBtnsAfter: 0,
+        newBtnCount: 0,
+        textGrew: false
+      });
       return { ok: false, reason: 'no-reply-target' };
     }
 
-    const started = Date.now();
-    while (Date.now() - started < 700) {
-      if (hasCancelReplyControl()) return { ok: true };
-      await new Promise((r) => setTimeout(r, 70));
+    let lastAfterCount = 0;
+    let lastNewCount = 0;
+    let lastTextGrew = false;
+    const confirmStart = Date.now();
+    while (Date.now() - confirmStart < 900) {
+      const scope = (scopeBefore && document.contains(scopeBefore)) ? scopeBefore : findComposerScope();
+      if (scope && typeof scope.querySelectorAll === 'function') {
+        const afterBtns = Array.from(scope.querySelectorAll('button, [role="button"]'))
+          .filter((b) => !isForeign(b) && !b.closest?.('[hidden]'));
+        lastAfterCount = afterBtns.length;
+        const newBtns = afterBtns.filter((b) => !beforeBtns.has(b));
+        lastNewCount = newBtns.length;
+        const hasCancelBtn = afterBtns.some((b) => getAllBtnLabels(b).some((lbl) => CANCEL_REPLY_RE.test(lbl)));
+        const afterText = normText(scope.innerText || scope.textContent);
+        const textGrew = afterText.length > beforeText.length && REPLYING_TEXT_RE.test(afterText);
+        lastTextGrew = textGrew;
+        if (hasCancelBtn || newBtns.length > 0 || textGrew) {
+          return { ok: true };
+        }
+      }
+      await new Promise((r) => setTimeout(r, 60));
     }
 
-    closeAnyMenu();
+    if (clickedMode === 'more-menu') closeAnyMenu();
+    logDevDiag({
+      step: 'confirm-reply',
+      foundRow: true,
+      smallBtnCount: getVisibleSmallRowButtons(row).length,
+      clickedMode,
+      composerBtnsAfter: lastAfterCount,
+      newBtnCount: lastNewCount,
+      textGrew: lastTextGrew
+    });
     return { ok: false, reason: 'no-reply-target' };
   }
 
@@ -1821,6 +2032,8 @@
     stopDmPolling,
     pokeDmPolling,
     _learnDmQueryFromMeta: learnDmQueryFromMeta,
+    _pickRowReplyButton: pickRowReplyButton,
+    _findNativeMsgRow: findNativeMsgRow,
     _inspectPaginationCache: () => ({
       lsd: dmRelaySessionCache.lsd,
       fbDtsg: dmRelaySessionCache.fbDtsg,

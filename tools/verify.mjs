@@ -2881,6 +2881,122 @@ function runOfflineFixtureTests(tco, errors) {
     `29c expected audio media normalized without [Media] fallback, got ${JSON.stringify(audioDmMsg)}`
   );
 
+  // 30. Phase 2-B reply fix: _pickRowReplyButton (unlabeled & labeled) and _findNativeMsgRow (bottom-up exact match)
+  casesRun++;
+  const makeMockBtn = ({ left = 10, width = 24, height = 24, ariaLabel = '', haspopup = '', svgTitle = '', primitives = 1 } = {}) => {
+    const primNodes = Array.from({ length: primitives }, () => ({}));
+    const titleEl = svgTitle ? { textContent: svgTitle } : null;
+    const svgEl = {
+      getAttribute(name) { return name === 'aria-label' ? '' : null; },
+      querySelector(sel) { return sel === 'title' ? titleEl : null; },
+      querySelectorAll(sel) {
+        if (/path/.test(sel)) return primNodes;
+        return [];
+      }
+    };
+    return {
+      innerText: '',
+      textContent: '',
+      closest() { return null; },
+      getAttribute(name) {
+        if (name === 'aria-label') return ariaLabel;
+        if (name === 'aria-haspopup') return haspopup;
+        return '';
+      },
+      getBoundingClientRect() { return { left, width, height, top: 100 }; },
+      querySelector(sel) { return sel === 'svg' ? svgEl : null; },
+      querySelectorAll(sel) {
+        if (sel === 'svg[aria-label]') return [];
+        if (sel === 'svg title') return titleEl ? [titleEl] : [];
+        return [];
+      }
+    };
+  };
+
+  const makeMockRowWithBtns = (btns) => ({
+    closest() { return null; },
+    querySelectorAll(sel) {
+      if (sel.includes('button')) return btns;
+      return [];
+    }
+  });
+
+  const btnMore1 = makeMockBtn({ left: 10, haspopup: 'dialog', svgTitle: 'More', primitives: 3 });
+  const btnReply1 = makeMockBtn({ left: 40, haspopup: '', primitives: 1 });
+  const btnReact1 = makeMockBtn({ left: 70, haspopup: 'dialog', primitives: 2 });
+  assert(
+    dm2bAdapter._pickRowReplyButton(makeMockRowWithBtns([btnMore1, btnReply1, btnReact1])) === btnReply1,
+    '30a expected _pickRowReplyButton to pick unlabeled Reply in [More, Reply, React]'
+  );
+
+  const btnReact2 = makeMockBtn({ left: 10, haspopup: 'dialog', primitives: 2 });
+  const btnReply2 = makeMockBtn({ left: 40, haspopup: '', primitives: 1 });
+  const btnMore2 = makeMockBtn({ left: 70, haspopup: 'dialog', svgTitle: 'More', primitives: 3 });
+  assert(
+    dm2bAdapter._pickRowReplyButton(makeMockRowWithBtns([btnReact2, btnReply2, btnMore2])) === btnReply2,
+    '30b expected _pickRowReplyButton to pick unlabeled Reply in mirrored [React, Reply, More]'
+  );
+
+  const btnExtraUnlabeled = makeMockBtn({ left: 10, haspopup: '', primitives: 1 });
+  const btnLabeledReply = makeMockBtn({ left: 40, ariaLabel: 'Reply', haspopup: '', primitives: 2 });
+  assert(
+    dm2bAdapter._pickRowReplyButton(makeMockRowWithBtns([btnExtraUnlabeled, btnLabeledReply])) === btnLabeledReply,
+    '30c expected explicit aria-label="Reply" button to win highest priority'
+  );
+
+  const makeMsgRowEl = (text) => {
+    const autoNode = { innerText: text, textContent: text };
+    return {
+      innerText: text,
+      textContent: text,
+      closest() { return null; },
+      getBoundingClientRect() { return { height: 40, width: 240, left: 0, top: 0 }; },
+      querySelectorAll(sel) {
+        if (sel === '[dir="auto"]') return [autoNode];
+        return [];
+      }
+    };
+  };
+  const rowOldSub = makeMsgRowEl('hello there');
+  const rowOldExact = makeMsgRowEl('hello');
+  const rowNewExact = makeMsgRowEl('hello');
+  const gridContainer = { children: [rowOldSub, rowOldExact, rowNewExact] };
+  const mockGridEl = {
+    firstElementChild: gridContainer,
+    closest() { return null; },
+    getBoundingClientRect() { return { height: 400, width: 400, left: 0, top: 0 }; },
+    querySelectorAll() { return []; }
+  };
+  const dm30Sandbox = {
+    ...dm2bSandbox,
+    location: { href: 'https://www.threads.com/messages/t/t30/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/messages/t/t30/' },
+    document: {
+      contains() { return true; },
+      querySelector() { return null; },
+      querySelectorAll(sel) { return sel === '[role="grid"]' ? [mockGridEl] : []; }
+    }
+  };
+  dm30Sandbox.window = dm30Sandbox;
+  dm30Sandbox.self = dm30Sandbox;
+  dm30Sandbox.globalThis = dm30Sandbox;
+  const dm30Ctx = vm.createContext(dm30Sandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/dm-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, dm30Ctx, { filename: rel });
+  }
+  const hitRow30 = dm30Ctx.window.TCO.DmAdapter._findNativeMsgRow('m30_latest', 'hello');
+  assert(
+    hitRow30 === rowNewExact,
+    '30d expected _findNativeMsgRow to scan bottom-up and match latest exact [dir="auto"] row'
+  );
+
   return casesRun;
 }
 
