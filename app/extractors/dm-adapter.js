@@ -1289,6 +1289,69 @@
       .sort((a, b) => (a.getBoundingClientRect?.().left || 0) - (b.getBoundingClientRect?.().left || 0));
   }
 
+  function hoverRowForToolbar(row) {
+    if (!row) return;
+    let bubble = row.querySelector?.('[dir="auto"]') || row.querySelector?.('a[href*="/post/"], a[href*="/t/"]') || null;
+    if (!bubble && typeof row.querySelectorAll === 'function') {
+      let bestArea = 0;
+      for (const el of row.querySelectorAll('img, video')) {
+        if (isForeign(el) || el.closest?.('[hidden]')) continue;
+        const r = el.getBoundingClientRect?.();
+        if (!r || r.width < 48 || r.height <= 0) continue;
+        const area = r.width * r.height;
+        if (area > bestArea) {
+          bestArea = area;
+          bubble = el;
+        }
+      }
+    }
+    if (!bubble) bubble = row;
+
+    const hoverChain = [];
+    let curHover = bubble;
+    for (let depth = 0; depth < 10 && curHover; depth++) {
+      hoverChain.push(curHover);
+      if (curHover === row) break;
+      curHover = curHover.parentElement;
+    }
+    if (!hoverChain.includes(row)) hoverChain.push(row);
+
+    for (const node of hoverChain) {
+      const rect = node.getBoundingClientRect?.();
+      const clientX = rect ? rect.left + rect.width / 2 : 0;
+      const clientY = rect ? rect.top + rect.height / 2 : 0;
+      if (typeof PointerEvent === 'function') {
+        for (const [evName, bubbles] of [['pointerover', true], ['pointerenter', false], ['pointermove', true]]) {
+          try {
+            node.dispatchEvent(new PointerEvent(evName, { bubbles, cancelable: true, clientX, clientY, pointerType: 'mouse' }));
+          } catch (_) {}
+        }
+      }
+      for (const [evName, bubbles] of [['mouseover', true], ['mouseenter', false], ['mousemove', true]]) {
+        try {
+          node.dispatchEvent(new MouseEvent(evName, { bubbles, cancelable: true, clientX, clientY }));
+        } catch (_) {}
+      }
+    }
+  }
+
+  function pickRowMoreButton(row) {
+    const smallBtns = getVisibleSmallRowButtons(row);
+    if (!smallBtns.length) return null;
+
+    const labeledHit = smallBtns.find((b) => getAllBtnLabels(b).some((lbl) => MORE_BTN_RE.test(lbl)));
+    if (labeledHit) return labeledHit;
+
+    const structHit = smallBtns.find((b) => {
+      const popup = String(b.getAttribute?.('aria-haspopup') || '').trim().toLowerCase();
+      if (popup !== 'dialog') return false;
+      const svg = b.querySelector?.('svg');
+      if (!svg || typeof svg.querySelectorAll !== 'function') return false;
+      return svg.querySelectorAll('path, circle, line, polyline, polygon, rect').length === 1;
+    });
+    return structHit || null;
+  }
+
   function pickRowReplyButton(row) {
     const smallBtns = getVisibleSmallRowButtons(row);
     if (!smallBtns.length) return null;
@@ -1312,8 +1375,17 @@
       if (!svg || typeof svg.querySelectorAll !== 'function') return false;
       return svg.querySelectorAll('path, circle, line, polyline, polygon, rect').length === 1;
     });
-    const pool = singlePrim.length ? singlePrim : candidates;
+    let pool = singlePrim.length ? singlePrim : candidates;
     if (pool.length === 1) return pool[0];
+    const moreBtn = pickRowMoreButton(row);
+    if (moreBtn) {
+      const shared = pool.filter((b) =>
+        (moreBtn.parentElement && b.parentElement === moreBtn.parentElement) ||
+        (moreBtn.parentElement?.parentElement && b.parentElement?.parentElement === moreBtn.parentElement.parentElement)
+      );
+      if (shared.length) pool = shared;
+      if (pool.length === 1) return pool[0];
+    }
     if (smallBtns.length === 3 && pool.includes(smallBtns[1])) return smallBtns[1];
     return pool[0];
   }
@@ -1387,6 +1459,80 @@
       }
     }
 
+    if (!matched && Array.isArray(targetMsg?.sharedPosts) && targetMsg.sharedPosts.length) {
+      const sharedList = targetMsg.sharedPosts;
+      // (a) Post code link
+      for (const sp of sharedList) {
+        if (!sp?.url) continue;
+        const m = String(sp.url).match(/\/(?:post|t)\/([A-Za-z0-9_-]+)/i);
+        const code = m?.[1] || '';
+        if (!code) continue;
+        for (let i = rows.length - 1; i >= 0; i--) {
+          const r = rows[i];
+          const links = typeof r.querySelectorAll === 'function' ? Array.from(r.querySelectorAll('a[href]')) : [];
+          if (links.some((a) => {
+            const href = String(a.getAttribute?.('href') || a.href || '');
+            return href.includes(`/post/${code}`) || href.includes(`/t/${code}`);
+          })) {
+            matched = r;
+            break;
+          }
+        }
+        if (matched) break;
+      }
+      // (b) Truncation-tolerant summary text
+      if (!matched) {
+        for (const sp of sharedList) {
+          const cleanSummary = normText(sp?.text).replace(/(?:…|\.\.\.)+$/g, '').trim();
+          if (cleanSummary.length < 4) continue;
+          const prefix24 = cleanSummary.length > 28 ? cleanSummary.slice(0, 24) : '';
+          for (let i = rows.length - 1; i >= 0; i--) {
+            const r = rows[i];
+            const rowTxt = normText(r.innerText || r.textContent);
+            if (rowTxt.includes(cleanSummary) || (prefix24 && rowTxt.includes(prefix24))) {
+              matched = r;
+              break;
+            }
+          }
+          if (matched) break;
+        }
+      }
+      // (c) Thumbnail filename token
+      if (!matched) {
+        for (const sp of sharedList) {
+          const thumbUrl = String(sp?.thumb || '').trim();
+          const token = thumbUrl.split(/[?#]/)[0].split('/').pop() || '';
+          if (token.length < 10) continue;
+          for (let i = rows.length - 1; i >= 0; i--) {
+            const r = rows[i];
+            const imgs = typeof r.querySelectorAll === 'function' ? Array.from(r.querySelectorAll('img[src]')) : [];
+            if (imgs.some((img) => String(img.getAttribute?.('src') || img.src || '').includes(token))) {
+              matched = r;
+              break;
+            }
+          }
+          if (matched) break;
+        }
+      }
+      // (d) Author fallback (only when a-c all miss)
+      if (!matched) {
+        for (const sp of sharedList) {
+          const author = String(sp?.author || '').replace(/^@+/, '').trim();
+          if (author.length < 3) continue;
+          const wordRe = new RegExp(`(?:^|[^A-Za-z0-9_])${escapeRegex(author)}(?:$|[^A-Za-z0-9_])`, 'i');
+          for (let i = rows.length - 1; i >= 0; i--) {
+            const r = rows[i];
+            const rowTxt = normText(r.innerText || r.textContent);
+            if (rowTxt.toLowerCase().includes(`@${author.toLowerCase()}`) || wordRe.test(rowTxt)) {
+              matched = r;
+              break;
+            }
+          }
+          if (matched) break;
+        }
+      }
+    }
+
     if (matched && msgId) dmRowIndex.set(msgId, matched);
     return matched;
   }
@@ -1438,33 +1584,7 @@
       return best;
     };
 
-    const bubble = row.querySelector?.('[dir="auto"]') || row.querySelector?.('img, video') || row;
-    const hoverChain = [];
-    let curHover = bubble;
-    for (let depth = 0; depth < 10 && curHover; depth++) {
-      hoverChain.push(curHover);
-      if (curHover === row) break;
-      curHover = curHover.parentElement;
-    }
-    if (!hoverChain.includes(row)) hoverChain.push(row);
-
-    for (const node of hoverChain) {
-      const rect = node.getBoundingClientRect?.();
-      const clientX = rect ? rect.left + rect.width / 2 : 0;
-      const clientY = rect ? rect.top + rect.height / 2 : 0;
-      if (typeof PointerEvent === 'function') {
-        for (const [evName, bubbles] of [['pointerover', true], ['pointerenter', false], ['pointermove', true]]) {
-          try {
-            node.dispatchEvent(new PointerEvent(evName, { bubbles, cancelable: true, clientX, clientY, pointerType: 'mouse' }));
-          } catch (_) {}
-        }
-      }
-      for (const [evName, bubbles] of [['mouseover', true], ['mouseenter', false], ['mousemove', true]]) {
-        try {
-          node.dispatchEvent(new MouseEvent(evName, { bubbles, cancelable: true, clientX, clientY }));
-        } catch (_) {}
-      }
-    }
+    hoverRowForToolbar(row);
 
     let replyBtn = null;
     const inlineStart = Date.now();
@@ -1807,80 +1927,159 @@
     });
   }
 
-  function unsendDm(msgId) {
-    const row = findNativeMsgRow(msgId);
-    if (!row) return Promise.resolve({ ok: false, reason: 'detached' });
+  async function unsendDm(msgId, opts = {}) {
+    const logUnsendDiag = (info) => {
+      if (TCO.isDevBuild?.()) {
+        console.debug('[TCO-DM-UNSEND]', info);
+      }
+    };
+    const closeAnyMenu = () => {
+      try {
+        document.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Escape',
+          code: 'Escape',
+          keyCode: 27,
+          which: 27,
+          bubbles: true,
+          cancelable: true
+        }));
+      } catch (_) {}
+    };
 
-    const moreBtn = Array.from(row.querySelectorAll('button, [role="button"]'))
-      .find((b) => /^(More|More options|更多|更多選項)$/i.test(controlLabel(b)));
-    if (!moreBtn) return Promise.resolve({ ok: false, reason: 'no-more' });
+    const targetTid = opts?.threadId ? String(opts.threadId).trim() : '';
+    if (targetTid && getDmThreadId() !== targetTid) {
+      await ensureNativeDmThread(targetTid);
+      if (getDmThreadId() !== targetTid) {
+        return { ok: false, reason: 'wrong_thread' };
+      }
+    }
+
+    const row = findNativeMsgRow(msgId, opts?.fallbackText || '');
+    if (!row) {
+      logUnsendDiag({
+        step: 'find-row',
+        foundRow: false,
+        hasMoreBtn: false,
+        menuItemLabels: [],
+        dialogCount: 0,
+        dialogBtnLabels: []
+      });
+      return { ok: false, reason: 'detached' };
+    }
+
+    hoverRowForToolbar(row);
+    let moreBtn = null;
+    const moreStart = Date.now();
+    while (Date.now() - moreStart < 450) {
+      moreBtn = pickRowMoreButton(row);
+      if (moreBtn) break;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    if (!moreBtn) {
+      logUnsendDiag({
+        step: 'find-more',
+        foundRow: true,
+        hasMoreBtn: false,
+        menuItemLabels: [],
+        dialogCount: 0,
+        dialogBtnLabels: []
+      });
+      return { ok: false, reason: 'no-more' };
+    }
 
     const UNSEND_PAT = /^(Unsend|Unsend message|收回|收回訊息|取消傳送|撤回)$/i;
     const CONFIRM_PAT = /^(Unsend|Unsend message|Confirm|收回|收回訊息|確定|確認|取消傳送|撤回)$/i;
 
     const pickControl = (scope, pat, exclude) =>
       Array.from(scope.querySelectorAll('[role="menuitem"], [role="button"], button')).find((el) => {
-        if (isForeign(el) || el.closest('[hidden]')) return false;
-        if (exclude && (exclude === el || exclude.contains(el))) return false;
-        const r = el.getBoundingClientRect();
-        if (!r.width || !r.height) return false;
-        const txt = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
-        return pat.test(txt) || pat.test(controlLabel(el));
+        if (isForeign(el) || el.closest?.('[hidden]')) return false;
+        if (exclude && (exclude === el || exclude.contains?.(el))) return false;
+        const r = el.getBoundingClientRect?.();
+        if (!r || !r.width || !r.height) return false;
+        return getAllBtnLabels(el).some((lbl) => pat.test(lbl));
       }) || null;
 
-    const poll = (fn, maxMs, stepMs) =>
-      new Promise((resolve) => {
-        const started = Date.now();
-        const check = () => {
-          const hit = fn();
-          if (hit) { resolve(hit); return; }
-          if (Date.now() - started >= maxMs) { resolve(null); return; }
-          setTimeout(check, stepMs);
-        };
-        check();
-      });
+    const collectVisibleLabels = (scope, exclude) =>
+      Array.from(scope.querySelectorAll('[role="menuitem"], [role="button"], button'))
+        .filter((el) => {
+          if (isForeign(el) || el.closest?.('[hidden]')) return false;
+          if (exclude && (exclude === el || exclude.contains?.(el))) return false;
+          const r = el.getBoundingClientRect?.();
+          return Boolean(r && r.width && r.height);
+        })
+        .slice(0, 12)
+        .map((el) => getAllBtnLabels(el).slice(0, 2).join('/'))
+        .filter(Boolean);
 
     try {
-      row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
       moreBtn.click();
     } catch (_) {
-      return Promise.resolve({ ok: false, reason: 'click-failed' });
+      return { ok: false, reason: 'click-failed' };
     }
 
-    return poll(() => pickControl(document, UNSEND_PAT, row), 750, 60)
-      .then((item) => {
-        try {
-          if (!item) {
-            try { moreBtn.click(); } catch (_) {}
-            return { ok: false, reason: 'no-unsend' };
-          }
-          item.click();
-          return poll(() => {
-            const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'))
-              .filter((d) => !isForeign(d) && !d.closest('[hidden]'));
-            for (const d of dialogs) {
-              const btn = pickControl(d, UNSEND_PAT, null) || pickControl(d, CONFIRM_PAT, null);
-              if (btn) return btn;
-            }
-            return null;
-          }, 650, 75).then((confirmBtn) => {
-            try {
-              if (confirmBtn) confirmBtn.click();
-              return { ok: true };
-            } catch (err) {
-              console.warn('[TCO] unsendDm error:', err);
-              return { ok: false, reason: 'exception' };
-            }
-          });
-        } catch (err) {
-          console.warn('[TCO] unsendDm error:', err);
-          return { ok: false, reason: 'exception' };
-        }
-      })
-      .catch((err) => {
-        console.warn('[TCO] unsendDm error:', err);
-        return { ok: false, reason: 'exception' };
+    let menuItem = null;
+    const menuStart = Date.now();
+    while (Date.now() - menuStart < 800) {
+      menuItem = pickControl(document, UNSEND_PAT, row);
+      if (menuItem) break;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+
+    if (!menuItem) {
+      const menuItemLabels = collectVisibleLabels(document, row);
+      closeAnyMenu();
+      logUnsendDiag({
+        step: 'find-unsend-item',
+        foundRow: true,
+        hasMoreBtn: true,
+        menuItemLabels,
+        dialogCount: 0,
+        dialogBtnLabels: []
       });
+      return { ok: false, reason: 'no-unsend' };
+    }
+
+    try {
+      menuItem.click();
+    } catch (err) {
+      console.warn('[TCO] unsendDm error:', err);
+      return { ok: false, reason: 'exception' };
+    }
+
+    let lastDialogs = [];
+    const confirmStart = Date.now();
+    while (Date.now() - confirmStart < 1200) {
+      lastDialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'))
+        .filter((d) => !isForeign(d) && !d.closest?.('[hidden]'));
+      for (const d of lastDialogs) {
+        const btn = pickControl(d, UNSEND_PAT, null) || pickControl(d, CONFIRM_PAT, null);
+        if (btn) {
+          try {
+            btn.click();
+            return { ok: true };
+          } catch (err) {
+            console.warn('[TCO] unsendDm error:', err);
+            return { ok: false, reason: 'exception' };
+          }
+        }
+      }
+      await new Promise((r) => setTimeout(r, 75));
+    }
+
+    if (!document.contains(row)) {
+      return { ok: true };
+    }
+
+    const dialogBtnLabels = lastDialogs.flatMap((d) => collectVisibleLabels(d, null)).slice(0, 12);
+    logUnsendDiag({
+      step: 'confirm-dialog',
+      foundRow: true,
+      hasMoreBtn: true,
+      menuItemLabels: [],
+      dialogCount: lastDialogs.length,
+      dialogBtnLabels
+    });
+    return { ok: false, reason: 'dialog-no-confirm' };
   }
 
   const POLL_DM_ACTIVE_MS = 8000;
@@ -2033,6 +2232,7 @@
     pokeDmPolling,
     _learnDmQueryFromMeta: learnDmQueryFromMeta,
     _pickRowReplyButton: pickRowReplyButton,
+    _pickRowMoreButton: pickRowMoreButton,
     _findNativeMsgRow: findNativeMsgRow,
     _inspectPaginationCache: () => ({
       lsd: dmRelaySessionCache.lsd,

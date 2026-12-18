@@ -445,7 +445,7 @@
               senderName: replyTarget.senderName || '',
               isSelf: Boolean(replyTarget.isSelf),
               text: replyTarget.text || '',
-              hasMedia: Boolean(!replyTarget.text)
+              hasMedia: Boolean(replyTarget.hasMedia)
             }
           : null;
         const optPayload = {
@@ -614,20 +614,37 @@
     }
     const tr = store.t();
     if (!mid) return;
+    const tid = store.dmActiveThreadId || store.dmChat?.threadId || '';
     clearTimeout(unsendTimer);
     unsendTimer = null;
     store.dmUnsendingId = null;
     renderParts(ctx, ['reading']);
     ctx.toast?.(tr.toasts.unsending);
-    Promise.resolve(TCO.Extractor?.unsendDm?.(mid))
+    Promise.resolve(
+      TCO.DmAdapter?.unsendDm
+        ? TCO.DmAdapter.unsendDm(mid, { threadId: tid })
+        : TCO.Extractor?.unsendDm?.(mid)
+    )
       .then((res) => {
         if (res?.ok) {
+          if (tid) {
+            if (typeof store.removeDmMessage === 'function') {
+              store.removeDmMessage(tid, mid);
+            } else {
+              TCO.Store?.removeDmMessage?.(tid, mid);
+            }
+          }
+          renderParts(ctx, ['list', 'reading', 'status']);
           ctx.toast?.(tr.toasts.unsent);
+          setTimeout(() => {
+            if (tid) TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
+            TCO.DmAdapter?.fetchDmInbox?.();
+          }, 1000);
           setTimeout(() => TCO.Runtime?.resync?.(), 350);
           setTimeout(() => TCO.Runtime?.resync?.(), 1000);
           setTimeout(() => TCO.Runtime?.resync?.(), 2000);
         } else {
-          ctx.toast?.(tr.toasts.unsendFail);
+          ctx.toast?.(res?.reason === 'wrong_thread' ? (tr.toasts.dmWrongThread || tr.toasts.unsendFail) : tr.toasts.unsendFail);
         }
       })
       .catch((err) => {
@@ -1391,7 +1408,9 @@
           id: msg.id,
           isSelf: Boolean(msg.isSelf),
           senderName: msg.isSelf ? selfLabel : (msg.senderName || partner),
-          text: msg.text || (msg.hasMedia ? '[Media]' : '')
+          text: msg.text || msg.sharedPosts?.[0]?.text || (msg.hasMedia ? '[Media]' : (msg.sharedPosts?.length ? '[Shared Post]' : '')),
+          hasMedia: Boolean(!msg.text && msg.hasMedia),
+          hasSharedPost: Boolean(!msg.text && !msg.hasMedia && msg.sharedPosts?.length)
         });
         const viewEl = ctx.root?.querySelector('.tco-dm-view');
         syncComposerExtras(ctx, viewEl, tid);
