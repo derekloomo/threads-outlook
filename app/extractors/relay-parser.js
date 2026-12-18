@@ -1076,14 +1076,28 @@
     const pushSlideAttachment = (att) => {
       if (!att || typeof att !== 'object') return;
       const a = att.as_micg_interface || att;
+      const webpUrl = String(a.attachment_webp_url || '').trim();
+      const mp4Url = String(a.attachment_mp4_url || '').trim();
+      const previewCdn = String(a.preview_cdn_url || '').trim();
+      const defaultAlt = String(a.accessibility_caption || (a.is_sticker ? 'Sticker' : ((webpUrl || mp4Url) ? 'GIF' : '')));
+
+      if (webpUrl && /^https?:/i.test(webpUrl)) {
+        pushMediaItem({
+          type: 'image',
+          url: webpUrl,
+          alt: defaultAlt
+        });
+        return;
+      }
+
       const isVideoAtt = /video/i.test(String(a.__typename || a.attachment_type || ''));
       const vidUrl = String(
+        (mp4Url && /^https?:/i.test(mp4Url) ? mp4Url : '') ||
         a.playable_url ||
         a.video_url ||
         a.video_versions?.[0]?.url ||
         (isVideoAtt ? (a.attachment_cdn_url || a.attachment_cdn_fallback_url || '') : '')
       ).trim();
-      const previewCdn = String(a.preview_cdn_url || '').trim();
       const imgUrl = String(
         vidUrl
           ? (
@@ -1115,13 +1129,13 @@
           poster: imgUrl,
           liveKey: '',
           isLiveStream: false,
-          alt: String(a.accessibility_caption || '')
+          alt: defaultAlt
         });
       } else if (imgUrl && /^https?:/i.test(imgUrl)) {
         const item = {
           type: 'image',
           url: imgUrl,
-          alt: String(a.accessibility_caption || '')
+          alt: defaultAlt
         };
         if (previewCdn && /^https?:/i.test(previewCdn)) {
           item.thumbUrl = previewCdn;
@@ -1130,9 +1144,9 @@
       }
     };
 
-    const attSources = [mi?.attachments, mi?.media, mi?.images, mi?.videos];
+    const attSources = [mi?.attachments, mi?.media, mi?.images, mi?.videos, mi?.animated_media];
     for (const cObj of contentObjs) {
-      attSources.push(cObj.attachments, cObj.media, cObj.images, cObj.videos);
+      attSources.push(cObj.attachments, cObj.media, cObj.images, cObj.videos, cObj.animated_media);
     }
     for (const src of attSources) {
       if (Array.isArray(src)) {

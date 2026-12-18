@@ -2258,6 +2258,118 @@ function runOfflineFixtureTests(tco, errors) {
     '23d expected standalone DM messages attached to meta.variables.id (tid_from_meta) rather than activeThreadId (tid_from_url)'
   );
 
+  // 24. Slide DM THMessageGifsContent (animated_media) GIF & Sticker parsing
+  casesRun++;
+  const gifPayload = {
+    data: {
+      thread_messages: {
+        edges: [
+          {
+            node: {
+              __typename: 'SlideMessage',
+              message_id: 'm24_gif',
+              timestamp_ms: 1730001000000,
+              content: {
+                __typename: 'THMessageGifsContent',
+                animated_media: [
+                  {
+                    attachment_fbid: 'gif_1',
+                    attachment_mp4_url: 'https://cdn.example.com/gif1.mp4',
+                    attachment_webp_url: 'https://cdn.example.com/gif1.webp',
+                    is_sticker: false,
+                    preview_cdn_url: 'https://cdn.example.com/gif1_preview.jpg',
+                    preview_height: 200,
+                    preview_width: 320
+                  }
+                ]
+              }
+            }
+          },
+          {
+            node: {
+              __typename: 'SlideMessage',
+              message_id: 'm24_sticker',
+              timestamp_ms: 1730002000000,
+              content: {
+                __typename: 'THMessageGifsContent',
+                as_th_message_gifs_content: {
+                  animated_media: [
+                    {
+                      attachment_fbid: 'stk_1',
+                      attachment_mp4_url: 'https://cdn.example.com/stk1.mp4',
+                      attachment_webp_url: 'https://cdn.example.com/stk1.webp',
+                      is_sticker: true,
+                      preview_cdn_url: 'https://cdn.example.com/stk1_preview.jpg',
+                      preview_height: 160,
+                      preview_width: 160
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            node: {
+              __typename: 'SlideMessage',
+              message_id: 'm24_mp4',
+              timestamp_ms: 1730003000000,
+              content: {
+                __typename: 'THMessageGifsContent',
+                animated_media: [
+                  {
+                    attachment_fbid: 'gif_2',
+                    attachment_mp4_url: 'https://cdn.example.com/gif2.mp4',
+                    attachment_webp_url: null,
+                    is_sticker: false,
+                    preview_cdn_url: 'https://cdn.example.com/gif2_preview.jpg',
+                    preview_height: 240,
+                    preview_width: 240
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  };
+
+  const gifBatch = tco.RelayParser.normalizeDmPayload(
+    gifPayload,
+    { friendlyName: 'BarcelonaMessageListPaginationQuery', variables: { id: 'tid_24', after: 'C_24' } },
+    { targetThreadId: 'tid_24' }
+  );
+  const m24Gif = gifBatch.entities.dmMessages?.m24_gif;
+  const m24Sticker = gifBatch.entities.dmMessages?.m24_sticker;
+  const m24Mp4 = gifBatch.entities.dmMessages?.m24_mp4;
+
+  assert(
+    m24Gif?.media?.length === 1 &&
+    m24Gif.media[0].type === 'image' &&
+    m24Gif.media[0].url === 'https://cdn.example.com/gif1.webp' &&
+    m24Gif.media[0].alt === 'GIF' &&
+    m24Gif.media[0].thumbUrl === 'https://cdn.example.com/gif1.webp' &&
+    m24Gif.text === '',
+    `24a GIF extraction failed: ${JSON.stringify(m24Gif)}`
+  );
+  assert(
+    m24Sticker?.media?.length === 1 &&
+    m24Sticker.media[0].type === 'image' &&
+    m24Sticker.media[0].url === 'https://cdn.example.com/stk1.webp' &&
+    m24Sticker.media[0].alt === 'Sticker' &&
+    m24Sticker.text === '',
+    `24a Sticker extraction failed: ${JSON.stringify(m24Sticker)}`
+  );
+  assert(
+    m24Mp4?.media?.length === 1 &&
+    m24Mp4.media[0].type === 'video' &&
+    m24Mp4.media[0].url === 'https://cdn.example.com/gif2.mp4' &&
+    m24Mp4.media[0].poster === 'https://cdn.example.com/gif2_preview.jpg' &&
+    m24Mp4.media[0].alt === 'GIF' &&
+    m24Mp4.text === '',
+    `24b MP4 fallback failed: ${JSON.stringify(m24Mp4)}`
+  );
+
   return casesRun;
 }
 
