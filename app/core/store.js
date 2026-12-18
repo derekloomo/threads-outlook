@@ -955,9 +955,14 @@
       return {
         hasMore,
         cursor: String(stored?.cursor || ''),
+        startCursor: String(stored?.startCursor || ''),
+        endCursor: String(stored?.endCursor || ''),
+        hasPreviousPage: typeof stored?.hasPreviousPage === 'boolean' ? stored.hasPreviousPage : undefined,
+        hasNextPage: typeof stored?.hasNextPage === 'boolean' ? stored.hasNextPage : undefined,
+        fromInboxList: typeof stored?.fromInboxList === 'boolean' ? stored.fromInboxList : undefined,
         oldestTimestampMs,
         loadingOlder: Boolean(stored?.loadingOlder),
-        exhausted: Boolean(stored?.exhausted || hasMore === false)
+        exhausted: Boolean(hasMore === false)
       };
     }
 
@@ -970,20 +975,55 @@
       const prev = this.collections.dmPageInfoByThreadId[tid] || {
         hasMore: undefined,
         cursor: '',
+        startCursor: '',
+        endCursor: '',
+        hasPreviousPage: undefined,
+        hasNextPage: undefined,
+        fromInboxList: undefined,
         oldestTimestampMs: 0,
         loadingOlder: false,
         exhausted: false
       };
-      const nextCursor = (typeof patch.cursor === 'string' && patch.cursor.trim())
+      const isInboxPatch = Boolean(patch.fromInboxList);
+      const nextStartCursor = (typeof patch.startCursor === 'string' && patch.startCursor.trim())
+        ? patch.startCursor.trim()
+        : String(prev.startCursor || '');
+      const nextEndCursor = (typeof patch.endCursor === 'string' && patch.endCursor.trim())
+        ? patch.endCursor.trim()
+        : String(prev.endCursor || '');
+      const fallbackCursor = (typeof patch.cursor === 'string' && patch.cursor.trim())
         ? patch.cursor.trim()
         : String(prev.cursor || '');
-      const nextHasMore = typeof patch.hasMore === 'boolean' ? patch.hasMore : prev.hasMore;
+      const nextCursor = nextStartCursor || nextEndCursor || fallbackCursor;
+
+      let nextHasPrev = prev.hasPreviousPage;
+      if (typeof patch.hasPreviousPage === 'boolean' && (!isInboxPatch || prev.fromInboxList !== false)) {
+        nextHasPrev = patch.hasPreviousPage;
+      }
+      let nextHasNext = prev.hasNextPage;
+      if (typeof patch.hasNextPage === 'boolean' && (!isInboxPatch || prev.fromInboxList !== false)) {
+        nextHasNext = patch.hasNextPage;
+      }
+
+      // Never downgrade hasMore to false from an inbox list preview snapshot.
+      let nextHasMore = prev.hasMore;
+      if (!isInboxPatch && typeof patch.hasMore === 'boolean') {
+        nextHasMore = patch.hasMore;
+      }
+      const nextFromInboxList = (!isInboxPatch && (
+        typeof patch.hasMore === 'boolean' ||
+        typeof patch.hasPreviousPage === 'boolean' ||
+        typeof patch.hasNextPage === 'boolean' ||
+        Boolean(patch.startCursor || patch.endCursor || patch.cursor) ||
+        patch.fromInboxList === false
+      ))
+        ? false
+        : (prev.fromInboxList === false ? false : (typeof patch.fromInboxList === 'boolean' ? patch.fromInboxList : prev.fromInboxList));
+
       const nextLoading = typeof patch.loadingOlder === 'boolean'
         ? patch.loadingOlder
         : Boolean(prev.loadingOlder);
-      const nextExhausted = typeof patch.exhausted === 'boolean'
-        ? patch.exhausted
-        : (nextHasMore === false ? true : (nextHasMore === true ? false : Boolean(prev.exhausted)));
+      const nextExhausted = Boolean(nextHasMore === false);
       const prevOldest = Number(prev.oldestTimestampMs || 0);
       const patchOldest = Number(patch.oldestTimestampMs || 0);
       const nextOldest = (prevOldest > 0 && patchOldest > 0)
@@ -992,7 +1032,12 @@
 
       const changed =
         prev.cursor !== nextCursor ||
+        String(prev.startCursor || '') !== nextStartCursor ||
+        String(prev.endCursor || '') !== nextEndCursor ||
+        prev.hasPreviousPage !== nextHasPrev ||
+        prev.hasNextPage !== nextHasNext ||
         prev.hasMore !== nextHasMore ||
+        prev.fromInboxList !== nextFromInboxList ||
         Boolean(prev.loadingOlder) !== nextLoading ||
         Boolean(prev.exhausted) !== nextExhausted ||
         prevOldest !== nextOldest;
@@ -1004,6 +1049,11 @@
       const nextInfo = {
         hasMore: nextHasMore,
         cursor: nextCursor,
+        startCursor: nextStartCursor,
+        endCursor: nextEndCursor,
+        hasPreviousPage: nextHasPrev,
+        hasNextPage: nextHasNext,
+        fromInboxList: nextFromInboxList,
         oldestTimestampMs: nextOldest,
         loadingOlder: nextLoading,
         exhausted: nextExhausted

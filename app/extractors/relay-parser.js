@@ -1249,6 +1249,35 @@
     const stack = [rawPayload];
     const visited = new WeakSet();
     const handledMessageContainers = new WeakSet();
+    const inboxListThreads = new WeakSet();
+    const INBOX_QUERY_RE = /ThreadList|Inbox|Mailbox|Folder|ThreadsByFolder|Pending|Request|Search/i;
+    const payloadIsInboxList = Boolean(
+      INBOX_QUERY_RE.test(String(meta?.friendlyName || '')) ||
+      opts.source === 'dm-inbox-sjs' ||
+      rawPayload?.data?.threads_by_folder ||
+      rawPayload?.threads_by_folder
+    );
+    const isForwardQuery = (() => {
+      const vars = meta?.variables;
+      if (!vars || typeof vars !== 'object') return false;
+      const scopes = [vars];
+      if (vars.input && typeof vars.input === 'object' && !Array.isArray(vars.input)) {
+        scopes.push(vars.input);
+      }
+      let hasForward = false;
+      let hasBackward = false;
+      for (const s of scopes) {
+        if (Object.prototype.hasOwnProperty.call(s, 'after') || Object.prototype.hasOwnProperty.call(s, 'end_cursor')) {
+          hasForward = true;
+        }
+        for (const bk of ['before', 'start_cursor', 'prev_cursor', 'oldest_cursor', 'before_timestamp_ms', 'max_timestamp_ms']) {
+          if (Object.prototype.hasOwnProperty.call(s, bk)) {
+            hasBackward = true;
+          }
+        }
+      }
+      return hasForward && !hasBackward;
+    })();
     let steps = 0;
     const MAX_NODES = 20000;
 
@@ -1271,7 +1300,7 @@
       return '';
     };
 
-    const extractDmPageInfo = (msgContainer, rawNode, parsedMsgs) => {
+    const extractDmPageInfo = (msgContainer, rawNode, parsedMsgs, { fromInboxList = false } = {}) => {
       const pageInfo =
         msgContainer?.page_info ||
         msgContainer?.pageInfo ||
@@ -1280,30 +1309,52 @@
         rawNode?.page_info ||
         rawNode?.pageInfo ||
         null;
-      const cursorCandidates = [
+      const startCandidates = [
         pageInfo?.start_cursor,
-        pageInfo?.end_cursor,
         rawNode?.oldest_cursor,
         rawNode?.prev_cursor,
         msgContainer?.oldest_cursor,
         msgContainer?.prev_cursor
       ];
-      let cursor = '';
-      for (const c of cursorCandidates) {
+      let startCursor = '';
+      for (const c of startCandidates) {
         if (typeof c === 'string' && c.trim()) {
-          cursor = c.trim();
+          startCursor = c.trim();
           break;
         }
       }
-      let hasMore;
+      const endCursor = (typeof pageInfo?.end_cursor === 'string' && pageInfo.end_cursor.trim())
+        ? pageInfo.end_cursor.trim()
+        : '';
+      const cursor = startCursor || endCursor || '';
+
+      let hasPreviousPage;
       if (typeof pageInfo?.has_previous_page === 'boolean') {
-        hasMore = pageInfo.has_previous_page;
-      } else if (typeof pageInfo?.has_next_page === 'boolean') {
-        hasMore = pageInfo.has_next_page;
+        hasPreviousPage = pageInfo.has_previous_page;
       } else if (typeof rawNode?.has_older === 'boolean') {
-        hasMore = rawNode.has_older;
+        hasPreviousPage = rawNode.has_older;
       } else if (typeof msgContainer?.has_older === 'boolean') {
-        hasMore = msgContainer.has_older;
+        hasPreviousPage = msgContainer.has_older;
+      }
+
+      const hasNextPage = typeof pageInfo?.has_next_page === 'boolean' ? pageInfo.has_next_page : undefined;
+
+      // Never mark exhausted from an inbox list preview snapshot.
+      let hasMore;
+      if (!fromInboxList) {
+        if (isForwardQuery) {
+          if (hasNextPage === false && hasPreviousPage !== true) {
+            hasMore = false;
+          } else if (hasNextPage === true) {
+            hasMore = true;
+          }
+        } else if (typeof hasPreviousPage === 'boolean') {
+          hasMore = hasPreviousPage;
+        } else if (hasNextPage === false) {
+          hasMore = false;
+        } else if (hasNextPage === true) {
+          hasMore = true;
+        }
       }
 
       let oldestTimestampMs = 0;
@@ -1314,17 +1365,46 @@
         }
       }
 
-      if (!cursor && typeof hasMore !== 'boolean' && !oldestTimestampMs) {
+      if (!cursor && typeof hasPreviousPage !== 'boolean' && typeof hasNextPage !== 'boolean' && !oldestTimestampMs) {
         return null;
       }
-      return { cursor, hasMore, oldestTimestampMs };
+      return {
+        cursor,
+        startCursor,
+        endCursor,
+        hasPreviousPage,
+        hasNextPage,
+        hasMore,
+        fromInboxList: Boolean(fromInboxList),
+        oldestTimestampMs
+      };
     };
 
     const mergeBatchDmPageInfo = (tid, info) => {
       if (!tid || !info) return;
       const prev = batch.collections.dmPageInfoByThreadId[tid] || {};
-      const nextCursor = info.cursor || prev.cursor || '';
-      const nextHasMore = typeof info.hasMore === 'boolean' ? info.hasMore : prev.hasMore;
+      const nextStartCursor = info.startCursor || prev.startCursor || '';
+      const nextEndCursor = info.endCursor || prev.endCursor || '';
+      const nextCursor = nextStartCursor || nextEndCursor || info.cursor || prev.cursor || '';
+      const prevFromInbox = prev.fromInboxList;
+      const nextFromInbox = info.fromInboxList === false ? false : (prevFromInbox === false ? false : Boolean(info.fromInboxList));
+
+      let nextHasPrev = prev.hasPreviousPage;
+      if (typeof info.hasPreviousPage === 'boolean' && (!info.fromInboxList || typeof prev.hasPreviousPage !== 'boolean')) {
+        nextHasPrev = info.hasPreviousPage;
+      }
+      let nextHasNext = prev.hasNextPage;
+      if (typeof info.hasNextPage === 'boolean' && (!info.fromInboxList || typeof prev.hasNextPage !== 'boolean')) {
+        nextHasNext = info.hasNextPage;
+      }
+      let nextHasMore = prev.hasMore;
+      if (!info.fromInboxList && typeof info.hasMore === 'boolean') {
+        nextHasMore = info.hasMore;
+      }
+      if (nextFromInbox) {
+        nextHasMore = undefined;
+      }
+
       const prevOldest = Number(prev.oldestTimestampMs || 0);
       const nextOldest = Number(info.oldestTimestampMs || 0);
       const oldestTimestampMs = (prevOldest > 0 && nextOldest > 0)
@@ -1332,7 +1412,12 @@
         : (nextOldest || prevOldest || 0);
       batch.collections.dmPageInfoByThreadId[tid] = {
         cursor: nextCursor,
+        startCursor: nextStartCursor,
+        endCursor: nextEndCursor,
+        hasPreviousPage: nextHasPrev,
+        hasNextPage: nextHasNext,
         hasMore: nextHasMore,
+        fromInboxList: nextFromInbox,
         oldestTimestampMs
       };
     };
@@ -1435,8 +1520,10 @@
       });
     };
 
-    const ingestSlideThread = (node) => {
+    const ingestSlideThread = (node, { fromInboxList = false } = {}) => {
       if (!node || typeof node !== 'object') return;
+      const isInbox = Boolean(fromInboxList || payloadIsInboxList || inboxListThreads.has(node));
+      if (isInbox) inboxListThreads.add(node);
       const iface = (node.as_micg_interface && typeof node.as_micg_interface === 'object')
         ? node.as_micg_interface
         : node;
@@ -1519,7 +1606,12 @@
       }
 
       const mergedMsgs = mergeThreadMessagesIntoBatch(id, msgs);
-      const slidePageInfo = extractDmPageInfo(node.messages || iface.messages, node.messages ? node : iface, mergedMsgs.length ? mergedMsgs : msgs);
+      const slidePageInfo = extractDmPageInfo(
+        node.messages || iface.messages,
+        node.messages ? node : iface,
+        mergedMsgs.length ? mergedMsgs : msgs,
+        { fromInboxList: isInbox }
+      );
       if (slidePageInfo) {
         mergeBatchDmPageInfo(id, slidePageInfo);
       }
@@ -1557,8 +1649,10 @@
       batch.entities.dmThreads[id] = nextThread;
     };
 
-    const ingestRawThread = (raw) => {
+    const ingestRawThread = (raw, { fromInboxList = false } = {}) => {
       if (!raw || typeof raw !== 'object') return;
+      const isInbox = Boolean(fromInboxList || payloadIsInboxList || inboxListThreads.has(raw));
+      if (isInbox) inboxListThreads.add(raw);
       const id = String(raw.thread_v2_id || raw.thread_id || raw.id || '').trim();
       if (!id) return;
 
@@ -1626,7 +1720,7 @@
       }
 
       const mergedRawMsgs = msgs.length ? mergeThreadMessagesIntoBatch(id, msgs) : [];
-      const rawPageInfo = extractDmPageInfo(raw.messages, raw, mergedRawMsgs.length ? mergedRawMsgs : msgs);
+      const rawPageInfo = extractDmPageInfo(raw.messages, raw, mergedRawMsgs.length ? mergedRawMsgs : msgs, { fromInboxList: isInbox });
       if (rawPageInfo) {
         mergeBatchDmPageInfo(id, rawPageInfo);
       }
@@ -1688,7 +1782,7 @@
       }
 
       const merged = msgs.length ? mergeThreadMessagesIntoBatch(candidateTid, msgs) : [];
-      const pageInfo = extractDmPageInfo(msgConn, node, merged.length ? merged : msgs);
+      const pageInfo = extractDmPageInfo(msgConn, node, merged.length ? merged : msgs, { fromInboxList: payloadIsInboxList });
       if (pageInfo) {
         mergeBatchDmPageInfo(candidateTid, pageInfo);
       }
@@ -1710,13 +1804,20 @@
 
       const inboxObj = cur.inbox || cur.direct_inbox || null;
       if (inboxObj && Array.isArray(inboxObj.threads)) {
-        for (const rt of inboxObj.threads) ingestRawThread(rt);
+        for (const rt of inboxObj.threads) {
+          if (rt && typeof rt === 'object') inboxListThreads.add(rt);
+          ingestRawThread(rt, { fromInboxList: true });
+        }
       }
 
       if (Array.isArray(cur.threads_by_folder?.edges)) {
         for (const edge of cur.threads_by_folder.edges) {
-          if (edge?.node) ingestSlideThread(edge.node);
-          else if (edge) ingestSlideThread(edge);
+          const tNode = edge?.node || edge;
+          if (tNode && typeof tNode === 'object') inboxListThreads.add(tNode);
+          if (tNode?.as_micg_interface && typeof tNode.as_micg_interface === 'object') {
+            inboxListThreads.add(tNode.as_micg_interface);
+          }
+          if (tNode) ingestSlideThread(tNode, { fromInboxList: true });
         }
       }
       let matchedSlideOrRawThread = false;

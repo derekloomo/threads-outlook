@@ -1689,10 +1689,10 @@ function runOfflineFixtureTests(tco, errors) {
   ctxStore.clearReadingHistory();
   assert(ctxStore.readingHistory.length === 0, 'expected clearReadingHistory to empty stack');
 
-  // 18. DM pagination page_info extraction & pure older-messages merge without overwriting thread metadata
+  // 18. DM pagination page_info extraction, inbox-list exhaustion guard & pure older-messages merge
   casesRun++;
   const dmPageStore = new tco.Store(tco.DEFAULT_CONFIG);
-  const slideThreadPayload = {
+  const slideInboxPayload = {
     data: {
       get_slide_mailbox_for_iris_subscription: {
         id: 'viewer_fbid_1',
@@ -1730,8 +1730,10 @@ function runOfflineFixtureTests(tco, errors) {
                   },
                   messages: {
                     page_info: {
-                      has_previous_page: true,
-                      start_cursor: 'CUR_OLDER_1'
+                      has_previous_page: false,
+                      has_next_page: false,
+                      start_cursor: 'CUR_OLDER_1',
+                      end_cursor: 'CUR_END_INBOX_1'
                     },
                     edges: [
                       {
@@ -1764,23 +1766,30 @@ function runOfflineFixtureTests(tco, errors) {
     }
   };
 
-  const slidePageBatch = tco.RelayParser.normalizeDmPayload(slideThreadPayload, { friendlyName: 'SlideThreadQuery' });
+  const slidePageBatch = tco.RelayParser.normalizeDmPayload(
+    slideInboxPayload,
+    { friendlyName: 'BarcelonaMessagesThreadListPaginationQuery' }
+  );
   const initPageInfo = slidePageBatch.collections?.dmPageInfoByThreadId?.tid_18;
-  assert(initPageInfo?.hasMore === true, `expected Slide dmPageInfo.hasMore=true, got ${initPageInfo?.hasMore}`);
-  assert(initPageInfo?.cursor === 'CUR_OLDER_1', `expected cursor=CUR_OLDER_1, got ${initPageInfo?.cursor}`);
+  assert(initPageInfo?.fromInboxList === true, 'expected inbox payload pageInfo.fromInboxList=true');
+  assert(initPageInfo?.hasMore === undefined, `inbox payload must NEVER set hasMore=false, got ${initPageInfo?.hasMore}`);
+  assert(initPageInfo?.startCursor === 'CUR_OLDER_1', `expected startCursor=CUR_OLDER_1, got ${initPageInfo?.startCursor}`);
+  assert(initPageInfo?.endCursor === 'CUR_END_INBOX_1', `expected endCursor=CUR_END_INBOX_1, got ${initPageInfo?.endCursor}`);
   assert(initPageInfo?.oldestTimestampMs === 1730002000000, `expected oldestTimestampMs=1730002000000, got ${initPageInfo?.oldestTimestampMs}`);
 
   dmPageStore.ingestBatch(slidePageBatch, { commitFeed: false });
   assert(dmPageStore.entities.dmThreads?.tid_18?.name === 'Alice', `expected initial thread name Alice, got ${dmPageStore.entities.dmThreads?.tid_18?.name}`);
   assert(dmPageStore.entities.dmThreads?.tid_18?.avatarUrl === 'https://example.com/alice.jpg', 'expected initial Alice avatarUrl');
-  assert(dmPageStore.getDmPageInfo('tid_18')?.hasMore === true, 'expected Store getDmPageInfo hasMore=true');
+  const inboxStorePi = dmPageStore.getDmPageInfo('tid_18');
+  assert(inboxStorePi.hasMore === undefined && inboxStorePi.exhausted === false, 'Store must NOT mark inbox thread exhausted');
 
   const pureOlderPayload = {
     data: {
       thread_messages: {
         page_info: {
           has_previous_page: false,
-          start_cursor: 'CUR_START_18'
+          start_cursor: 'CUR_START_18',
+          end_cursor: 'CUR_END_18'
         },
         edges: [
           {
@@ -1807,8 +1816,10 @@ function runOfflineFixtureTests(tco, errors) {
     JSON.stringify(olderPageBatch.collections?.dmMessageIdsByThreadId?.tid_18) === '["dm_18_old_1"]',
     `expected dm_18_old_1 extracted, got ${JSON.stringify(olderPageBatch.collections?.dmMessageIdsByThreadId?.tid_18)}`
   );
-  assert(olderPageBatch.collections?.dmPageInfoByThreadId?.tid_18?.hasMore === false, 'expected pure older batch hasMore=false');
-  assert(olderPageBatch.collections?.dmPageInfoByThreadId?.tid_18?.oldestTimestampMs === 1730001000000, 'expected pure older batch oldestTimestampMs=1730001000000');
+  const olderPi = olderPageBatch.collections?.dmPageInfoByThreadId?.tid_18;
+  assert(olderPi?.fromInboxList === false && olderPi?.hasMore === false, 'expected single-thread older batch hasMore=false & fromInboxList=false');
+  assert(olderPi?.startCursor === 'CUR_START_18' && olderPi?.endCursor === 'CUR_END_18', 'expected bidirectional cursors preserved');
+  assert(olderPi?.oldestTimestampMs === 1730001000000, 'expected pure older batch oldestTimestampMs=1730001000000');
 
   dmPageStore.ingestBatch(olderPageBatch, { commitFeed: false, preferPrepend: true });
   const mergedDm18 = dmPageStore.getDmMessages('tid_18').map((m) => m.id);
@@ -1819,8 +1830,101 @@ function runOfflineFixtureTests(tco, errors) {
   assert(dmPageStore.entities.dmThreads?.tid_18?.name === 'Alice', 'pure older batch must preserve existing thread name Alice');
   assert(dmPageStore.entities.dmThreads?.tid_18?.avatarUrl === 'https://example.com/alice.jpg', 'pure older batch must preserve existing avatarUrl');
   const finalDm18Info = dmPageStore.getDmPageInfo('tid_18');
-  assert(finalDm18Info.hasMore === false && finalDm18Info.exhausted === true, 'expected Store dmPageInfo exhausted after final page');
+  assert(finalDm18Info.hasMore === false && finalDm18Info.exhausted === true, 'expected Store dmPageInfo exhausted after final single-thread page');
   assert(finalDm18Info.oldestTimestampMs === 1730001000000, `expected Store oldestTimestampMs=1730001000000, got ${finalDm18Info.oldestTimestampMs}`);
+
+  // 19. DM olderMessagesQuery blacklist & response payload cross-validation
+  casesRun++;
+  const learnSandbox = {
+    console,
+    URL,
+    URLSearchParams,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    RegExp,
+    JSON,
+    Promise,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Error,
+    TypeError,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/messages/t/tid_18/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/messages/t/tid_18/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'node-verify' },
+    document: {
+      querySelector() { return null; },
+      querySelectorAll() { return []; }
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {}
+  };
+  learnSandbox.window = learnSandbox;
+  learnSandbox.self = learnSandbox;
+  learnSandbox.globalThis = learnSandbox;
+  const learnCtx = vm.createContext(learnSandbox);
+  for (const rel of [
+    'app/config.js',
+    'app/schema.js',
+    'app/core/store.js',
+    'app/extractors/dom-utils.js',
+    'app/extractors/relay-parser.js',
+    'app/extractors/dm-adapter.js'
+  ]) {
+    const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+    vm.runInContext(code, learnCtx, { filename: rel });
+  }
+  const learnTco = learnCtx.window.TCO;
+  const learnFn = learnTco.DmAdapter?._learnDmQueryFromMeta;
+  const inspectCacheFn = learnTco.DmAdapter?._inspectPaginationCache;
+  assert(typeof learnFn === 'function' && typeof inspectCacheFn === 'function', 'expected _learnDmQueryFromMeta & _inspectPaginationCache on DmAdapter');
+
+  const msgOnlyPayload = [{
+    data: {
+      thread_messages: {
+        edges: [
+          { node: { __typename: 'SlideMessage', message_id: 'm19_1', timestamp_ms: 1730001000000 } }
+        ]
+      }
+    }
+  }];
+  // Blacklisted name must NEVER be learned even if messages exist
+  learnFn(
+    { friendlyName: 'BarcelonaMessagesThreadListPaginationQuery', docId: '11111', variables: { thread_id: 'tid_18', before: 'C1' }, lsd: 'LSD_1' },
+    msgOnlyPayload
+  );
+  assert(inspectCacheFn().olderMessagesQuery === null, 'blacklisted BarcelonaMessagesThreadListPaginationQuery must not be learned');
+
+  // Payload containing threads_by_folder must NEVER be learned
+  learnFn(
+    { friendlyName: 'BarcelonaMessagesCustomQuery', docId: '22222', variables: { thread_id: 'tid_18', before: 'C1' } },
+    [slideInboxPayload]
+  );
+  assert(inspectCacheFn().olderMessagesQuery === null, 'payload with threads_by_folder must not be learned');
+
+  // Payload without messages structure must NEVER be learned
+  learnFn(
+    { friendlyName: 'BarcelonaMessagesCustomQuery', docId: '33333', variables: { thread_id: 'tid_18', before: 'C1' } },
+    [{ data: { viewer: { id: '123' } } }]
+  );
+  assert(inspectCacheFn().olderMessagesQuery === null, 'payload without messages must not be learned');
+
+  // Valid single-thread older-messages query + message payload SHOULD be learned
+  learnFn(
+    { friendlyName: 'SlideThreadMessagesPaginationQuery', docId: '44444', variables: { thread_id: 'tid_18', before: 'C1' }, lsd: 'LSD_OK' },
+    msgOnlyPayload
+  );
+  const learnedQ = inspectCacheFn().olderMessagesQuery;
+  assert(learnedQ?.friendlyName === 'SlideThreadMessagesPaginationQuery', 'expected valid DM message pagination query to be learned');
+  assert(learnedQ?.docId === '44444' && learnedQ?.threadIdKey === 'thread_id' && learnedQ?.cursorKey === 'before', 'expected extracted threadIdKey & cursorKey');
 
   return casesRun;
 }

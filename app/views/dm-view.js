@@ -29,7 +29,7 @@
       const lbl = rd.dmLoadingOlder || 'Loading older messages…';
       return `<div class="tco-dm-older-bar is-loading"><span class="tco-dm-spinner" aria-hidden="true"></span><span>${TCO.escapeHtml(lbl)}</span></div>`;
     }
-    if (pageInfo && (pageInfo.hasMore === false || pageInfo.exhausted)) {
+    if (pageInfo && pageInfo.hasMore === false) {
       const lbl = rd.dmBeginningOfThread || 'Beginning of conversation';
       return `<div class="tco-dm-older-bar is-beginning"><span class="tco-dm-beginning">${TCO.escapeHtml(lbl)}</span></div>`;
     }
@@ -51,7 +51,7 @@
       if ((dmZeroAddStreakByTid.get(tid) || 0) >= 2) return;
       const pi = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
       if (pi?.loadingOlder || store.dmLoadingOlder) return;
-      if (pi && (pi.hasMore === false || pi.exhausted)) return;
+      if (pi && pi.hasMore === false) return;
       dmLastAutoPullAt = Date.now();
       pullOlderDm(ctx, { trigger: 'auto' });
     };
@@ -199,7 +199,7 @@
     if (!tid) return;
     const curInfo = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
     if (curInfo?.loadingOlder || store.dmLoadingOlder) return;
-    if (curInfo && (curInfo.hasMore === false || curInfo.exhausted)) return;
+    if (curInfo && curInfo.hasMore === false) return;
 
     if (!isAuto) {
       dmZeroAddStreakByTid.set(tid, 0);

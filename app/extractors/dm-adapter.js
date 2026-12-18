@@ -235,10 +235,13 @@
     return task;
   }
 
-  const DM_QUERY_FRIENDLY_RE = /Slide.*Message|THMessaging.*Message|BarcelonaMessages|Direct.*Message|Thread.*Message/i;
+  const DM_QUERY_FRIENDLY_RE = /Slide.*Message|THMessaging.*Message|BarcelonaMessages|Direct.*Message|Thread.*Message|Message.*Pagination|MessageList/i;
+  const DM_QUERY_BLACKLIST_RE = /ThreadList|Inbox|Mailbox|Folder|ThreadsByFolder|Pending|Request|Search/i;
   const DM_THREAD_ID_KEYS = ['thread_id', 'threadId', 'threadID', 'thread_fbid', 'threadFbid', 'slide_thread_id', 'id'];
   const DM_CURSOR_KEYS = ['before', 'after', 'cursor', 'start_cursor', 'end_cursor', 'prev_cursor', 'oldest_cursor'];
   const DM_TS_KEYS = ['before_timestamp_ms', 'max_timestamp_ms', 'reference_timestamp_ms', 'min_timestamp_ms'];
+  const DM_BACKWARD_CURSOR_RE = /^(?:before|start_cursor|prev_cursor|oldest_cursor)$/i;
+  const DM_FORWARD_CURSOR_RE = /^(?:after|end_cursor)$/i;
 
   const dmRelaySessionCache = {
     lsd: '',
@@ -246,6 +249,85 @@
     olderMessagesQuery: null
   };
   const dmOlderInFlight = new Map();
+
+  function getCursorDirection(cursorKey) {
+    const k = String(cursorKey || '').trim();
+    if (DM_BACKWARD_CURSOR_RE.test(k)) return 'backward';
+    if (DM_FORWARD_CURSOR_RE.test(k)) return 'forward';
+    return 'generic';
+  }
+
+  function collectVarKeyNames(vars) {
+    if (!vars || typeof vars !== 'object') return [];
+    const keys = [];
+    for (const k of Object.keys(vars)) {
+      if (k === 'input' && vars.input && typeof vars.input === 'object' && !Array.isArray(vars.input)) {
+        for (const ik of Object.keys(vars.input)) {
+          keys.push(`input.${ik}`);
+        }
+      } else {
+        keys.push(k);
+      }
+    }
+    return keys;
+  }
+
+  function inspectDmResponsePayloads(payloads) {
+    let hasThreadsByFolder = false;
+    let hasMessages = false;
+    const list = Array.isArray(payloads) ? payloads : (payloads ? [payloads] : []);
+    for (const root of list) {
+      if (!root || typeof root !== 'object') continue;
+      const stack = [root];
+      const visited = new WeakSet();
+      let steps = 0;
+      while (stack.length && steps < 4000) {
+        steps++;
+        const cur = stack.pop();
+        if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
+        visited.add(cur);
+        if (Array.isArray(cur)) {
+          for (let i = cur.length - 1; i >= 0; i--) {
+            if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
+          }
+          continue;
+        }
+        if (cur.threads_by_folder || cur.direct_inbox || Array.isArray(cur.inbox?.threads)) {
+          hasThreadsByFolder = true;
+        }
+        if (
+          Array.isArray(cur.messages?.edges) ||
+          Array.isArray(cur.messages?.nodes) ||
+          cur.__typename === 'SlideMessage' ||
+          cur.__typename === 'TH1To1Message'
+        ) {
+          hasMessages = true;
+        } else if (Array.isArray(cur.items) && cur.items.some((it) => it && typeof it === 'object' && (it.item_id || it.message_id || it.timestamp_ms || it.timestamp))) {
+          hasMessages = true;
+        } else if (Array.isArray(cur.edges) && cur.edges.some((e) => {
+          const n = e?.node || e;
+          const mi = n?.as_micg_interface || n;
+          return Boolean(mi && (mi.message_id || mi.item_id || n?.__typename === 'SlideMessage' || mi.__typename === 'TH1To1Message'));
+        })) {
+          hasMessages = true;
+        } else if (Array.isArray(cur.nodes) && cur.nodes.some((n) => {
+          const mi = n?.as_micg_interface || n;
+          return Boolean(mi && (mi.message_id || mi.item_id || n?.__typename === 'SlideMessage' || mi.__typename === 'TH1To1Message'));
+        })) {
+          hasMessages = true;
+        }
+        if (hasThreadsByFolder && hasMessages) break;
+        const vals = Object.values(cur);
+        for (let i = vals.length - 1; i >= 0; i--) {
+          if (vals[i] && typeof vals[i] === 'object' && !visited.has(vals[i])) {
+            stack.push(vals[i]);
+          }
+        }
+      }
+      if (hasThreadsByFolder && hasMessages) break;
+    }
+    return { hasThreadsByFolder, hasMessages };
+  }
 
   function extractDmTokensFromDom() {
     if (dmRelaySessionCache.lsd && dmRelaySessionCache.fbDtsg) return;
@@ -334,8 +416,8 @@
     return vars;
   }
 
-  function learnDmQueryFromMeta(meta) {
-    if (!meta || typeof meta !== 'object') return;
+  function learnDmQueryFromMeta(meta, payloads = null) {
+    if (!meta || typeof meta !== 'object') return false;
     if (typeof meta.lsd === 'string' && meta.lsd.trim()) {
       dmRelaySessionCache.lsd = meta.lsd.trim();
     }
@@ -345,16 +427,37 @@
     const friendlyName = String(meta.friendlyName || '').trim();
     const docId = String(meta.docId || '').trim();
     const vars = meta.variables;
-    if (!friendlyName || !docId || !vars || typeof vars !== 'object') return;
-    if (!DM_QUERY_FRIENDLY_RE.test(friendlyName)) return;
+    const varKeys = collectVarKeyNames(vars);
+    const { hasThreadsByFolder, hasMessages } = inspectDmResponsePayloads(payloads);
+
+    if (
+      TCO.isDevBuild?.() &&
+      friendlyName &&
+      (DM_QUERY_FRIENDLY_RE.test(friendlyName) || DM_QUERY_BLACKLIST_RE.test(friendlyName) || hasThreadsByFolder || hasMessages)
+    ) {
+      console.debug('[TCO-DM-PAGE]', {
+        event: 'seen',
+        friendlyName,
+        docId: docId || null,
+        varKeys,
+        hasThreadsByFolder,
+        hasMessages
+      });
+    }
+
+    if (!friendlyName || !docId || !vars || typeof vars !== 'object') return false;
+    if (DM_QUERY_BLACKLIST_RE.test(friendlyName)) return false;
+    if (hasThreadsByFolder || !hasMessages) return false;
 
     const info = inspectDmQueryVariables(vars);
-    if (!info.threadIdKey) return;
+    if (!info.threadIdKey) return false;
 
     const hasPaginationParam = Boolean(info.cursorKey || info.timestampKey);
+    if (!DM_QUERY_FRIENDLY_RE.test(friendlyName) && !hasPaginationParam) return false;
+
     const prev = dmRelaySessionCache.olderMessagesQuery;
     const prevHasPagination = Boolean(prev && (prev.cursorKey || prev.timestampKey));
-    if (prevHasPagination && !hasPaginationParam) return;
+    if (prevHasPagination && !hasPaginationParam) return false;
 
     try {
       dmRelaySessionCache.olderMessagesQuery = {
@@ -373,7 +476,10 @@
           timestampKey: info.timestampKey || null
         });
       }
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   function parseGraphqlResponseChunks(rawText) {
@@ -394,10 +500,10 @@
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('message', (event) => {
       if (event.source !== window || event.data?.source !== 'tco-net-tap') return;
-      if (event.data.meta) learnDmQueryFromMeta(event.data.meta);
       const payloads = TCO.RelayParser?.parseTapMessagePayloads
         ? TCO.RelayParser.parseTapMessagePayloads(event.data)
         : (event.data.payload ? [event.data.payload] : []);
+      if (event.data.meta) learnDmQueryFromMeta(event.data.meta, payloads);
       for (const payload of payloads) {
         try {
           ingestDmBatch(payload, event.data.meta || null);
@@ -724,11 +830,36 @@
     const tokenReady = Boolean(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg);
     if (!q || !tokenReady || typeof fetch !== 'function') return null;
 
-    const cursor = String(pageInfo?.cursor || '').trim();
+    const dir = getCursorDirection(q.cursorKey);
+    if (dir === 'backward' && pageInfo?.hasPreviousPage === false && pageInfo?.fromInboxList === false && pageInfo?.hasMore === false) {
+      return { ok: true, via: 'exhausted', addedCount: 0, hasMore: false };
+    }
+    if (dir === 'forward' && pageInfo?.hasNextPage === false && pageInfo?.fromInboxList === false && pageInfo?.hasMore === false) {
+      return { ok: true, via: 'exhausted', addedCount: 0, hasMore: false };
+    }
+
+    const cursor = dir === 'backward'
+      ? String(pageInfo?.startCursor || pageInfo?.cursor || '').trim()
+      : (dir === 'forward'
+        ? String(pageInfo?.endCursor || pageInfo?.cursor || '').trim()
+        : String(pageInfo?.startCursor || pageInfo?.endCursor || pageInfo?.cursor || '').trim());
     const oldestTs = Number(pageInfo?.oldestTimestampMs || 0);
     const canUseCursor = Boolean(q.cursorKey && cursor);
     const canUseTs = Boolean(q.timestampKey && oldestTs > 0);
     if (!canUseCursor && !canUseTs) return null;
+
+    const clearMismatchedQuery = (reason, extra = {}) => {
+      dmRelaySessionCache.olderMessagesQuery = null;
+      if (TCO.isDevBuild?.()) {
+        console.debug('[TCO-DM-PAGE]', {
+          event: 'graphql-mismatch-fallback',
+          reason,
+          friendlyName: q.friendlyName,
+          docId: q.docId,
+          ...extra
+        });
+      }
+    };
 
     const vars = cloneVarsWithDmParams(q, tid, canUseCursor ? cursor : '', canUseTs ? oldestTs : 0);
     const body = new URLSearchParams();
@@ -757,14 +888,28 @@
     if (resp?.status === 401 || resp?.status === 403 || /\/login(?:\/|\?|$)/i.test(finalUrl)) {
       return { ok: false, via: 'graphql', addedCount: 0, reason: 'session_expired' };
     }
-    if (!resp || !resp.ok) return null;
+    if (!resp || !resp.ok) {
+      clearMismatchedQuery('http_error', { status: resp?.status || 0 });
+      return null;
+    }
 
     const rawText = await resp.text();
     const chunks = parseGraphqlResponseChunks(rawText);
-    if (!chunks.length) return null;
+    if (!chunks.length) {
+      clearMismatchedQuery('empty_chunks');
+      return null;
+    }
 
-    let hasUsablePayload = false;
-    let hasFatalError = false;
+    const hasGraphqlError = chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0);
+    const { hasThreadsByFolder, hasMessages } = inspectDmResponsePayloads(chunks);
+    if (hasThreadsByFolder || (!hasMessages && hasGraphqlError) || !hasMessages) {
+      clearMismatchedQuery(hasGraphqlError ? 'graphql_errors' : (hasThreadsByFolder ? 'inbox_payload' : 'no_message_connection'), {
+        hasThreadsByFolder,
+        hasMessages
+      });
+      return null;
+    }
+
     const reqMeta = {
       friendlyName: q.friendlyName,
       docId: q.docId,
@@ -774,29 +919,39 @@
     const beforeCount = (store?.getDmMessages?.(tid) || []).length;
     if (store) store.dmOlderWindowUntil = Date.now() + 4500;
 
+    let gotThreadOutput = false;
     for (const chunk of chunks) {
       if (!chunk || typeof chunk !== 'object') continue;
-      if (chunk.errors?.length && !chunk.data) {
-        hasFatalError = true;
-        continue;
-      }
+      if (chunk.errors?.length && !chunk.data) continue;
       const res = ingestDmBatch(chunk, reqMeta, null, {
         targetThreadId: tid,
         source: 'dm-graphql-older',
         preferPrepend: true
       });
-      if (res && (res.messagesCount > 0 || res.pageInfoCount > 0 || chunk.data)) {
-        hasUsablePayload = true;
+      const hasTidMsgs = Boolean(res?.batch?.collections?.dmMessageIdsByThreadId?.[tid]);
+      const hasTidPageInfo = Boolean(res?.batch?.collections?.dmPageInfoByThreadId?.[tid]);
+      if (hasTidMsgs || hasTidPageInfo) {
+        gotThreadOutput = true;
       }
     }
 
-    if (!hasUsablePayload || (hasFatalError && !hasUsablePayload)) {
+    if (!gotThreadOutput) {
+      clearMismatchedQuery('no_thread_output');
       return null;
     }
 
     const afterCount = (store?.getDmMessages?.(tid) || []).length;
     const addedCount = Math.max(0, afterCount - beforeCount);
-    const nextPi = store?.getDmPageInfo?.(tid);
+    let nextPi = store?.getDmPageInfo?.(tid);
+    if (nextPi && nextPi.fromInboxList === false) {
+      if (dir === 'backward' && nextPi.hasPreviousPage === false && nextPi.hasMore !== false) {
+        store?.commitDmPageInfo?.(tid, { hasMore: false, exhausted: true, fromInboxList: false });
+        nextPi = store?.getDmPageInfo?.(tid);
+      } else if (dir === 'forward' && nextPi.hasNextPage === false && nextPi.hasPreviousPage !== true && nextPi.hasMore !== false) {
+        store?.commitDmPageInfo?.(tid, { hasMore: false, exhausted: true, fromInboxList: false });
+        nextPi = store?.getDmPageInfo?.(tid);
+      }
+    }
     if (TCO.isDevBuild?.()) {
       console.debug('[TCO-DM-PAGE]', {
         event: 'load',
@@ -911,7 +1066,7 @@
     }
 
     const pi = store?.getDmPageInfo?.(tid);
-    if (pi && (pi.hasMore === false || pi.exhausted)) {
+    if (pi && pi.hasMore === false) {
       return { ok: true, via: 'exhausted', addedCount: 0, hasMore: false };
     }
 
@@ -1313,6 +1468,14 @@
     unsendDm,
     startDmPolling,
     stopDmPolling,
-    pokeDmPolling
+    pokeDmPolling,
+    _learnDmQueryFromMeta: learnDmQueryFromMeta,
+    _inspectPaginationCache: () => ({
+      lsd: dmRelaySessionCache.lsd,
+      fbDtsg: dmRelaySessionCache.fbDtsg,
+      olderMessagesQuery: dmRelaySessionCache.olderMessagesQuery
+        ? { ...dmRelaySessionCache.olderMessagesQuery }
+        : null
+    })
   };
 })();
