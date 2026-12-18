@@ -2370,6 +2370,68 @@ function runOfflineFixtureTests(tco, errors) {
     `24b MP4 fallback failed: ${JSON.stringify(m24Mp4)}`
   );
 
+  // 25. Slide DM inner content.placeholder (THTextPostAppLinkXMA + MessageDefaultXMAPlaceholder)
+  casesRun++;
+  const phPayload = {
+    data: {
+      thread_messages: {
+        edges: [
+          {
+            node: {
+              __typename: 'SlideMessage',
+              message_id: 'm25_full',
+              timestamp_ms: 1730001000000,
+              content: {
+                __typename: 'THTextPostAppLinkXMA',
+                text_body: '',
+                threads_post_json: null,
+                xma: { __typename: 'MessagePlaceholderXMALayout' },
+                placeholder: {
+                  __typename: 'MessageDefaultXMAPlaceholder',
+                  title: 'Unable to reply',
+                  description: 'This post is unavailable.'
+                }
+              }
+            }
+          },
+          {
+            node: {
+              __typename: 'SlideMessage',
+              message_id: 'm25_empty',
+              timestamp_ms: 1730002000000,
+              content: {
+                __typename: 'THTextPostAppLinkXMA',
+                text_body: '',
+                threads_post_json: null,
+                xma: { __typename: 'MessagePlaceholderXMALayout' },
+                placeholder: {
+                  __typename: 'MessageDefaultXMAPlaceholder',
+                  title: '',
+                  description: ''
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  };
+  const phBatch = tco.RelayParser.normalizeDmPayload(
+    phPayload,
+    { friendlyName: 'BarcelonaMessageListPaginationQuery', variables: { id: 'tid_25', after: 'C_25' } },
+    { targetThreadId: 'tid_25' }
+  );
+  const m25Full = phBatch.entities.dmMessages?.m25_full;
+  const m25Empty = phBatch.entities.dmMessages?.m25_empty;
+  assert(
+    m25Full?.text === 'Unable to reply\nThis post is unavailable.',
+    `25a expected placeholder title+description, got ${JSON.stringify(m25Full?.text)}`
+  );
+  assert(
+    m25Empty?.text === '[Message unavailable]',
+    `25b expected [Message unavailable] fallback, got ${JSON.stringify(m25Empty?.text)}`
+  );
+
   return casesRun;
 }
 

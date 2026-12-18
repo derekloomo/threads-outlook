@@ -999,6 +999,18 @@
     return out;
   }
 
+  function extractDmPlaceholderText(ph) {
+    if (typeof ph === 'string') return ph.trim();
+    if (!ph || typeof ph !== 'object') return '';
+    const p = (ph.as_micg_interface && typeof ph.as_micg_interface === 'object') ? ph.as_micg_interface : ph;
+    const primary = String(p.title || p.message || p.text || '').trim();
+    const secondary = String(p.description || p.subtitle || '').trim();
+    if (primary && secondary && primary !== secondary) {
+      return `${primary}\n${secondary}`;
+    }
+    return primary || secondary;
+  }
+
   function extractSlideMessageContent(mi, rawMsg) {
     const origin = getBaseOrigin();
     const rawContent = mi?.content !== undefined ? mi.content : rawMsg?.content;
@@ -1234,6 +1246,33 @@
           text: post?.caption?.text || x?.caption_body_text || x?.title_text || x?.subtitle_text || x?.preview_text || x?.header_title_text || '',
           thumb: post?.image_versions2?.candidates?.[0]?.url || x?.preview_media?.image_uri || x?.preview_url || x?.image_uri || x?.header_icon?.uri || x?.header_icon_url || ''
         }));
+      }
+    }
+
+    if (!text && !media.length && !sharedPosts.length) {
+      const phCandidates = [];
+      for (const cObj of contentObjs) {
+        if (cObj.placeholder !== undefined) phCandidates.push(cObj.placeholder);
+      }
+      if (mi?.placeholder !== undefined) phCandidates.push(mi.placeholder);
+      if (rawMsg?.placeholder !== undefined) phCandidates.push(rawMsg.placeholder);
+
+      for (const ph of phCandidates) {
+        const phText = extractDmPlaceholderText(ph);
+        if (phText) {
+          text = phText;
+          break;
+        }
+      }
+      if (!text) {
+        const hasPhObj = phCandidates.some((ph) => Boolean(ph && typeof ph === 'object'));
+        const hasPhLayout = contentObjs.some((cObj) =>
+          cObj?.xma?.__typename === 'MessagePlaceholderXMALayout' ||
+          cObj?.xma?.as_micg_interface?.__typename === 'MessagePlaceholderXMALayout'
+        );
+        if (hasPhObj || hasPhLayout) {
+          text = '[Message unavailable]';
+        }
       }
     }
 
@@ -1538,12 +1577,7 @@
       }
       if (!text && !media.length && !sharedPosts.length) {
         const ph = mi.placeholder || m.placeholder || null;
-        const phText = String(
-          (typeof ph === 'string' ? ph : '') ||
-          ph?.message ||
-          ph?.text ||
-          ph?.title ||
-          ph?.subtitle ||
+        const phText = extractDmPlaceholderText(ph) || String(
           mi.action_log?.description ||
           m.action_log?.description ||
           ''
