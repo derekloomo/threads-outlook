@@ -1257,43 +1257,73 @@
       rawPayload?.data?.threads_by_folder ||
       rawPayload?.threads_by_folder
     );
-    const isForwardQuery = (() => {
-      const vars = meta?.variables;
-      if (!vars || typeof vars !== 'object') return false;
-      const scopes = [vars];
-      if (vars.input && typeof vars.input === 'object' && !Array.isArray(vars.input)) {
-        scopes.push(vars.input);
+    const BACKWARD_VAR_KEYS = new Set([
+      'before',
+      'start_cursor',
+      'prev_cursor',
+      'oldest_cursor',
+      'messages_before',
+      'before_timestamp_ms',
+      'max_timestamp_ms',
+      'reference_timestamp_ms',
+      'min_timestamp_ms',
+      'before_time_ms'
+    ]);
+    const FORWARD_VAR_KEYS = new Set(['after', 'end_cursor', 'messages_after']);
+    const hasNonEmptyVarValue = (val) => val !== undefined && val !== null && String(val).trim() !== '';
+
+    const paginationDir = (() => {
+      if (opts.pageDirection === 'backward' || opts.pageDirection === 'forward') {
+        return opts.pageDirection;
       }
-      let hasForward = false;
+      const vars = meta?.variables;
+      if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return '';
       let hasBackward = false;
-      for (const s of scopes) {
-        if (Object.prototype.hasOwnProperty.call(s, 'after') || Object.prototype.hasOwnProperty.call(s, 'end_cursor')) {
-          hasForward = true;
-        }
-        for (const bk of ['before', 'start_cursor', 'prev_cursor', 'oldest_cursor', 'before_timestamp_ms', 'max_timestamp_ms']) {
-          if (Object.prototype.hasOwnProperty.call(s, bk)) {
+      let hasForward = false;
+      const queue = [{ obj: vars, depth: 0 }];
+      const seenVars = new WeakSet();
+      while (queue.length) {
+        const { obj, depth } = queue.shift();
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj) || seenVars.has(obj)) continue;
+        seenVars.add(obj);
+        for (const [k, v] of Object.entries(obj)) {
+          if (BACKWARD_VAR_KEYS.has(k) && hasNonEmptyVarValue(v)) {
             hasBackward = true;
+          } else if (FORWARD_VAR_KEYS.has(k) && hasNonEmptyVarValue(v)) {
+            hasForward = true;
+          } else if (depth < 3 && v && typeof v === 'object' && !Array.isArray(v)) {
+            queue.push({ obj: v, depth: depth + 1 });
           }
         }
       }
-      return hasForward && !hasBackward;
+      if (hasBackward) return 'backward';
+      if (hasForward) return 'forward';
+      return '';
     })();
     let steps = 0;
     const MAX_NODES = 20000;
 
     const extractThreadIdFromMeta = (m) => {
       const vars = m?.variables;
-      if (!vars || typeof vars !== 'object') return '';
+      if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return '';
       const keys = ['thread_id', 'threadId', 'threadID', 'thread_fbid', 'threadFbid', 'slide_thread_id', 'id'];
-      const scopes = [vars];
-      if (vars.input && typeof vars.input === 'object' && !Array.isArray(vars.input)) {
-        scopes.push(vars.input);
-      }
-      for (const scope of scopes) {
+      const queue = [{ obj: vars, depth: 0 }];
+      const seenVars = new WeakSet();
+      while (queue.length) {
+        const { obj, depth } = queue.shift();
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj) || seenVars.has(obj)) continue;
+        seenVars.add(obj);
         for (const k of keys) {
-          const val = scope[k];
+          const val = obj[k];
           if (val !== undefined && val !== null && String(val).trim()) {
             return String(val).trim();
+          }
+        }
+        if (depth < 3) {
+          for (const v of Object.values(obj)) {
+            if (v && typeof v === 'object' && !Array.isArray(v)) {
+              queue.push({ obj: v, depth: depth + 1 });
+            }
           }
         }
       }
@@ -1338,22 +1368,29 @@
       }
 
       const hasNextPage = typeof pageInfo?.has_next_page === 'boolean' ? pageInfo.has_next_page : undefined;
+      const hasExplicitLegacyEnd = rawNode?.has_older === false || msgContainer?.has_older === false;
 
-      // Never mark exhausted from an inbox list preview snapshot.
+      // Never mark exhausted from an inbox list preview snapshot, and never coerce single-side initial false into exhausted.
       let hasMore;
       if (!fromInboxList) {
-        if (isForwardQuery) {
-          if (hasNextPage === false && hasPreviousPage !== true) {
+        if (paginationDir === 'backward') {
+          if (typeof hasPreviousPage === 'boolean') {
+            hasMore = hasPreviousPage;
+          } else if (hasNextPage === false) {
             hasMore = false;
-          } else if (hasNextPage === true) {
-            hasMore = true;
           }
-        } else if (typeof hasPreviousPage === 'boolean') {
-          hasMore = hasPreviousPage;
-        } else if (hasNextPage === false) {
-          hasMore = false;
-        } else if (hasNextPage === true) {
-          hasMore = true;
+        } else if (paginationDir === 'forward') {
+          if (typeof hasNextPage === 'boolean') {
+            hasMore = hasNextPage;
+          } else if (hasPreviousPage === false) {
+            hasMore = false;
+          }
+        } else {
+          if (hasPreviousPage === true || hasNextPage === true) {
+            hasMore = true;
+          } else if ((hasPreviousPage === false && hasNextPage === false) || hasExplicitLegacyEnd) {
+            hasMore = false;
+          }
         }
       }
 

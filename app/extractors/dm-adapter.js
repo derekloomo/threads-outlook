@@ -42,6 +42,22 @@
     const msgIdsByThread = batch.collections?.dmMessageIdsByThreadId || {};
     const messagesCount = Object.values(msgIdsByThread).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0);
     const pageInfoCount = Object.keys(batch.collections?.dmPageInfoByThreadId || {}).length;
+    if (TCO.isDevBuild?.() && pageInfoCount > 0) {
+      for (const [tid, pi] of Object.entries(batch.collections?.dmPageInfoByThreadId || {})) {
+        if (!tid || !pi) continue;
+        console.debug('[TCO-DM-PAGE]', {
+          event: 'page_info',
+          friendlyName: meta?.friendlyName || meta?.source || null,
+          tid,
+          hasPreviousPage: pi.hasPreviousPage,
+          hasNextPage: pi.hasNextPage,
+          hasStartCursor: Boolean(pi.startCursor),
+          hasEndCursor: Boolean(pi.endCursor),
+          fromInboxList: pi.fromInboxList,
+          hasMore: pi.hasMore
+        });
+      }
+    }
     if (threadsCount > 0 || messagesCount > 0 || pageInfoCount > 0) {
       TCO.Store?.ingestBatch?.(batch, {
         commitFeed: false,
@@ -238,10 +254,29 @@
   const DM_QUERY_FRIENDLY_RE = /Slide.*Message|THMessaging.*Message|BarcelonaMessages|Direct.*Message|Thread.*Message|Message.*Pagination|MessageList/i;
   const DM_QUERY_BLACKLIST_RE = /ThreadList|Inbox|Mailbox|Folder|ThreadsByFolder|Pending|Request|Search/i;
   const DM_THREAD_ID_KEYS = ['thread_id', 'threadId', 'threadID', 'thread_fbid', 'threadFbid', 'slide_thread_id', 'id'];
-  const DM_CURSOR_KEYS = ['before', 'after', 'cursor', 'start_cursor', 'end_cursor', 'prev_cursor', 'oldest_cursor'];
-  const DM_TS_KEYS = ['before_timestamp_ms', 'max_timestamp_ms', 'reference_timestamp_ms', 'min_timestamp_ms'];
-  const DM_BACKWARD_CURSOR_RE = /^(?:before|start_cursor|prev_cursor|oldest_cursor)$/i;
-  const DM_FORWARD_CURSOR_RE = /^(?:after|end_cursor)$/i;
+  const DM_CURSOR_KEYS = [
+    'before',
+    'after',
+    'cursor',
+    'start_cursor',
+    'end_cursor',
+    'prev_cursor',
+    'oldest_cursor',
+    'messages_before',
+    'messages_after',
+    'pagination_cursor'
+  ];
+  const DM_TS_KEYS = [
+    'before_timestamp_ms',
+    'max_timestamp_ms',
+    'reference_timestamp_ms',
+    'min_timestamp_ms',
+    'timestamp_ms',
+    'before_time_ms',
+    'watermark_timestamp_ms'
+  ];
+  const DM_BACKWARD_CURSOR_RE = /^(?:before|start_cursor|prev_cursor|oldest_cursor|messages_before)$/i;
+  const DM_FORWARD_CURSOR_RE = /^(?:after|end_cursor|messages_after)$/i;
 
   const dmRelaySessionCache = {
     lsd: '',
@@ -257,18 +292,23 @@
     return 'generic';
   }
 
-  function collectVarKeyNames(vars) {
-    if (!vars || typeof vars !== 'object') return [];
+  function collectVarKeyNames(vars, maxDepth = 3) {
+    if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return [];
     const keys = [];
-    for (const k of Object.keys(vars)) {
-      if (k === 'input' && vars.input && typeof vars.input === 'object' && !Array.isArray(vars.input)) {
-        for (const ik of Object.keys(vars.input)) {
-          keys.push(`input.${ik}`);
+    const seen = new WeakSet();
+    const walk = (obj, prefix, depth) => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj) || seen.has(obj)) return;
+      seen.add(obj);
+      for (const [k, v] of Object.entries(obj)) {
+        const path = prefix ? `${prefix}.${k}` : k;
+        if (depth < maxDepth && v && typeof v === 'object' && !Array.isArray(v)) {
+          walk(v, path, depth + 1);
+        } else {
+          keys.push(path);
         }
-      } else {
-        keys.push(k);
       }
-    }
+    };
+    walk(vars, '', 0);
     return keys;
   }
 
@@ -361,17 +401,24 @@
     } catch (_) {}
   }
 
-  function findVarKey(vars, candidates) {
-    if (!vars || typeof vars !== 'object') return null;
-    for (const k of candidates) {
-      if (Object.prototype.hasOwnProperty.call(vars, k)) {
-        return { key: k, inInput: false };
-      }
-    }
-    if (vars.input && typeof vars.input === 'object' && !Array.isArray(vars.input)) {
+  function findVarKey(vars, candidates, maxDepth = 3) {
+    if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return null;
+    const queue = [{ obj: vars, pathPrefix: [], depth: 0 }];
+    const seen = new WeakSet();
+    while (queue.length) {
+      const { obj, pathPrefix, depth } = queue.shift();
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj) || seen.has(obj)) continue;
+      seen.add(obj);
       for (const k of candidates) {
-        if (Object.prototype.hasOwnProperty.call(vars.input, k)) {
-          return { key: k, inInput: true };
+        if (Object.prototype.hasOwnProperty.call(obj, k)) {
+          return { key: k, path: [...pathPrefix, k] };
+        }
+      }
+      if (depth < maxDepth) {
+        for (const [k, v] of Object.entries(obj)) {
+          if (v && typeof v === 'object' && !Array.isArray(v)) {
+            queue.push({ obj: v, pathPrefix: [...pathPrefix, k], depth: depth + 1 });
+          }
         }
       }
     }
@@ -384,34 +431,42 @@
     const tsHit = findVarKey(vars, DM_TS_KEYS);
     return {
       threadIdKey: tidHit?.key || '',
-      threadIdInInput: Boolean(tidHit?.inInput),
+      threadIdPath: tidHit?.path || null,
       cursorKey: curHit?.key || '',
-      cursorInInput: Boolean(curHit?.inInput),
+      cursorPath: curHit?.path || null,
       timestampKey: tsHit?.key || '',
-      timestampInInput: Boolean(tsHit?.inInput)
+      timestampPath: tsHit?.path || null
     };
   }
 
   function cloneVarsWithDmParams(template, tid, cursor, oldestTs) {
     const vars = JSON.parse(JSON.stringify(template.variables || {}));
-    const applyVal = (key, inInput, value) => {
-      if (!key) return;
-      const target = (inInput && vars.input && typeof vars.input === 'object') ? vars.input : vars;
-      const orig = target[key];
+    const applyVal = (pathArr, fallbackKey, value) => {
+      const path = Array.isArray(pathArr) && pathArr.length ? pathArr : (fallbackKey ? [fallbackKey] : null);
+      if (!path || !path.length) return;
+      let target = vars;
+      for (let i = 0; i < path.length - 1; i++) {
+        const seg = path[i];
+        if (!target || typeof target !== 'object') return;
+        target = target[seg];
+      }
+      const leaf = path[path.length - 1];
+      if (!target || typeof target !== 'object') return;
+      const orig = target[leaf];
       if (typeof orig === 'number' && typeof value === 'number') {
-        target[key] = value;
+        target[leaf] = value;
       } else if (typeof orig === 'number' && /^\d+$/.test(String(value))) {
-        target[key] = Number(value);
+        target[leaf] = Number(value);
       } else {
-        target[key] = value;
+        target[leaf] = value;
       }
     };
-    applyVal(template.threadIdKey, template.threadIdInInput, tid);
+    applyVal(template.threadIdPath, template.threadIdKey, tid);
     if (template.cursorKey && cursor) {
-      applyVal(template.cursorKey, template.cursorInInput, cursor);
+      applyVal(template.cursorPath, template.cursorKey, cursor);
     }
     if (template.timestampKey && oldestTs > 0) {
-      applyVal(template.timestampKey, template.timestampInInput, oldestTs);
+      applyVal(template.timestampPath, template.timestampKey, oldestTs);
     }
     return vars;
   }
@@ -450,14 +505,7 @@
     if (hasThreadsByFolder || !hasMessages) return false;
 
     const info = inspectDmQueryVariables(vars);
-    if (!info.threadIdKey) return false;
-
-    const hasPaginationParam = Boolean(info.cursorKey || info.timestampKey);
-    if (!DM_QUERY_FRIENDLY_RE.test(friendlyName) && !hasPaginationParam) return false;
-
-    const prev = dmRelaySessionCache.olderMessagesQuery;
-    const prevHasPagination = Boolean(prev && (prev.cursorKey || prev.timestampKey));
-    if (prevHasPagination && !hasPaginationParam) return false;
+    if (!info.threadIdKey || !(info.cursorKey || info.timestampKey)) return false;
 
     try {
       dmRelaySessionCache.olderMessagesQuery = {
@@ -919,6 +967,9 @@
     const beforeCount = (store?.getDmMessages?.(tid) || []).length;
     if (store) store.dmOlderWindowUntil = Date.now() + 4500;
 
+    const pageDirection = (dir === 'backward' || dir === 'forward')
+      ? dir
+      : ((!canUseCursor && canUseTs) ? 'backward' : '');
     let gotThreadOutput = false;
     for (const chunk of chunks) {
       if (!chunk || typeof chunk !== 'object') continue;
@@ -926,7 +977,8 @@
       const res = ingestDmBatch(chunk, reqMeta, null, {
         targetThreadId: tid,
         source: 'dm-graphql-older',
-        preferPrepend: true
+        preferPrepend: true,
+        pageDirection
       });
       const hasTidMsgs = Boolean(res?.batch?.collections?.dmMessageIdsByThreadId?.[tid]);
       const hasTidPageInfo = Boolean(res?.batch?.collections?.dmPageInfoByThreadId?.[tid]);
@@ -942,16 +994,7 @@
 
     const afterCount = (store?.getDmMessages?.(tid) || []).length;
     const addedCount = Math.max(0, afterCount - beforeCount);
-    let nextPi = store?.getDmPageInfo?.(tid);
-    if (nextPi && nextPi.fromInboxList === false) {
-      if (dir === 'backward' && nextPi.hasPreviousPage === false && nextPi.hasMore !== false) {
-        store?.commitDmPageInfo?.(tid, { hasMore: false, exhausted: true, fromInboxList: false });
-        nextPi = store?.getDmPageInfo?.(tid);
-      } else if (dir === 'forward' && nextPi.hasNextPage === false && nextPi.hasPreviousPage !== true && nextPi.hasMore !== false) {
-        store?.commitDmPageInfo?.(tid, { hasMore: false, exhausted: true, fromInboxList: false });
-        nextPi = store?.getDmPageInfo?.(tid);
-      }
-    }
+    const nextPi = store?.getDmPageInfo?.(tid);
     if (TCO.isDevBuild?.()) {
       console.debug('[TCO-DM-PAGE]', {
         event: 'load',
@@ -996,10 +1039,13 @@
         colRev = st.flexDirection === 'column-reverse' || childSt?.flexDirection === 'column-reverse';
       } catch (_) {}
 
+      const scrollable = Math.max(0, (el.scrollHeight || 0) - (el.clientHeight || 0));
+      const awayDist = Math.min(360, Math.max(160, Math.floor(scrollable * 0.5)));
+
       if (colRev) {
-        el.scrollTop = toEdge ? -el.scrollHeight : Math.min(0, -el.scrollHeight + 48);
+        el.scrollTop = toEdge ? -el.scrollHeight : Math.min(0, -scrollable + awayDist);
       } else {
-        el.scrollTop = toEdge ? 0 : Math.min(48, el.scrollHeight);
+        el.scrollTop = toEdge ? 0 : Math.min(awayDist, scrollable);
       }
       el.dispatchEvent(new Event('scroll', { bubbles: true }));
       if (toEdge && typeof WheelEvent === 'function') {
@@ -1018,8 +1064,8 @@
         try { spinner.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch (_) {}
       }
     };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(triggerOlder);
-    else triggerOlder();
+    await waitMs(90);
+    triggerOlder();
     setTimeout(triggerOlder, 240);
 
     const pollDeadline = Date.now() + 2000;

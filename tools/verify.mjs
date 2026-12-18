@@ -1926,6 +1926,89 @@ function runOfflineFixtureTests(tco, errors) {
   assert(learnedQ?.friendlyName === 'SlideThreadMessagesPaginationQuery', 'expected valid DM message pagination query to be learned');
   assert(learnedQ?.docId === '44444' && learnedQ?.threadIdKey === 'thread_id' && learnedQ?.cursorKey === 'before', 'expected extracted threadIdKey & cursorKey');
 
+  // 20. Initial-load hasMore inference (BarcelonaMessageListContainerQuery), 3-level nested vars & Store merge guard
+  casesRun++;
+  const makePageInfoResp = (pageInfo) => ({
+    data: {
+      thread_messages: {
+        page_info: pageInfo,
+        edges: [
+          { node: { __typename: 'SlideMessage', message_id: 'm20_1', timestamp_ms: 1730001000000 } }
+        ]
+      }
+    }
+  });
+
+  // 20a: Initial query (no cursor in variables) with has_previous_page=false & has_next_page=true -> hasMore MUST be true (and NOT learned!)
+  const b20a = tco.RelayParser.normalizeDmPayload(
+    makePageInfoResp({ has_previous_page: false, has_next_page: true, end_cursor: 'c1' }),
+    { friendlyName: 'BarcelonaMessageListContainerQuery', docId: '66666', variables: { thread_id: 'tid_20' } },
+    { targetThreadId: 'tid_20' }
+  );
+  assert(
+    b20a.collections?.dmPageInfoByThreadId?.tid_20?.hasMore === true,
+    `20a expected hasMore=true, got ${b20a.collections?.dmPageInfoByThreadId?.tid_20?.hasMore}`
+  );
+  const learnedNoCursor = learnFn(
+    { friendlyName: 'BarcelonaMessageListContainerQuery', docId: '66666', variables: { thread_id: 'tid_20' } },
+    msgOnlyPayload
+  );
+  assert(learnedNoCursor === false, '20a query without cursorKey or timestampKey must NOT be learned');
+
+  // 20b: Initial query with only has_previous_page=false (no has_next_page) -> hasMore MUST be undefined
+  const b20b = tco.RelayParser.normalizeDmPayload(
+    makePageInfoResp({ has_previous_page: false, start_cursor: 's1' }),
+    { friendlyName: 'BarcelonaMessageListContainerQuery', docId: '66667', variables: { thread_id: 'tid_20' } },
+    { targetThreadId: 'tid_20' }
+  );
+  assert(
+    b20b.collections?.dmPageInfoByThreadId?.tid_20?.hasMore === undefined,
+    `20b expected hasMore=undefined, got ${b20b.collections?.dmPageInfoByThreadId?.tid_20?.hasMore}`
+  );
+
+  // 20c: Initial query with both has_previous_page=false & has_next_page=false -> hasMore === false
+  const b20c = tco.RelayParser.normalizeDmPayload(
+    makePageInfoResp({ has_previous_page: false, has_next_page: false }),
+    { friendlyName: 'BarcelonaMessageListContainerQuery', docId: '66668', variables: { thread_id: 'tid_20' } },
+    { targetThreadId: 'tid_20' }
+  );
+  assert(
+    b20c.collections?.dmPageInfoByThreadId?.tid_20?.hasMore === false,
+    `20c expected hasMore=false, got ${b20c.collections?.dmPageInfoByThreadId?.tid_20?.hasMore}`
+  );
+
+  // 20d: 3-level nested variable learning + backward direction exhaustion
+  const nestedVars = { input: { pagination: { thread_id: 'tid_20', messages_before: 'C_NEST_1' } } };
+  const learnedNested = learnFn(
+    { friendlyName: 'SlideNestedMessagesQuery', docId: '77777', variables: nestedVars },
+    msgOnlyPayload
+  );
+  assert(learnedNested === true, '20d expected 3-level nested query to be learned');
+  const nestedQ = inspectCacheFn().olderMessagesQuery;
+  assert(
+    JSON.stringify(nestedQ?.threadIdPath) === '["input","pagination","thread_id"]' &&
+    JSON.stringify(nestedQ?.cursorPath) === '["input","pagination","messages_before"]',
+    `20d expected 3-level paths, got tid=${JSON.stringify(nestedQ?.threadIdPath)} cur=${JSON.stringify(nestedQ?.cursorPath)}`
+  );
+  const b20d = tco.RelayParser.normalizeDmPayload(
+    makePageInfoResp({ has_previous_page: false, has_next_page: true }),
+    { friendlyName: 'SlideNestedMessagesQuery', docId: '77777', variables: nestedVars },
+    { targetThreadId: 'tid_20' }
+  );
+  assert(
+    b20d.collections?.dmPageInfoByThreadId?.tid_20?.hasMore === false,
+    `20d backward query with has_previous_page=false must resolve hasMore=false, got ${b20d.collections?.dmPageInfoByThreadId?.tid_20?.hasMore}`
+  );
+
+  // 20e: Store merge guard: undefined hasMore must not overwrite false, true resets exhausted=false
+  const guardStore = new tco.Store(tco.DEFAULT_CONFIG);
+  guardStore.commitDmPageInfo('tid_20', { hasMore: false, cursor: 'C1', fromInboxList: false });
+  assert(guardStore.getDmPageInfo('tid_20').hasMore === false && guardStore.getDmPageInfo('tid_20').exhausted === true, '20e setup false');
+  guardStore.commitDmPageInfo('tid_20', { hasMore: undefined, cursor: 'C2' });
+  assert(guardStore.getDmPageInfo('tid_20').hasMore === false && guardStore.getDmPageInfo('tid_20').cursor === 'C2', '20e undefined hasMore must preserve false');
+  guardStore.commitDmPageInfo('tid_20', { hasMore: true, fromInboxList: false });
+  assert(guardStore.getDmPageInfo('tid_20').hasMore === true && guardStore.getDmPageInfo('tid_20').exhausted === false, '20e true hasMore must reset exhausted=false');
+
   return casesRun;
 }
 
