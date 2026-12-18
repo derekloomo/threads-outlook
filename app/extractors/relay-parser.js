@@ -923,7 +923,7 @@
     'caption',
     'title_text'
   ]);
-  const DM_SKIP_TEXT_SUBTREES = new Set(['xma', 'xma_attachment', 'shared_post']);
+  const DM_SKIP_TEXT_SUBTREES = new Set(['xma', 'xma_attachment', 'shared_post', 'placeholder']);
   const DM_HTTP_URL_RE = /^https?:\/\/\S+$/i;
 
   function collectSlideContentObjects(rawContent) {
@@ -999,22 +999,15 @@
     return out;
   }
 
-  function extractDmPlaceholderText(ph) {
-    if (typeof ph === 'string') return ph.trim();
-    if (!ph || typeof ph !== 'object') return '';
-    const p = (ph.as_micg_interface && typeof ph.as_micg_interface === 'object') ? ph.as_micg_interface : ph;
-    const primary = String(p.title || p.message || p.text || '').trim();
-    const secondary = String(p.description || p.subtitle || '').trim();
-    if (primary && secondary && primary !== secondary) {
-      return `${primary}\n${secondary}`;
-    }
-    return primary || secondary;
+  function isNonNullPlaceholder(ph) {
+    return ph !== null && ph !== undefined && ph !== '' && ph !== false;
   }
 
   function extractSlideMessageContent(mi, rawMsg) {
     const origin = getBaseOrigin();
     const rawContent = mi?.content !== undefined ? mi.content : rawMsg?.content;
     const contentObjs = collectSlideContentObjects(rawContent);
+    let isUnavailable = false;
 
     let text = '';
     if (typeof rawContent === 'string') {
@@ -1059,7 +1052,7 @@
       }
     }
     if (!text) {
-      const msgCandidates = [mi?.text_body, mi?.text, mi?.snippet, mi?.body, extractDmItemText(mi)];
+      const msgCandidates = [mi?.text_body, mi?.text, mi?.snippet, mi?.body, mi?.message, mi?.action_log?.description, mi?.link?.text];
       for (const c of msgCandidates) {
         if (typeof c === 'string' && c.trim()) {
           text = c.trim();
@@ -1250,29 +1243,20 @@
     }
 
     if (!text && !media.length && !sharedPosts.length) {
-      const phCandidates = [];
-      for (const cObj of contentObjs) {
-        if (cObj.placeholder !== undefined) phCandidates.push(cObj.placeholder);
-      }
-      if (mi?.placeholder !== undefined) phCandidates.push(mi.placeholder);
-      if (rawMsg?.placeholder !== undefined) phCandidates.push(rawMsg.placeholder);
-
-      for (const ph of phCandidates) {
-        const phText = extractDmPlaceholderText(ph);
-        if (phText) {
-          text = phText;
-          break;
-        }
-      }
-      if (!text) {
-        const hasPhObj = phCandidates.some((ph) => Boolean(ph && typeof ph === 'object'));
-        const hasPhLayout = contentObjs.some((cObj) =>
-          cObj?.xma?.__typename === 'MessagePlaceholderXMALayout' ||
-          cObj?.xma?.as_micg_interface?.__typename === 'MessagePlaceholderXMALayout'
-        );
-        if (hasPhObj || hasPhLayout) {
-          text = '[Message unavailable]';
-        }
+      const hasPlaceholderSignal = Boolean(
+        isNonNullPlaceholder(mi?.placeholder) ||
+        isNonNullPlaceholder(rawMsg?.placeholder) ||
+        contentObjs.some((cObj) =>
+          isNonNullPlaceholder(cObj.placeholder) ||
+          cObj.xma?.__typename === 'MessagePlaceholderXMALayout' ||
+          cObj.xma?.as_micg_interface?.__typename === 'MessagePlaceholderXMALayout' ||
+          cObj.placeholder?.__typename === 'MessageDefaultXMAPlaceholder' ||
+          cObj.placeholder?.as_micg_interface?.__typename === 'MessageDefaultXMAPlaceholder'
+        )
+      );
+      if (hasPlaceholderSignal) {
+        isUnavailable = true;
+        text = 'This message is unavailable.';
       }
     }
 
@@ -1289,7 +1273,7 @@
       text = /video|photo|image|media|gif|sticker|audio|voice/i.test(typeStr) ? '[Media]' : '[Attachment]';
     }
 
-    return { text, media, sharedPosts };
+    return { text, media, sharedPosts, isUnavailable };
   }
 
   function normalizeDmPayload(rawPayload, meta = null, opts = {}) {
@@ -1569,30 +1553,33 @@
               (viewerIgid && senderIgid && senderIgid === viewerIgid) ||
               (vId && senderRawId && senderRawId === vId)
             ));
-      let { text, media, sharedPosts } = extractSlideMessageContent(mi, m);
+      let { text, media, sharedPosts, isUnavailable } = extractSlideMessageContent(mi, m);
       if (!text && !media.length && !sharedPosts.length) {
-        text = extractDmItemText(m) || '';
+        for (const c of [m?.text, m?.message, m?.action_log?.description, m?.link?.text]) {
+          if (typeof c === 'string' && c.trim()) {
+            text = c.trim();
+            break;
+          }
+        }
         media = extractDmItemMedia(m);
         sharedPosts = extractDmItemSharedPosts(m);
       }
       if (!text && !media.length && !sharedPosts.length) {
-        const ph = mi.placeholder || m.placeholder || null;
-        const phText = extractDmPlaceholderText(ph) || String(
-          mi.action_log?.description ||
-          m.action_log?.description ||
-          ''
-        ).trim();
-        if (phText) {
-          text = phText;
-        } else if (ph && typeof ph === 'object') {
-          text = '[Message unavailable]';
-        } else if (mi.is_unsent || m.is_unsent || mi.unsent_timestamp_ms || m.unsent_timestamp_ms) {
-          text = '[Message unsent]';
-        } else if (
-          (mi.content && typeof mi.content === 'object' && Object.keys(mi.content).length > 0) ||
-          (m.content && typeof m.content === 'object' && Object.keys(m.content).length > 0)
-        ) {
-          text = '[Attachment]';
+        if (isNonNullPlaceholder(mi.placeholder) || isNonNullPlaceholder(m.placeholder)) {
+          isUnavailable = true;
+          text = 'This message is unavailable.';
+        } else {
+          const actionText = String(mi.action_log?.description || m.action_log?.description || '').trim();
+          if (actionText) {
+            text = actionText;
+          } else if (mi.is_unsent || m.is_unsent || mi.unsent_timestamp_ms || m.unsent_timestamp_ms) {
+            text = '[Message unsent]';
+          } else if (
+            (mi.content && typeof mi.content === 'object' && Object.keys(mi.content).length > 0) ||
+            (m.content && typeof m.content === 'object' && Object.keys(m.content).length > 0)
+          ) {
+            text = '[Attachment]';
+          }
         }
       }
       if (!text && !media.length && !sharedPosts.length) return null;
@@ -1605,7 +1592,8 @@
         timestamp,
         media,
         sharedPosts,
-        hasMedia: media.length > 0
+        hasMedia: media.length > 0,
+        isUnavailable: Boolean(isUnavailable)
       });
     };
 

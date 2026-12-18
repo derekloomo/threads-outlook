@@ -2424,12 +2424,32 @@ function runOfflineFixtureTests(tco, errors) {
   const m25Full = phBatch.entities.dmMessages?.m25_full;
   const m25Empty = phBatch.entities.dmMessages?.m25_empty;
   assert(
-    m25Full?.text === 'Unable to reply\nThis post is unavailable.',
-    `25a expected placeholder title+description, got ${JSON.stringify(m25Full?.text)}`
+    m25Full?.text === 'This message is unavailable.' && m25Full?.isUnavailable === true,
+    `25a expected unified unavailable message, got text=${JSON.stringify(m25Full?.text)} isUnavailable=${m25Full?.isUnavailable}`
   );
   assert(
-    m25Empty?.text === '[Message unavailable]',
-    `25b expected [Message unavailable] fallback, got ${JSON.stringify(m25Empty?.text)}`
+    m25Empty?.text === 'This message is unavailable.' && m25Empty?.isUnavailable === true,
+    `25b expected unified unavailable message for empty placeholder, got text=${JSON.stringify(m25Empty?.text)} isUnavailable=${m25Empty?.isUnavailable}`
+  );
+  assert(
+    m25Full?.text !== '[Attachment]' && m25Full?.text !== '[Media]' && m25Empty?.text !== '[Attachment]' && m25Empty?.text !== '[Media]',
+    '25c unavailable placeholder must not fall back to [Attachment] or [Media]'
+  );
+
+  const schemaUnavail = tco.Schema.createDmMessageRecord({
+    id: 'm25_schema',
+    text: 'This message is unavailable.',
+    isUnavailable: true
+  });
+  const schemaAvail = tco.Schema.createDmMessageRecord({
+    id: 'm25_schema',
+    text: 'This message is unavailable.'
+  });
+  assert(schemaUnavail.isUnavailable === true, '25d expected createDmMessageRecord to preserve isUnavailable=true');
+  assert(schemaAvail.isUnavailable === false, '25d expected createDmMessageRecord to default isUnavailable=false');
+  assert(
+    tco.Schema.dmMessageSignature(schemaUnavail) !== tco.Schema.dmMessageSignature(schemaAvail),
+    '25d expected dmMessageSignature to include isUnavailable'
   );
 
   return casesRun;

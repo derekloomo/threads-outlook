@@ -756,7 +756,7 @@
       const fp = [
         lang, tid, partner, partnerHandle, selfLabel, canReply, revealed, store.config.hoverPeek,
         store.dmBusy, isOlderLoading, String(pageInfo?.hasMore), Boolean(pageInfo?.exhausted), store.dmUnsendingId || '',
-        msgs.map((m) => `${m.id}:${m.isSelf}:${m.text.length}:${m.media.length}:${m.sharedPosts.length}`).join('|')
+        msgs.map((m) => `${m.id}:${m.isSelf}:${m.text.length}:${m.media.length}:${m.sharedPosts.length}:${m.isUnavailable ? 1 : 0}`).join('|')
       ].join('§');
       const existing = pane.querySelector('.tco-dm-view');
       if (lastReadingFp === fp && existing && existing.dataset.tid === tid) return;
@@ -801,15 +801,21 @@
             ? TCO.FeedView.renderMediaHtml(m.media, m.id, revealed, revealKey, store)
             : '';
 
+          const isUnavailable = Boolean(m.isUnavailable || m.text === 'This message is unavailable.');
+          const hasRichContent = Boolean((m.media && m.media.length) || (m.sharedPosts && m.sharedPosts.length));
+          const bodyHtml = isUnavailable && !hasRichContent
+            ? `<div class="tco-dm-unavailable">${TCO.Icons?.get?.('info') || ''}<span>${esc(m.text || 'This message is unavailable.')}</span></div>`
+            : (m.text ? `<div class="tco-dm-text">${TCO.linkify(m.text)}</div>` : '');
+
           return {
             key: `msg:${m.id}`,
             html: `
-              <div class="tco-dm-msg ${m.isSelf ? 'self' : 'other'}" data-mid="${esc(m.id)}">
+              <div class="tco-dm-msg ${m.isSelf ? 'self' : 'other'}${isUnavailable ? ' is-unavailable' : ''}" data-mid="${esc(m.id)}">
                 <div class="tco-dm-msg-head">
                   <span class="tco-dm-sender">${esc(who)}</span>
                   ${unsendHtml}
                 </div>
-                ${m.text ? `<div class="tco-dm-text">${TCO.linkify(m.text)}</div>` : ''}
+                ${bodyHtml}
                 ${mediaMarkup}
                 ${shared}
               </div>

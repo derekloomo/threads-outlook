@@ -255,7 +255,8 @@
       timestamp: Math.max(0, asFiniteNum(src.timestamp, 0)),
       media,
       sharedPosts,
-      hasMedia: media.length > 0 || Boolean(src.hasMedia)
+      hasMedia: media.length > 0 || Boolean(src.hasMedia),
+      isUnavailable: Boolean(src.isUnavailable)
     };
   }
 
@@ -310,6 +311,7 @@
     return [
       msg.kind,
       msg.isSelf ? '1' : '0',
+      msg.isUnavailable ? '1' : '0',
       msg.text || '',
       (msg.media || []).map((m) => m.url || m.poster || '').join(','),
       (msg.sharedPosts || []).map((s) => s.url).join(',')
