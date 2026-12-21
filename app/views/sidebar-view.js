@@ -141,7 +141,6 @@
         key: it.id,
         html: `
           <div class="tco-row ${it.id === store.selectedSidebarId ? 'selected' : ''}" data-act="select-side" data-side-id="${esc(it.id)}">
-            <div class="tco-row-chev">${TCO.Icons.get('chevRight')}</div>
             <div class="tco-row-main">
               <div class="tco-row-top"><span class="tco-row-sender">${esc(it.kind === 'trending' ? it.title : it.username)}</span></div>
               <div class="tco-row-mid">

@@ -3363,6 +3363,104 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     throw new Error('33l failed to parse popup/popup.js STRINGS object');
   }
 
+  // 34. UI cleanup regressions: no fake dropdowns, duplicates, zoom control, save-draft, or blank menu dividers
+  casesRun++;
+  const uiChrome = new tco.ChromeView();
+  const titlebarHtml = uiChrome.titlebarMarkup();
+  assert(
+    !titlebarHtml.includes('title="Undo"') &&
+    !titlebarHtml.includes('title="Reply All"') &&
+    !titlebarHtml.includes('M6 4.5L3 7.2 6 10') &&
+    !titlebarHtml.includes('M5.5 4.2L2 7.5l3.5 3.3'),
+    '34a titlebarMarkup must omit Undo and duplicate Reply All buttons'
+  );
+  assert(
+    titlebarHtml.includes('data-act="home"') &&
+    titlebarHtml.includes('data-act="sync"') &&
+    titlebarHtml.includes('data-act="compose-reply"') &&
+    titlebarHtml.includes('data-act="menu-view" data-dd="1"'),
+    '34b titlebarMarkup must keep home, sync, single Reply, and menu-view dropdown'
+  );
+
+  const chevDownSig = 'M2.5 4.2L6 7.8l3.5-3.6';
+  for (const betaFlag of [false, true]) {
+    const rbStore = new tco.Store({ ...tco.DEFAULT_CONFIG, enableBetaFeatures: betaFlag });
+    const rbHost = { innerHTML: '', classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } } };
+    uiChrome.renderRibbon(rbStore, rbHost);
+    const rbHtml = rbHost.innerHTML;
+    assert(
+      !rbHtml.includes('tco-mini-stack') &&
+      !rbHtml.includes('M6 10.8v11.7h16V10.8') &&
+      !rbHtml.includes('M10 7.5L4.5 13l5.5 5.5') &&
+      !rbHtml.includes('M1.5 1.5h6.5v6.5h-6.5z'),
+      `34c ribbon (beta=${betaFlag}) must omit mini-stack, Archive, Reply All, and launcher decoration`
+    );
+    assert(
+      rbHtml.includes('data-act="new-mail-menu"') === betaFlag,
+      `34d ribbon new-mail-menu visibility mismatch for beta=${betaFlag}`
+    );
+    const btnMatches = rbHtml.match(/<button\b[\s\S]*?<\/button>/g) || [];
+    for (const btn of btnMatches) {
+      if (btn.includes(chevDownSig) && !btn.includes('data-act="toggle-ribbon"')) {
+        assert(
+          btn.includes('data-dd="1"'),
+          `34e ribbon button has chevDown without data-dd="1" (beta=${betaFlag}): ${btn.slice(0, 140)}`
+        );
+      }
+    }
+  }
+
+  const stStore = new tco.Store({ ...tco.DEFAULT_CONFIG });
+  const stBar = { innerHTML: '' };
+  uiChrome.renderStatus(stStore, null, { store: stStore }, stBar);
+  assert(!stBar.innerHTML.includes('tco-zoom'), '34f renderStatus must omit static .tco-zoom control');
+
+  const menuSlot = { innerHTML: '', querySelectorAll() { return []; } };
+  uiChrome.openMenu({ getBoundingClientRect() { return { bottom: 40, left: 20 }; } }, [
+    { label: 'One', run() {} },
+    { divider: true },
+    { label: 'Two', run() {} }
+  ], menuSlot);
+  assert(
+    menuSlot.innerHTML.includes('class="tco-menu-sep"') &&
+    (menuSlot.innerHTML.match(/<button\b/g) || []).length === 2,
+    '34g renderMenu must render { divider: true } as .tco-menu-sep, not an empty button'
+  );
+
+  assert(tco.FeedView.module.actions['save-draft'] === undefined, '34h save-draft action handler must be removed');
+  const cpStore = new tco.Store({ ...tco.DEFAULT_CONFIG, enableBetaFeatures: true });
+  const cpPost = tco.Schema.createPostRecord({ id: 'P_34', username: 'bob', text: 'Original post body' });
+  cpStore.upsertEntities({ posts: [cpPost] });
+  const makeCpPane = () => ({
+    innerHTML: '',
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    querySelector() { return null; }
+  });
+  const cpCtx = { store: cpStore, videoMirror: { stop() {}, isActive() { return false; } } };
+  cpStore.readingOverlay = 'compose';
+  cpStore.composeMode = 'new';
+  cpStore.composeTargetId = null;
+  const newCpPane = makeCpPane();
+  tco.FeedView.resetReadingCache();
+  tco.FeedView.renderCompose(cpCtx, newCpPane);
+  assert(
+    !newCpPane.innerHTML.includes('data-act="save-draft"') &&
+    !/<input[^>]*type="text"(?![^>]*\breadonly\b)/i.test(newCpPane.innerHTML),
+    '34i new-post compose must omit save-draft and any editable Subject input'
+  );
+
+  cpStore.composeMode = 'reply';
+  cpStore.composeTargetId = 'P_34';
+  const replyCpPane = makeCpPane();
+  tco.FeedView.resetReadingCache();
+  tco.FeedView.renderCompose(cpCtx, replyCpPane);
+  assert(
+    !replyCpPane.innerHTML.includes('data-act="save-draft"') &&
+    /readonly\s+value="Re:\s/.test(replyCpPane.innerHTML),
+    '34j reply compose must omit save-draft and retain readonly Re: subject context'
+  );
+  tco.FeedView.resetReadingCache();
+
   return casesRun;
 }
 

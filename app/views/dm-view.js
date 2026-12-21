@@ -856,7 +856,6 @@
         key: `dm:${t.id}`,
         html: `
           <div class="tco-row ${t.unread ? 'unread' : ''} ${t.id === store.dmActiveThreadId ? 'selected' : ''}" data-act="dm-open" data-tid="${esc(t.id)}">
-            <div class="tco-row-chev">${TCO.Icons.get('chevRight')}</div>
             <div class="tco-row-main">
               <div class="tco-row-top">
                 <span class="tco-row-sender">${esc(t.name)}</span>

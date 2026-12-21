@@ -746,7 +746,6 @@
           <div class="tco-compose-actions">
             <button type="button" class="tco-btn tco-btn-primary" id="tco-compose-send" data-act="send-compose" ${store.composeSending ? 'disabled' : ''}>${store.composeSending ? rd.sending : rd.send}</button>
             <button type="button" class="tco-btn" id="tco-compose-attach" data-act="attach-compose-img" ${store.composeSending || composeFiles.length >= MAX_COMPOSE_IMAGES ? 'disabled' : ''}>${TCO.Icons.get('clip')}<span>${esc(rd.attachImages)}</span></button>
-            <button type="button" class="tco-btn" data-act="save-draft" ${store.composeSending ? 'disabled' : ''}>${rd.saveDraft}</button>
             <button type="button" class="tco-btn" data-act="discard-compose" ${store.composeSending ? 'disabled' : ''}>${rd.discard}</button>
             <button type="button" class="tco-btn" data-act="close-compose">${rd.close}</button>
           </div>
@@ -755,7 +754,7 @@
           <div class="tco-compose-row"><label>${rd.toField}</label><input type="text" readonly value="${esc(toValue)}" /></div>
           ${activeReply
             ? `<div class="tco-compose-row"><label>${rd.subjField}</label><input type="text" readonly value="${esc(replySubject)}" /></div>`
-            : `<div class="tco-compose-row"><label>${rd.subjField}</label><input type="text" placeholder="${rd.subjPh}" /></div>`}
+            : ''}
           ${activeReply ? `<div class="tco-compose-quote"><strong>@${esc(target.author.username)}</strong><span>${esc(snippet)}</span></div>` : ''}
           <textarea class="tco-compose-area" id="tco-compose-input" placeholder="${activeReply ? rd.composeReplyPh : rd.composeNewPh}">${esc(draftVal)}</textarea>
           <input type="file" id="tco-compose-file-input" accept="image/*" multiple hidden />
@@ -898,7 +897,6 @@
         key: `p:${p.id}`,
         html: `
           <div class="tco-row ${unread ? 'unread' : ''} ${p.id === selId ? 'selected' : ''}" data-act="select-mail" data-id="${esc(p.id)}" data-post-id="${esc(p.id)}">
-            <div class="tco-row-chev">${TCO.Icons.get('chevRight')}</div>
             <div class="tco-row-main">
               <div class="tco-row-top">
                 <span class="tco-row-sender">${esc(p.author.username)}</span>
@@ -936,7 +934,7 @@
       for (const { bucket, items } of groups) {
         blocks.push({
           key: `grp:${bucket}`,
-          html: `<div class="tco-bucket">${TCO.Icons.get('chevDown')}<span>${tr.buckets[bucket] || bucket}</span></div>`
+          html: `<div class="tco-bucket"><span>${tr.buckets[bucket] || bucket}</span></div>`
         });
         for (const p of items) {
           pushPostRow(p);
@@ -2275,10 +2273,6 @@
 
       'go-home'(ctx) {
         returnToActiveFeed(ctx, 'for_you');
-      },
-
-      'save-draft'(ctx) {
-        ctx.toast?.(ctx.store.t().toasts.draftSaved);
       },
 
       'send-compose'(ctx) {
