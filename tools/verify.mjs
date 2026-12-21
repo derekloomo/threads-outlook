@@ -370,9 +370,22 @@ function checkConfigAndPatternsParity(manifest, errors) {
 }
 
 function makeSandboxNode(tag = 'div') {
+  const classes = new Set();
   return {
     tagName: String(tag).toUpperCase(),
-    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    classList: {
+      add(...names) { for (const n of names) if (n) classes.add(String(n)); },
+      remove(...names) { for (const n of names) classes.delete(String(n)); },
+      toggle(name, force) {
+        const key = String(name || '');
+        if (!key) return false;
+        const next = force === undefined ? !classes.has(key) : Boolean(force);
+        if (next) classes.add(key);
+        else classes.delete(key);
+        return next;
+      },
+      contains(name) { return classes.has(String(name || '')); }
+    },
     dataset: {},
     style: {},
     children: [],
@@ -539,10 +552,10 @@ function runContentScriptSmokeTest(manifest, errors) {
     errors.push('Smoke test failed: missing TCO.Runtime');
   }
 
-  return { tco, loadedCount };
+  return { tco, loadedCount, sandbox };
 }
 
-function runOfflineFixtureTests(tco, errors) {
+function runOfflineFixtureTests(tco, errors, sandbox) {
   if (!tco?.Schema || !tco?.RelayParser || !tco?.Store) {
     errors.push('Offline fixture tests skipped: missing TCO modules');
     return 0;
@@ -2470,10 +2483,10 @@ function runOfflineFixtureTests(tco, errors) {
     themeView.root?.id === 'tco-app-root' && themeView.root?.dataset?.theme === 'classic-mail',
     `26a expected default data-theme="classic-mail" on #tco-app-root, got id=${themeView.root?.id} theme=${themeView.root?.dataset?.theme}`
   );
-  themeView.applyConfig({ theme: 'gmail' });
+  themeView.applyConfig({ theme: 'custom-theme' });
   assert(
-    themeView.root?.dataset?.theme === 'gmail',
-    `26b expected applyConfig({ theme: 'gmail' }) to update data-theme to "gmail", got ${themeView.root?.dataset?.theme}`
+    themeView.root?.dataset?.theme === 'custom-theme',
+    `26b expected applyConfig({ theme: 'custom-theme' }) to update data-theme to "custom-theme", got ${themeView.root?.dataset?.theme}`
   );
   themeView.applyConfig({ theme: '   ' });
   assert(
@@ -3291,6 +3304,91 @@ function runOfflineFixtureTests(tco, errors) {
     tco.FeedView.resetReadingCache();
   }
 
+  // 33. Classic Mail Dark Mode: resolveColorScheme, MailboxView data-color-scheme & tco-dark sync, popup STRINGS parity
+  casesRun++;
+  assert(
+    tco.DEFAULT_CONFIG.colorScheme === 'light',
+    `33a expected DEFAULT_CONFIG.colorScheme === "light", got ${tco.DEFAULT_CONFIG.colorScheme}`
+  );
+  const origMatchMedia = sandbox.window.matchMedia;
+  let mockSystemDark = false;
+  const mockListeners = new Set();
+  const mockMql = {
+    get matches() { return mockSystemDark; },
+    addEventListener(ev, fn) { if (ev === 'change' && typeof fn === 'function') mockListeners.add(fn); },
+    removeEventListener(ev, fn) { if (ev === 'change' && typeof fn === 'function') mockListeners.delete(fn); },
+    addListener(fn) { if (typeof fn === 'function') mockListeners.add(fn); },
+    removeListener(fn) { if (typeof fn === 'function') mockListeners.delete(fn); }
+  };
+  sandbox.window.matchMedia = (q) => (q === '(prefers-color-scheme: dark)' ? mockMql : null);
+  try {
+    assert(tco.resolveColorScheme({ colorScheme: 'light' }) === 'light', '33b light -> light');
+    assert(tco.resolveColorScheme({ colorScheme: 'dark' }) === 'dark', '33c dark -> dark');
+    mockSystemDark = true;
+    assert(tco.resolveColorScheme({ colorScheme: 'system' }) === 'dark', '33d system (dark OS) -> dark');
+    mockSystemDark = false;
+    assert(tco.resolveColorScheme({ colorScheme: 'system' }) === 'light', '33e system (light OS) -> light');
+    assert(tco.resolveColorScheme({ colorScheme: 'invalid' }) === 'light', '33f invalid -> light');
+
+    const dmSchemeView = new tco.MailboxView({ ...tco.DEFAULT_CONFIG });
+    dmSchemeView.mount();
+    assert(
+      dmSchemeView.root?.dataset?.theme === 'classic-mail' &&
+      dmSchemeView.root?.dataset?.colorScheme === 'light' &&
+      sandbox.document.documentElement.classList.contains('tco-dark') === false,
+      `33g default mount mismatch: theme=${dmSchemeView.root?.dataset?.theme} scheme=${dmSchemeView.root?.dataset?.colorScheme} tco-dark=${sandbox.document.documentElement.classList.contains('tco-dark')}`
+    );
+
+    dmSchemeView.applyConfig({ colorScheme: 'dark' });
+    assert(
+      dmSchemeView.root?.dataset?.theme === 'classic-mail' &&
+      dmSchemeView.root?.dataset?.colorScheme === 'dark' &&
+      sandbox.document.documentElement.classList.contains('tco-dark') === true,
+      `33h dark applyConfig mismatch: theme=${dmSchemeView.root?.dataset?.theme} scheme=${dmSchemeView.root?.dataset?.colorScheme} tco-dark=${sandbox.document.documentElement.classList.contains('tco-dark')}`
+    );
+
+    mockSystemDark = true;
+    dmSchemeView.applyConfig({ colorScheme: 'system' });
+    assert(
+      dmSchemeView.root?.dataset?.colorScheme === 'dark' &&
+      sandbox.document.documentElement.classList.contains('tco-dark') === true,
+      '33i system mode with dark OS should set dark + tco-dark'
+    );
+
+    mockSystemDark = false;
+    for (const fn of Array.from(mockListeners)) fn({ matches: false });
+    assert(
+      dmSchemeView.root?.dataset?.colorScheme === 'light' &&
+      sandbox.document.documentElement.classList.contains('tco-dark') === false,
+      '33j live matchMedia change to light should clear tco-dark'
+    );
+
+    assert(mockListeners.size === 1, `33k expected 1 matchMedia listener, got ${mockListeners.size}`);
+    dmSchemeView.unmount();
+    assert(mockListeners.size === 0, `33l expected unmount to clean matchMedia listener, got ${mockListeners.size}`);
+  } finally {
+    sandbox.window.matchMedia = origMatchMedia;
+  }
+
+  const popupStringsObj = extractAssignedLiteral(
+    path.join(EXTENSION_DIR, 'popup', 'popup.js'),
+    /\bconst\s+STRINGS\s*=/,
+    '{',
+    '}',
+    'popup STRINGS',
+    []
+  );
+  if (popupStringsObj && popupStringsObj.en && popupStringsObj['zh-Hant']) {
+    const enKeys = Object.keys(popupStringsObj.en).sort();
+    const zhKeys = Object.keys(popupStringsObj['zh-Hant']).sort();
+    assert(
+      JSON.stringify(enKeys) === JSON.stringify(zhKeys),
+      `33m popup STRINGS key mismatch: en=[${enKeys.join(',')}] zh=[${zhKeys.join(',')}]`
+    );
+  } else {
+    throw new Error('33m failed to parse popup/popup.js STRINGS object');
+  }
+
   return casesRun;
 }
 
@@ -3587,7 +3685,7 @@ export function verify({ throwOnError = true } = {}) {
     runMainWorldSmokeTest(manifest, errors);
     smokeLoadedCount = smoke.loadedCount;
     i18nKeyCount = checkI18nParity(smoke.tco, errors);
-    fixtureCases = runOfflineFixtureTests(smoke.tco, errors);
+    fixtureCases = runOfflineFixtureTests(smoke.tco, errors, smoke.sandbox);
   }
 
   const result = {

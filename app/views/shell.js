@@ -21,6 +21,12 @@
       this._onKeydown = this.handleKeydown.bind(this);
       this._onDocClick = this.handleDocClick.bind(this);
       this._onFocusIn = this.handleFocusIn.bind(this);
+      this._schemeMql = null;
+      this._onSchemeChange = () => {
+        if (String(this.store?.config?.colorScheme || 'light').trim().toLowerCase() === 'system') {
+          this.syncColorScheme();
+        }
+      };
     }
 
     get feedOrder() {
@@ -82,6 +88,45 @@
       return String(this.store?.config?.theme || 'classic-mail').trim() || 'classic-mail';
     }
 
+    syncColorScheme() {
+      const resolved = TCO.resolveColorScheme?.(this.store?.config) || 'light';
+      if (this.root) this.root.dataset.colorScheme = resolved;
+      try {
+        document.documentElement?.classList?.toggle?.('tco-dark', resolved === 'dark');
+      } catch (_) {}
+      return resolved;
+    }
+
+    bindSchemeListener() {
+      this.unbindSchemeListener();
+      try {
+        if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+          const mql = window.matchMedia('(prefers-color-scheme: dark)');
+          if (mql) {
+            if (typeof mql.addEventListener === 'function') {
+              mql.addEventListener('change', this._onSchemeChange);
+            } else if (typeof mql.addListener === 'function') {
+              mql.addListener(this._onSchemeChange);
+            }
+            this._schemeMql = mql;
+          }
+        }
+      } catch (_) {}
+    }
+
+    unbindSchemeListener() {
+      const mql = this._schemeMql;
+      if (!mql) return;
+      try {
+        if (typeof mql.removeEventListener === 'function') {
+          mql.removeEventListener('change', this._onSchemeChange);
+        } else if (typeof mql.removeListener === 'function') {
+          mql.removeListener(this._onSchemeChange);
+        }
+      } catch (_) {}
+      this._schemeMql = null;
+    }
+
     syncInitialRoute() {
       const kind = TCO.Extractor?.getPageFeedKind?.() || '';
       if (kind === 'dm') {
@@ -119,6 +164,8 @@
       el.innerHTML = this.skeletonMarkup();
       document.body.appendChild(el);
       this.root = el;
+      this.syncColorScheme();
+      this.bindSchemeListener();
 
       this.wireEvents();
       document.removeEventListener('keydown', this._onKeydown, { capture: true });
@@ -138,6 +185,7 @@
       this.videoMirror.stop();
       this.chromeView.dispose();
       TCO.FeedView?.clearComposeFiles?.();
+      this.unbindSchemeListener();
       document.removeEventListener('keydown', this._onKeydown, { capture: true });
       document.removeEventListener('click', this._onDocClick, { capture: true });
       document.removeEventListener('focusin', this._onFocusIn, { capture: true });
@@ -150,6 +198,7 @@
     applyConfig(next) {
       this.store.applyConfig(next);
       if (this.root) this.root.dataset.theme = this.resolveTheme();
+      this.syncColorScheme();
       if (!TCO.isBetaActive?.(this.store.config) && this.store.readingOverlay === 'compose') {
         this.store.readingOverlay = null;
       }
@@ -751,6 +800,7 @@
           return;
 
         case 'menu-view': {
+          const curScheme = String(store.config.colorScheme || 'light').trim().toLowerCase() || 'light';
           const viewItems = [
             {
               label: `${store.config.blurMedia ? '✓ ' : ''}${tr.menus.optBlur}`,
@@ -774,6 +824,19 @@
                 store.folderCollapsed = !store.folderCollapsed;
                 this.render(['folders']);
               }
+            },
+            { divider: true },
+            {
+              label: `${curScheme === 'light' ? '✓ ' : ''}${tr.menus.schemeLight}`,
+              run: () => TCO.Runtime?.setOption?.('colorScheme', 'light')
+            },
+            {
+              label: `${curScheme === 'dark' ? '✓ ' : ''}${tr.menus.schemeDark}`,
+              run: () => TCO.Runtime?.setOption?.('colorScheme', 'dark')
+            },
+            {
+              label: `${curScheme === 'system' ? '✓ ' : ''}${tr.menus.schemeSystem}`,
+              run: () => TCO.Runtime?.setOption?.('colorScheme', 'system')
             }
           ];
           this.openMenu(el, viewItems);

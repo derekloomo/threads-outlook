@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.7.2';
-  TCO.VERSION_DISPLAY = '1.7.2';
+  TCO.VERSION = '1.8.0.1';
+  TCO.VERSION_DISPLAY = '1.8.0-dev.1 (1221-1227)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -28,6 +28,21 @@
 
   TCO.isBetaActive = (cfg) => Boolean(cfg?.enableBetaFeatures);
 
+  TCO.resolveColorScheme = (cfg) => {
+    const mode = String(cfg?.colorScheme || 'light').trim().toLowerCase();
+    if (mode === 'dark') return 'dark';
+    if (mode === 'system') {
+      try {
+        return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)')?.matches
+          ? 'dark'
+          : 'light';
+      } catch (_) {
+        return 'light';
+      }
+    }
+    return 'light';
+  };
+
   TCO.DEFAULT_CONFIG = {
     enabled: true,
     blurMedia: true,
@@ -38,7 +53,8 @@
     accountEmail: 'work@company.com',
     displayName: 'Current User',
     tabTitle: 'Inbox - Mail',
-    uiLang: 'en'
+    uiLang: 'en',
+    colorScheme: 'light'
   };
 
   TCO.AVATAR_PALETTE = [
@@ -390,6 +406,9 @@
         optBlankStart: 'Start with Blank Reading Pane',
         optBeta: 'Enable Direct Messages (Beta)',
         optFolders: 'Show Folder Pane',
+        schemeLight: 'Appearance: Light',
+        schemeDark: 'Appearance: Dark',
+        schemeSystem: 'Appearance: System',
         newDraft: 'New E-mail Message (Draft)',
         nativeCompose: 'Switch to Original Threads Composer',
         qsSync: 'Sync / Load More Messages',
@@ -674,6 +693,9 @@
         optBlankStart: '啟動時保持閱讀窗空白',
         optBeta: '啟用私訊 DM（Beta）',
         optFolders: '顯示左側資料夾窗格',
+        schemeLight: '外觀：淺色',
+        schemeDark: '外觀：深色',
+        schemeSystem: '外觀：跟隨系統',
         newDraft: '開啟偽裝撰寫草稿（工作筆記）',
         nativeCompose: '切換至原版 Threads 發文',
         qsSync: '立即同步 / 載入更多貼文',

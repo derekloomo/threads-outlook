@@ -11,7 +11,8 @@
     accountEmail: 'work@company.com',
     displayName: 'Current User',
     tabTitle: 'Inbox - Mail',
-    uiLang: 'en'
+    uiLang: 'en',
+    colorScheme: 'light'
   };
 
   const THREADS_PATTERNS = [
@@ -25,7 +26,12 @@
     en: {
       appTitle: 'Working with Threads',
       appSubtitle: 'Classic Mail Workspace · Desktop Light',
+      appSubtitleDark: 'Classic Mail Workspace · Desktop Dark',
       langSection: 'Display Language',
+      schemeSection: 'Appearance',
+      schemeLight: 'Light',
+      schemeDark: 'Dark',
+      schemeSystem: 'System',
       privacySection: 'Privacy & Display',
       blurMedia: 'Blur images & videos by default',
       hoverPeek: 'Reveal blurred media on hover',
@@ -46,7 +52,12 @@
     'zh-Hant': {
       appTitle: 'Working with Threads',
       appSubtitle: '經典郵件介面 · 桌面淺色模式',
+      appSubtitleDark: '經典郵件介面 · 桌面深色模式',
       langSection: '顯示語言',
+      schemeSection: '外觀主題',
+      schemeLight: '淺色',
+      schemeDark: '深色',
+      schemeSystem: '跟隨系統',
       privacySection: '私隱與顯示',
       blurMedia: '預設模糊圖片及影片',
       hoverPeek: '滑鼠懸停時預覽模糊媒體',
@@ -80,7 +91,9 @@
     statusText: document.getElementById('status-text'),
     statusBadge: document.getElementById('status-badge'),
     versionTag: document.getElementById('version-tag'),
-    langBtns: Array.from(document.querySelectorAll('.seg-btn[data-lang]'))
+    appSubtitle: document.querySelector('.brand-sub'),
+    langBtns: Array.from(document.querySelectorAll('.seg-btn[data-lang]')),
+    schemeBtns: Array.from(document.querySelectorAll('.seg-btn[data-scheme]'))
   };
 
   let state = { ...DEFAULT_CONFIG };
@@ -112,6 +125,35 @@
 
   const langPack = () => STRINGS[state.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en'];
 
+  function resolveColorScheme(mode) {
+    const m = String(mode || 'light').trim().toLowerCase();
+    if (m === 'dark') return 'dark';
+    if (m === 'system') {
+      try {
+        return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)')?.matches
+          ? 'dark'
+          : 'light';
+      } catch (_) {
+        return 'light';
+      }
+    }
+    return 'light';
+  }
+
+  function applyColorScheme() {
+    const rawMode = String(state.colorScheme || 'light').trim().toLowerCase();
+    const mode = rawMode === 'dark' || rawMode === 'system' ? rawMode : 'light';
+    const resolved = resolveColorScheme(mode);
+    document.documentElement.dataset.colorScheme = resolved;
+    const t = langPack();
+    if (els.appSubtitle) {
+      els.appSubtitle.textContent = resolved === 'dark' ? t.appSubtitleDark : t.appSubtitle;
+    }
+    els.schemeBtns.forEach((btn) => {
+      btn.classList.toggle('is-selected', btn.dataset.scheme === mode);
+    });
+  }
+
   function applyLocalization() {
     const t = langPack();
     document.documentElement.lang = state.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en';
@@ -126,6 +168,7 @@
       btn.classList.toggle('is-selected', btn.dataset.lang === state.uiLang);
     });
 
+    applyColorScheme();
     renderStatus();
   }
 
@@ -249,6 +292,28 @@
           .catch((err) => console.warn('[TCO popup]', err));
       });
     });
+
+    els.schemeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const raw = String(btn.dataset.scheme || 'light').trim().toLowerCase();
+        const nextScheme = raw === 'dark' || raw === 'system' ? raw : 'light';
+        if (nextScheme === state.colorScheme) return;
+        broadcastPatch({ colorScheme: nextScheme })
+          .then(() => applyColorScheme())
+          .catch((err) => console.warn('[TCO popup]', err));
+      });
+    });
+
+    try {
+      const mql = window.matchMedia?.('(prefers-color-scheme: dark)');
+      const onChange = () => {
+        if (String(state.colorScheme || 'light').trim().toLowerCase() === 'system') {
+          applyColorScheme();
+        }
+      };
+      if (mql?.addEventListener) mql.addEventListener('change', onChange);
+      else if (mql?.addListener) mql.addListener(onChange);
+    } catch (_) {}
 
     const bindText = (input, key, fallback) => {
       input.addEventListener('input', () => {
