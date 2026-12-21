@@ -1,6 +1,6 @@
 {
   "name": "threads-outlook",
-  "version": "1.8.0",
+  "version": "1.7.3",
   "description": "Transforms Threads into a Classic Mail desktop reading workspace with Direct Messages (Beta) and bilingual UI.",
   "private": false,
   "license": "MIT",
