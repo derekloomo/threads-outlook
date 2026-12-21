@@ -1356,6 +1356,10 @@ html.tco-dark.tco-ready::before {
   color: var(--tco-danger);
 }
 
+.tco-pill-btn.saved {
+  color: var(--tco-accent);
+}
+
 .tco-date-text {
   font-size: 12px;
   color: var(--tco-ink-muted);

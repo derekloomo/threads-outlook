@@ -151,6 +151,7 @@
       post.metrics?.repostsLabel || '',
       post.viewerState?.isLiked ? '1' : '0',
       post.viewerState?.isReposted ? '1' : '0',
+      post.viewerState?.isSaved ? '1' : '0',
       store.loadingReplyId || '',
       store.repliesOpenIds.has(post.id) ? '1' : '0',
       pageInfo?.hasNextPage ? '1' : '0',
@@ -1022,6 +1023,7 @@
     const revealed = !store.config.blurMedia || store.revealedIds.has(post.id);
     const summaryOpen = store.summaryIds.has(post.id);
     const flagged = store.flaggedIds.has(post.id);
+    const isSaved = Boolean(post.viewerState?.isSaved);
     const replies = (store.selectedId && post.id === store.selectedId) ? store.getReplies(post.id) : [];
     const ancestors = store.getAncestors?.(post.id) || [];
     const repostedPost = post.content?.repostedPost || (post.repostedPostId ? store.getPost(post.repostedPostId) : null);
@@ -1074,7 +1076,7 @@
       post.content.media.length, post.content.linkCards.length,
       post.content.quotedPost?.id || '', post.content.quotedPost?.content?.text || '',
       post.metrics.likesLabel, post.metrics.repliesLabel, post.metrics.repostsLabel,
-      post.viewerState.isLiked, Boolean(post.viewerState?.isReposted), revealed, store.config.hoverPeek,
+      post.viewerState.isLiked, Boolean(post.viewerState?.isReposted), isSaved, revealed, store.config.hoverPeek,
       summaryOpen, flagged, showInfo, Boolean(TCO.isBetaActive?.(store.config)),
       Array.from(store.unlockedMediaKeys || []).join(',')
     ].join('§');
@@ -1228,7 +1230,8 @@
                 <button type="button" class="tco-pill-btn ${post.viewerState.isLiked ? 'liked' : ''}" data-act="like" data-id="${esc(post.id)}">${post.viewerState.isLiked ? TCO.Icons.get('threadsHeartOn') : TCO.Icons.get('threadsHeart')}${post.metrics.likesLabel ? `<span>${esc(post.metrics.likesLabel)}</span>` : ''}</button>
                 <button type="button" class="tco-pill-btn" data-act="load-replies" data-id="${esc(post.id)}">${TCO.Icons.get('threadsComment')}${post.metrics.repliesLabel ? `<span>${esc(post.metrics.repliesLabel)}</span>` : ''}</button>
                 <button type="button" class="tco-pill-btn ${post.viewerState?.isReposted ? 'flagged' : ''}" data-act="repost" data-id="${esc(post.id)}">${TCO.Icons.get('threadsRepost')}${post.metrics.repostsLabel ? `<span>${esc(post.metrics.repostsLabel)}</span>` : ''}</button>
-                <button type="button" class="tco-pill-btn ${flagged ? 'flagged' : ''}" data-act="flag" data-id="${esc(post.id)}">${flagged ? TCO.Icons.get('threadsBookmarkOn') : TCO.Icons.get('threadsBookmark')}</button>
+                <button type="button" class="tco-pill-btn ${isSaved ? 'saved' : ''}" data-act="save" data-id="${esc(post.id)}" title="${esc(isSaved ? rd.unsavePost : rd.savePost)}">${isSaved ? TCO.Icons.get('threadsBookmarkOn') : TCO.Icons.get('threadsBookmark')}</button>
+                <button type="button" class="tco-pill-btn ${flagged ? 'flagged' : ''}" data-act="flag" data-id="${esc(post.id)}" title="${esc(rd.flagPost)}">${flagged ? TCO.Icons.get('flagOn') : TCO.Icons.get('flagOff')}</button>
                 <button type="button" class="tco-pill-btn" data-act="copy-link" data-url="${esc(displayPost.url || post.url)}">${TCO.Icons.get('threadsShare')}</button>
                 <button type="button" class="tco-pill-btn" data-act="mark-unread" data-id="${esc(post.id)}" title="${esc(rd.markUnread)}">${TCO.Icons.get('railMail')}</button>
                 <button type="button" class="tco-pill-btn" data-act="close-reading" title="${rd.close}">${TCO.Icons.get('close')}</button>
@@ -1781,6 +1784,52 @@
         ctx.toast?.(store.t().toasts.restored);
         clearDetailCache(true);
         renderParts(ctx, 'all');
+      },
+
+      save(ctx, el) {
+        const store = ctx.store;
+        const tr = store.t();
+        const id = el.dataset.id || store.selectedId;
+        if (!id) return;
+        const target = store.getPost(id) || store.findPostById?.(id);
+        const nextSaved = !Boolean(target?.viewerState?.isSaved);
+        store.applyOptimisticSave?.(id, nextSaved);
+        preserveReadingScroll(ctx, store.selectedId, () => {
+          renderParts(ctx, ['folders', 'list', 'reading', 'status']);
+        });
+
+        const toggleSaveFn = typeof TCO.Extractor?.toggleSave === 'function'
+          ? TCO.Extractor.toggleSave
+          : (typeof TCO.FeedAdapter?.toggleSave === 'function' ? TCO.FeedAdapter.toggleSave : null);
+
+        const rollback = (reason) => {
+          store.reconcileSaveMutation?.(id, { ok: false });
+          preserveReadingScroll(ctx, store.selectedId, () => {
+            renderParts(ctx, ['folders', 'list', 'reading', 'status']);
+          });
+          ctx.toast?.(reason === 'session_expired' ? tr.toasts.sessionExpired : tr.toasts.saveFail);
+        };
+
+        if (!toggleSaveFn) {
+          rollback('missing_fn');
+          return;
+        }
+
+        Promise.resolve(toggleSaveFn(id, nextSaved))
+          .then((res) => {
+            if (res?.ok) {
+              const btn = el?.isConnected ? el : ctx.root?.querySelector('#tco-reading [data-act="save"]');
+              TCO.Dom?.flashButtonState?.(
+                btn,
+                nextSaved ? tr.feedback.saved : tr.feedback.unsaved,
+                { variant: 'success' }
+              );
+              ctx.toast?.(nextSaved ? tr.toasts.saved : tr.toasts.unsaved);
+            } else {
+              rollback(res?.reason);
+            }
+          })
+          .catch(() => rollback('graphql_failed'));
       },
 
       flag(ctx, el) {

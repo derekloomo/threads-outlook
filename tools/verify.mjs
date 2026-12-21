@@ -3461,6 +3461,196 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   );
   tco.FeedView.resetReadingCache();
 
+  // 35. Real Threads Save/Unsave GraphQL, Saved folder optimistic sync, anti-pollution & bookmark/flag separation
+  casesRun++;
+  const svRec = tco.RelayParser.relayPostToRecord({
+    code: 'SAVE_A',
+    pk: '888111222',
+    taken_at: 1700000100,
+    user: { username: 'alice' },
+    caption: { text: 'Saved item' },
+    has_viewer_saved: true
+  });
+  assert(svRec?.viewerState?.isSaved === true, `35a expected has_viewer_saved:true -> isSaved:true, got ${JSON.stringify(svRec?.viewerState)}`);
+
+  const svBatch35 = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      saved_posts: [
+        { code: 'SAVE_IMP', pk: '888111223', taken_at: 1700000101, user: { username: 'alice' }, caption: { text: 'Implicit saved' } },
+        { code: 'SAVE_EXP_F', pk: '888111224', taken_at: 1700000102, user: { username: 'bob' }, caption: { text: 'Explicit unsaved' }, has_viewer_saved: false }
+      ]
+    }
+  }, null, { feedKey: 'saved', source: 'relay' });
+  assert(
+    svBatch35.entities.posts.SAVE_IMP?.viewerState?.isSaved === true &&
+    svBatch35.entities.posts.SAVE_EXP_F?.viewerState?.isSaved === false,
+    '35b /saved feed should auto-mark posts without explicit false as isSaved:true'
+  );
+
+  // 35c: Store optimistic save + Saved feed sync + rollback
+  const svStore35 = new tco.Store({ ...tco.DEFAULT_CONFIG });
+  const svPost35 = tco.Schema.createPostRecord({ id: 'SV_1', pk: '999000111', username: 'carol', text: 'To save' });
+  svStore35.upsertEntities({ posts: [svPost35] });
+  svStore35.commitFeed(['SV_OLD'], { append: false, feedKind: 'saved' });
+  svStore35.applyOptimisticSave('SV_1', true, 5000);
+  assert(
+    svStore35.getPost('SV_1')?.viewerState?.isSaved === true &&
+    svStore35.collections.feedsByKey.saved[0] === 'SV_1' &&
+    svStore35.collections.feedsByKey.saved.includes('SV_OLD'),
+    `35c optimistic save should set isSaved and prepend to saved feed, got ${JSON.stringify(svStore35.collections.feedsByKey.saved)}`
+  );
+  const svRb = svStore35.reconcileSaveMutation('SV_1', { ok: false });
+  assert(
+    svRb?.rolledBack === true &&
+    svStore35.getPost('SV_1')?.viewerState?.isSaved === false &&
+    !svStore35.collections.feedsByKey.saved.includes('SV_1'),
+    `35d failed save rollback must restore isSaved and remove from saved feed, got ${JSON.stringify(svStore35.collections.feedsByKey.saved)}`
+  );
+  svStore35.applyOptimisticSave('SV_1', true, 5000);
+  svStore35.reconcileSaveMutation('SV_1', { ok: true, isSaved: true });
+  svStore35.applyOptimisticSave('SV_1', false, 5000);
+  assert(
+    svStore35.getPost('SV_1')?.viewerState?.isSaved === false &&
+    !svStore35.collections.feedsByKey.saved.includes('SV_1'),
+    '35e optimistic unsave should clear isSaved and remove from saved feed'
+  );
+  const svUnRb = svStore35.reconcileSaveMutation('SV_1', { ok: false });
+  assert(
+    svUnRb?.rolledBack === true &&
+    svStore35.getPost('SV_1')?.viewerState?.isSaved === true &&
+    svStore35.collections.feedsByKey.saved[0] === 'SV_1',
+    '35f failed unsave rollback must restore isSaved and saved feed position'
+  );
+
+  // 35g: FeedAdapter.toggleSave GraphQL requests, token auto-extraction & tap anti-pollution
+  const svFetchCalls = [];
+  const svSandbox = {
+    console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+    Map, Set, WeakMap, WeakSet, Date, Math, RegExp, JSON, Promise, Array, Object, Number, String, Boolean, Error, TypeError, URLSearchParams,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    document: {
+      body: { contains() { return false; } },
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        if (String(sel).includes('script')) {
+          return [{ textContent: '{"require":[["LSD",[],{"token":"lsd_tok_1"}],["DTSGInitialData",[],{"token":"dtsg_tok_1"}]]}' }];
+        }
+        return [];
+      },
+      addEventListener() {}, removeEventListener() {}
+    },
+    setTimeout: () => 0, clearTimeout: () => {},
+    fetch(url, init) {
+      svFetchCalls.push({ url, body: init?.body || '' });
+      const params = new URLSearchParams(init?.body || '');
+      const docId = params.get('doc_id');
+      const isSaveCall = docId === '29589152237370538';
+      return Promise.resolve({
+        ok: true,
+        url: 'https://www.threads.com/api/graphql',
+        text: () => Promise.resolve('for (;;);' + JSON.stringify({ data: { data: { media: { has_viewer_saved: isSaveCall } } } }))
+      });
+    }
+  };
+  svSandbox.window = svSandbox;
+  svSandbox.self = svSandbox;
+  svSandbox.globalThis = svSandbox;
+  const svCtx = vm.createContext(svSandbox);
+  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+    const abs = path.join(EXTENSION_DIR, rel);
+    new vm.Script(fs.readFileSync(abs, 'utf8'), { filename: rel }).runInContext(svCtx);
+  }
+  const svTco = svSandbox.window.TCO;
+  const svLiveStore = new svTco.Store(svTco.DEFAULT_CONFIG);
+  svLiveStore.upsertEntities({
+    posts: [
+      svTco.Schema.createPostRecord({ id: 'SV_GQL', pk: '355500111222', username: 'dana', text: 'GraphQL save post' }),
+      svTco.Schema.createPostRecord({ id: 'SV_NOPK', pk: '', username: 'dana', text: 'No pk post' })
+    ]
+  });
+  svLiveStore.commitFeed(['SV_GQL'], { append: false, feedKind: 'for_you' });
+  svTco.FeedAdapter.toggleSave('SV_NOPK', true);
+  assert(
+    svFetchCalls.length === 0,
+    `35g missing numeric pk must refuse blind GraphQL call, got fetchCalls=${svFetchCalls.length}`
+  );
+  svTco.FeedAdapter.toggleSave('SV_GQL', true);
+  svTco.FeedAdapter.toggleSave('SV_GQL', false);
+  const saveParams = new URLSearchParams(svFetchCalls[0]?.body || '');
+  const unsaveParams = new URLSearchParams(svFetchCalls[1]?.body || '');
+  const saveVars = JSON.parse(saveParams.get('variables') || '{}');
+  const unsaveVars = JSON.parse(unsaveParams.get('variables') || '{}');
+  assert(
+    svFetchCalls.length === 2 &&
+    svFetchCalls[0].url.endsWith('/api/graphql') &&
+    saveParams.get('doc_id') === '29589152237370538' &&
+    saveParams.get('lsd') === 'lsd_tok_1' &&
+    saveParams.get('fb_dtsg') === 'dtsg_tok_1' &&
+    saveVars.media_id === '355500111222' &&
+    saveVars.entry_point === 'feed_ufi' &&
+    saveVars.module === 'ig_text_feed_timeline' &&
+    unsaveParams.get('doc_id') === '29002350549447790' &&
+    unsaveVars.media_id === '355500111222' &&
+    unsaveVars.module === 'ig_text_feed_timeline',
+    `35h toggleSave GraphQL payload mismatch: save=${saveParams.toString()} unsave=${unsaveParams.toString()}`
+  );
+  svTco.FeedAdapter.handleRelayTapMessage({
+    meta: {
+      ok: true,
+      friendlyName: 'useBarcelonaSaveMutationSaveMutation',
+      docId: '29589152237370538',
+      variables: { media_id: '355500111222', module: 'ig_text_feed_timeline' }
+    },
+    payload: {
+      data: {
+        data: {
+          media: { code: 'SV_GQL', pk: '355500111222', has_viewer_saved: true, user: { username: 'dana' }, taken_at: 1700000200 }
+        }
+      }
+    }
+  });
+  assert(
+    svLiveStore.getPost('SV_GQL')?.viewerState?.isSaved === true &&
+    svLiveStore.collections.feedsByKey.for_you.length === 1 &&
+    svLiveStore.collections.feedsByKey.saved.length === 1 &&
+    svLiveStore.collections.feedsByKey.saved[0] === 'SV_GQL',
+    '35i SaveMutation tap must reconcile state without overwriting feeds as full-page payload'
+  );
+
+  // 35j: Reading pane separates data-act="save" (bookmark) and data-act="flag" (local flag)
+  const rdStore35 = new tco.Store({ ...tco.DEFAULT_CONFIG });
+  const rdPost35 = tco.Schema.createPostRecord({ id: 'P_SEP_35', pk: '444000111', username: 'eve', text: 'Separated buttons', isSaved: true });
+  rdStore35.upsertEntities({ posts: [rdPost35] });
+  rdStore35.selectedId = 'P_SEP_35';
+  rdStore35.hasUserSelectedPost = true;
+  rdStore35.flaggedIds.add('P_SEP_35');
+  const mainEl35 = { innerHTML: '', querySelectorAll() { return []; }, querySelector() { return null; } };
+  const repEl35 = { innerHTML: '', style: {}, children: [], querySelectorAll() { return []; }, querySelector() { return null; }, appendChild() {} };
+  const pane35 = {
+    innerHTML: '',
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    querySelector(sel) {
+      if (sel === '.tco-detail-shell') {
+        return {
+          dataset: { postId: 'P_SEP_35' },
+          querySelector: (s) => (s === '.tco-detail-main' ? mainEl35 : (s === '.tco-replies-list' ? repEl35 : null)),
+          querySelectorAll() { return []; }
+        };
+      }
+      return null;
+    }
+  };
+  tco.FeedView.resetReadingCache();
+  tco.FeedView.renderPostReading({ store: rdStore35, videoMirror: { stop() {}, isActive() { return false; } } }, pane35);
+  assert(
+    /class="tco-pill-btn saved"[^>]*data-act="save"/.test(mainEl35.innerHTML) &&
+    /class="tco-pill-btn flagged"[^>]*data-act="flag"/.test(mainEl35.innerHTML),
+    `35j reading pane must render separate data-act="save" (.saved) and data-act="flag" (.flagged), got snippet=${mainEl35.innerHTML.slice(0, 600)}`
+  );
+  tco.FeedView.resetReadingCache();
+
   return casesRun;
 }
 

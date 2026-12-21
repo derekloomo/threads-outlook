@@ -290,7 +290,8 @@
       likes: Number.isFinite(likeCountNum) ? likeCountNum : undefined,
       replies: Number.isFinite(replyCountNum) ? replyCountNum : undefined,
       reposts: Number.isFinite(repostCountNum) ? repostCountNum : undefined,
-      isLiked: Boolean(rawPost.has_liked)
+      isLiked: Boolean(rawPost.has_liked),
+      isSaved: Boolean(rawPost.has_viewer_saved ?? rawPost.has_saved ?? rawPost.viewer_has_saved ?? rawPost.is_saved)
     });
   }
 
@@ -327,6 +328,7 @@
     const replyChains = [];
     const orderedFeedIds = [];
     const embeddedIds = new Set();
+    const explicitUnsavedIds = new Set();
     let containingChain = null;
     let replyPageInfo = null;
     let replyPageInfoPriority = 0;
@@ -395,6 +397,14 @@
         addUser(repostedRawUser);
         batch.entities.posts[rRec.id] = rRec;
         embeddedIds.add(rRec.id);
+      }
+      if (rawPost && (
+        rawPost.has_viewer_saved === false ||
+        rawPost.has_saved === false ||
+        rawPost.viewer_has_saved === false ||
+        rawPost.is_saved === false
+      )) {
+        explicitUnsavedIds.add(rec.id);
       }
       batch.entities.posts[rec.id] = rec;
       return rec;
@@ -706,6 +716,17 @@
       }
       if (feedIds.length) {
         batch.collections.feedsByKey[feedKey] = feedIds;
+        if (feedKey === 'saved') {
+          for (const fid of feedIds) {
+            const rec = batch.entities.posts[fid];
+            if (rec && !explicitUnsavedIds.has(fid) && !rec.viewerState?.isSaved) {
+              batch.entities.posts[fid] = {
+                ...rec,
+                viewerState: { ...rec.viewerState, isSaved: true }
+              };
+            }
+          }
+        }
       }
     }
 
