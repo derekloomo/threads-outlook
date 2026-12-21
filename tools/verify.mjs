@@ -3651,6 +3651,198 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   );
   tco.FeedView.resetReadingCache();
 
+  // 36. Saved & Liked GraphQL cursor pagination, liked tap filter & inner scroll fallback
+  casesRun++;
+  const savedPage1Batch = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      xdt_text_app_viewer: {
+        saved_media: {
+          edges: [
+            { node: { code: 'SP_1', pk: '701', taken_at: 1700001000, user: { username: 'alice' }, caption: { text: 'Saved 1' } } },
+            { node: { code: 'SP_2', pk: '702', taken_at: 1700000900, user: { username: 'bob' }, caption: { text: 'Saved 2' } } }
+          ],
+          page_info: { end_cursor: 'CUR_SAVED_1', has_next_page: true }
+        }
+      }
+    }
+  }, { source: 'relay', friendlyName: 'BarcelonaSavedPageRefetchableQuery' }, { feedKey: 'saved', pathname: '/saved', source: 'relay' });
+  assert(
+    JSON.stringify(savedPage1Batch.collections.feedsByKey.saved) === JSON.stringify(['SP_1', 'SP_2']) &&
+    savedPage1Batch.collections.feedPageInfoByKey.saved?.endCursor === 'CUR_SAVED_1' &&
+    savedPage1Batch.collections.feedPageInfoByKey.saved?.hasNextPage === true,
+    `36a saved_media page_info parse mismatch: ${JSON.stringify(savedPage1Batch.collections.feedPageInfoByKey)}`
+  );
+
+  const likedPage1Batch = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      xdt_text_app_viewer: {
+        liked_media: {
+          edges: [
+            { node: { code: 'LP_1', pk: '801', taken_at: 1700002000, user: { username: 'carol' }, caption: { text: 'Liked 1' } } }
+          ],
+          page_info: { end_cursor: 'CUR_LIKED_1', has_next_page: true }
+        }
+      }
+    }
+  }, { source: 'relay', friendlyName: 'BarcelonaLikedPageRefetchableQuery' }, { pathname: '/liked', source: 'relay' });
+  assert(
+    tco.RelayParser.hasLikedPayloadKeys({ data: { xdt_text_app_viewer: { liked_media: { edges: [] } } } }) === true &&
+    JSON.stringify(likedPage1Batch.collections.feedsByKey.liked) === JSON.stringify(['LP_1']) &&
+    likedPage1Batch.collections.feedPageInfoByKey.liked?.endCursor === 'CUR_LIKED_1' &&
+    likedPage1Batch.collections.feedPageInfoByKey.liked?.hasNextPage === true,
+    `36a liked_media page_info parse mismatch: ${JSON.stringify(likedPage1Batch.collections.feedPageInfoByKey)}`
+  );
+
+  // Preserve valid cursor when a later cursor-less batch arrives
+  const keepCurStore36 = new tco.Store({ ...tco.DEFAULT_CONFIG });
+  keepCurStore36.ingestBatch(savedPage1Batch, { commitFeed: true, append: false });
+  keepCurStore36.commitFeedPageInfo('saved', { endCursor: '' }, { silent: true });
+  assert(
+    keepCurStore36.getFeedPageInfo('saved')?.endCursor === 'CUR_SAVED_1' &&
+    keepCurStore36.getFeedPageInfo('saved')?.hasNextPage === true,
+    '36a store must preserve existing valid endCursor when incoming batch omits cursor'
+  );
+
+  // 36b & 36c: Isolated VM tests for /liked tap filter and fetchMoreFeed('saved') GraphQL append
+  const pgFetchCalls36 = [];
+  const pgSandbox36 = {
+    console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+    Map, Set, WeakMap, WeakSet, Date, Math, RegExp, JSON, Promise, Array, Object, Number, String, Boolean, Error, TypeError, URLSearchParams,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/liked', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/liked' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    document: {
+      body: { contains() { return false; } },
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        if (String(sel).includes('script')) {
+          return [{ textContent: '{"require":[["LSD",[],{"token":"lsd_pg_1"}],["DTSGInitialData",[],{"token":"dtsg_pg_1"}]]}' }];
+        }
+        return [];
+      },
+      addEventListener() {}, removeEventListener() {}
+    },
+    setTimeout: () => 0, clearTimeout: () => {},
+    fetch(url, init) {
+      pgFetchCalls36.push({ url, body: init?.body || '' });
+      return Promise.resolve({
+        ok: true,
+        url: 'https://www.threads.com/api/graphql',
+        text: () => Promise.resolve('for (;;);' + JSON.stringify({
+          data: {
+            xdt_text_app_viewer: {
+              saved_media: {
+                edges: [
+                  { node: { code: 'SP_3', pk: '703', taken_at: 1700000800, user: { username: 'dave' }, caption: { text: 'Saved 3' } } }
+                ],
+                page_info: { end_cursor: 'CUR_SAVED_2', has_next_page: false }
+              }
+            }
+          }
+        }))
+      });
+    }
+  };
+  pgSandbox36.window = pgSandbox36;
+  pgSandbox36.self = pgSandbox36;
+  pgSandbox36.globalThis = pgSandbox36;
+  const pgCtx36 = vm.createContext(pgSandbox36);
+  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+    const abs = path.join(EXTENSION_DIR, rel);
+    new vm.Script(fs.readFileSync(abs, 'utf8'), { filename: rel }).runInContext(pgCtx36);
+  }
+  const pgTco36 = pgSandbox36.window.TCO;
+  const pgLiveStore36 = new pgTco36.Store(pgTco36.DEFAULT_CONFIG);
+  pgTco36.FeedAdapter.handleRelayTapMessage({
+    meta: { ok: true, friendlyName: 'BarcelonaLikedPageRefetchableQuery', docId: '123456789', variables: { first: 4, after: 'INIT_L' } },
+    payload: {
+      data: {
+        xdt_text_app_viewer: {
+          liked_media: {
+            edges: [
+              { node: { code: 'LP_TAP_1', pk: '802', taken_at: 1700002100, user: { username: 'eve' }, caption: { text: 'Liked tap 1' } } }
+            ],
+            page_info: { end_cursor: 'CUR_LIKED_2', has_next_page: true }
+          }
+        }
+      }
+    }
+  });
+  assert(
+    pgLiveStore36.collections.feedsByKey.liked.includes('LP_TAP_1') &&
+    pgLiveStore36.getFeedPageInfo('liked')?.endCursor === 'CUR_LIKED_2',
+    `36b /liked tap filter must accept BarcelonaLikedPageRefetchableQuery, got liked=${JSON.stringify(pgLiveStore36.collections.feedsByKey.liked)}`
+  );
+
+  pgLiveStore36.ingestBatch(savedPage1Batch, { commitFeed: true, append: false });
+  const pgFetchPromise = pgTco36.FeedAdapter.fetchMoreFeed('saved');
+  const pgParams = new URLSearchParams(pgFetchCalls36[0]?.body || '');
+  const pgVars = JSON.parse(pgParams.get('variables') || '{}');
+  assert(
+    pgFetchPromise && typeof pgFetchPromise.then === 'function' &&
+    pgFetchCalls36.length === 1 &&
+    pgFetchCalls36[0].url.endsWith('/api/graphql') &&
+    pgParams.get('doc_id') === '29558240287163192' &&
+    pgParams.get('fb_api_req_friendly_name') === 'BarcelonaSavedPageRefetchableQuery' &&
+    pgParams.get('lsd') === 'lsd_pg_1' &&
+    pgParams.get('fb_dtsg') === 'dtsg_pg_1' &&
+    pgVars.after === 'CUR_SAVED_1',
+    `36c fetchMoreFeed("saved") request mismatch: calls=${pgFetchCalls36.length} params=${pgParams.toString()}`
+  );
+  // Simulate page 2 append into the same live store (matching fetchMoreFeed's append: true contract)
+  const savedPage2Batch = pgTco36.RelayParser.normalizeRelayPayload({
+    data: {
+      xdt_text_app_viewer: {
+        saved_media: {
+          edges: [
+            { node: { code: 'SP_3', pk: '703', taken_at: 1700000800, user: { username: 'dave' }, caption: { text: 'Saved 3' } } }
+          ],
+          page_info: { end_cursor: 'CUR_SAVED_2', has_next_page: false }
+        }
+      }
+    }
+  }, { source: 'relay', friendlyName: 'BarcelonaSavedPageRefetchableQuery' }, { feedKey: 'saved', pathname: '/saved', source: 'relay' });
+  pgLiveStore36.ingestBatch(savedPage2Batch, { commitFeed: true, append: true });
+  assert(
+    JSON.stringify(pgLiveStore36.collections.feedsByKey.saved) === JSON.stringify(['SP_1', 'SP_2', 'SP_3']) &&
+    pgLiveStore36.getFeedPageInfo('saved')?.endCursor === 'CUR_SAVED_2' &&
+    pgLiveStore36.getFeedPageInfo('saved')?.hasNextPage === false,
+    `36c saved page 2 append mismatch: saved=${JSON.stringify(pgLiveStore36.collections.feedsByKey.saved)} pi=${JSON.stringify(pgLiveStore36.getFeedPageInfo('saved'))}`
+  );
+
+  // 36d: Footer hides Load More when exhausted and avoids go-home when saved has valid endCursor
+  const ftStore36 = new tco.Store({ ...tco.DEFAULT_CONFIG });
+  ftStore36.ingestBatch(savedPage1Batch, { commitFeed: true, append: false });
+  ftStore36.folder = 'saved';
+  ftStore36.setActiveFeedKey('saved', { silent: true });
+  const ftScroll36 = {
+    _html: '',
+    get innerHTML() { return this._html; },
+    set innerHTML(v) { this._html = v; if (!v) this.children = []; },
+    scrollTop: 0,
+    children: [],
+    appendChild() {},
+    insertBefore(n) { this.children.push(n); return n; },
+    querySelectorAll() { return []; }
+  };
+  const origGetKind36 = tco.Extractor.getPageFeedKind;
+  tco.Extractor.getPageFeedKind = () => 'other';
+  const renderedBlocks36 = [];
+  const origPatch36 = tco.Dom.patchKeyedChildren;
+  tco.Dom.patchKeyedChildren = (_el, items) => { renderedBlocks36.length = 0; renderedBlocks36.push(...(items || [])); };
+  try {
+    tco.FeedView.renderPostList({ store: ftStore36 }, ftScroll36, ftStore36.getFeedPosts('saved'), { feedKey: 'saved', allowLoadMore: true });
+    const footerOpen = renderedBlocks36.find((b) => b.key === 'footer');
+    assert(footerOpen && footerOpen.html.includes('data-act="load-more"'), '36d saved with valid cursor must render data-act="load-more" even off-route');
+    ftStore36.commitFeedPageInfo('saved', { endCursor: '', hasNextPage: false }, { silent: true });
+    tco.FeedView.renderPostList({ store: ftStore36 }, ftScroll36, ftStore36.getFeedPosts('saved'), { feedKey: 'saved', allowLoadMore: true });
+    const footerDone = renderedBlocks36.find((b) => b.key === 'footer');
+    assert(!footerDone, '36d saved with hasNextPage=false must omit Load More footer');
+  } finally {
+    tco.Extractor.getPageFeedKind = origGetKind36;
+    tco.Dom.patchKeyedChildren = origPatch36;
+  }
+
   return casesRun;
 }
 

@@ -31,6 +31,7 @@
     toggleSave: Feed.toggleSave,
     fetchPostDetailReplies: Feed.fetchPostDetailReplies,
     fetchMorePostReplies: Feed.fetchMorePostReplies,
+    fetchMoreFeed: Feed.fetchMoreFeed,
     openPostDetail: Feed.openPostDetail,
     navigateFeed: Feed.navigateFeed,
     navigateHome: Feed.navigateHome,

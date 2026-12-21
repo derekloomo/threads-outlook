@@ -249,6 +249,41 @@
 
   function pullMoreFeed(ctx) {
     const store = ctx.store;
+    const activeKey = resolveFeedRenderKey(store);
+    if (activeKey === 'saved' || activeKey === 'liked') {
+      const pageInfo = store.getFeedPageInfo?.(activeKey);
+      if (pageInfo && pageInfo.hasNextPage === false) {
+        return;
+      }
+      if (store.loadingMore) return;
+      const hasDirectCursor = Boolean(pageInfo?.hasNextPage && pageInfo?.endCursor);
+      if (typeof TCO.Extractor?.fetchMoreFeed === 'function' && (hasDirectCursor || !isOffActiveFeed(store))) {
+        store.loadingMore = true;
+        renderParts(ctx, ['list', 'status']);
+        Promise.resolve(TCO.Extractor.fetchMoreFeed(activeKey))
+          .then((res) => {
+            if (res?.via === 'scroll') {
+              setTimeout(() => {
+                if (store.loadingMore) {
+                  store.loadingMore = false;
+                  renderParts(ctx, ['list', 'status']);
+                }
+              }, 3200);
+              return;
+            }
+            store.loadingMore = false;
+            if (res?.reason === 'session_expired') {
+              ctx.toast?.(store.t().toasts.sessionExpired);
+            }
+            renderParts(ctx, ['folders', 'list', 'status']);
+          })
+          .catch(() => {
+            store.loadingMore = false;
+            renderParts(ctx, ['list', 'status']);
+          });
+        return;
+      }
+    }
     if (isOffActiveFeed(store)) {
       returnToActiveFeed(ctx);
       return;
@@ -943,13 +978,18 @@
       }
     }
 
-    if (allowLoadMore) {
+    const isSavedOrLiked = activeKey === 'saved' || activeKey === 'liked';
+    const feedPageInfo = isSavedOrLiked ? store.getFeedPageInfo?.(activeKey) : null;
+    const feedExhausted = Boolean(feedPageInfo && feedPageInfo.hasNextPage === false);
+    const canDirectCursorMore = Boolean(isSavedOrLiked && feedPageInfo?.hasNextPage && feedPageInfo?.endCursor);
+    const footerOffFeed = offFeed && !canDirectCursorMore;
+    if (allowLoadMore && !feedExhausted) {
       blocks.push({
         key: 'footer',
         html: `
           <div class="tco-list-footer">
-            <button type="button" class="tco-btn" data-act="${offFeed ? 'go-home' : 'load-more'}">
-              ${store.loadingMore ? ls.syncingMore : offFeed ? ls.returnInboxMore : ls.loadMore}
+            <button type="button" class="tco-btn" data-act="${footerOffFeed ? 'go-home' : 'load-more'}">
+              ${store.loadingMore ? ls.syncingMore : footerOffFeed ? ls.returnInboxMore : ls.loadMore}
             </button>
           </div>
         `

@@ -32,8 +32,9 @@
   }
 
   const SAVED_COLLECTION_KEY_RE = /^(saved_posts|saved_media|saved_posts_connection|saved_media_connection|xdt_api__v1__feed__saved)$/i;
+  const LIKED_COLLECTION_KEY_RE = /^(liked_posts|liked_media|liked_posts_connection|liked_media_connection|xdt_api__v1__feed__liked)$/i;
 
-  function hasSavedPayloadKeys(payload) {
+  function hasPayloadCollectionMatch(payload, keyRe, tokenRe) {
     if (!payload || typeof payload !== 'object') return false;
     const stack = [payload];
     const visited = new WeakSet();
@@ -50,7 +51,7 @@
         for (let i = cur.length - 1; i >= 0; i--) {
           const item = cur[i];
           if (typeof item === 'string') {
-            if (/BarcelonaSaved/i.test(item)) return true;
+            if (tokenRe.test(item)) return true;
           } else if (item && typeof item === 'object' && !visited.has(item)) {
             stack.push(item);
           }
@@ -59,11 +60,11 @@
       }
 
       for (const [key, val] of Object.entries(cur)) {
-        if (SAVED_COLLECTION_KEY_RE.test(key) || /BarcelonaSaved/i.test(key)) {
+        if (keyRe.test(key) || tokenRe.test(key)) {
           return true;
         }
         if (typeof val === 'string') {
-          if (/BarcelonaSaved/i.test(val)) return true;
+          if (tokenRe.test(val)) return true;
         } else if (val && typeof val === 'object' && !visited.has(val)) {
           stack.push(val);
         }
@@ -72,14 +73,23 @@
     return false;
   }
 
+  function hasSavedPayloadKeys(payload) {
+    return hasPayloadCollectionMatch(payload, SAVED_COLLECTION_KEY_RE, /BarcelonaSaved/i);
+  }
+
+  function hasLikedPayloadKeys(payload) {
+    return hasPayloadCollectionMatch(payload, LIKED_COLLECTION_KEY_RE, /BarcelonaLiked/i);
+  }
+
   function inferFeedKey(meta = null, pathname = '', rawPayload = null) {
     const fname = String(meta?.friendlyName || '');
-    if (/BarcelonaLikedPageViewerQuery|LikedPageViewer|Liked/i.test(fname)) return 'liked';
+    if (/BarcelonaLiked|LikedPageViewer|LikedPageRefetch|LikedPosts|liked_posts|liked_media|xdt_api__v1__feed__liked|Liked/i.test(fname)) return 'liked';
     if (/BarcelonaSavedPageViewerQuery|BarcelonaSaved|SavedPageViewer|SavedPosts|saved_posts|saved_media|xdt_api__v1__feed__saved|Saved/i.test(fname)) return 'saved';
     if (/Following/i.test(fname)) return 'following';
     if (/Search/i.test(fname)) return 'search';
     if (/ForYou/i.test(fname)) return 'for_you';
     if (/Profile|UserPosts/i.test(fname)) return 'profile';
+    if (hasLikedPayloadKeys(rawPayload)) return 'liked';
     if (hasSavedPayloadKeys(rawPayload)) return 'saved';
 
     const rawPath = String(
@@ -332,8 +342,25 @@
     let containingChain = null;
     let replyPageInfo = null;
     let replyPageInfoPriority = 0;
+    const feedPageCandidates = Object.create(null);
     let steps = 0;
     const MAX_NODES = 40000;
+
+    const considerFeedPageInfo = (targetKey, pi, priority) => {
+      if (!targetKey || !pi || typeof pi !== 'object' || typeof pi.has_next_page !== 'boolean') return;
+      const incomingHasCursor = Boolean(pi.end_cursor);
+      const prev = feedPageCandidates[targetKey];
+      if (!prev) {
+        feedPageCandidates[targetKey] = { pi, priority };
+        return;
+      }
+      const prevHasCursor = Boolean(prev.pi?.end_cursor);
+      if (priority > prev.priority) {
+        feedPageCandidates[targetKey] = { pi, priority };
+      } else if (priority === prev.priority && (!prevHasCursor && (incomingHasCursor || pi.has_next_page === false))) {
+        feedPageCandidates[targetKey] = { pi, priority };
+      }
+    };
 
     const recordAncestors = (postId, ancestorRecs) => {
       if (!postId || !Array.isArray(ancestorRecs) || !ancestorRecs.length) return;
@@ -457,6 +484,12 @@
         } else if (item.saved_media && typeof item.saved_media === 'object') {
           const rec = recordPost(item.saved_media);
           if (rec?.id) orderedFeedIds.push(rec.id);
+        } else if (item.liked_post && typeof item.liked_post === 'object') {
+          const rec = recordPost(item.liked_post);
+          if (rec?.id) orderedFeedIds.push(rec.id);
+        } else if (item.liked_media && typeof item.liked_media === 'object') {
+          const rec = recordPost(item.liked_media);
+          if (rec?.id) orderedFeedIds.push(rec.id);
         } else if (isRawPostLike(item)) {
           const rec = recordPost(item);
           if (rec?.id) orderedFeedIds.push(rec.id);
@@ -491,6 +524,29 @@
       }
       if (Array.isArray(cur.saved_media) && cur.saved_media.length) {
         extractListContainer(cur.saved_media, false);
+      }
+      if (Array.isArray(cur.liked_posts) && cur.liked_posts.length) {
+        extractListContainer(cur.liked_posts, false);
+      }
+      if (Array.isArray(cur.liked_media) && cur.liked_media.length) {
+        extractListContainer(cur.liked_media, false);
+      }
+
+      if (cur.saved_media?.page_info) considerFeedPageInfo('saved', cur.saved_media.page_info, 3);
+      if (cur.saved_posts?.page_info) considerFeedPageInfo('saved', cur.saved_posts.page_info, 3);
+      if (cur.saved_media_connection?.page_info) considerFeedPageInfo('saved', cur.saved_media_connection.page_info, 3);
+      if (cur.saved_posts_connection?.page_info) considerFeedPageInfo('saved', cur.saved_posts_connection.page_info, 3);
+      if (cur.liked_media?.page_info) considerFeedPageInfo('liked', cur.liked_media.page_info, 3);
+      if (cur.liked_posts?.page_info) considerFeedPageInfo('liked', cur.liked_posts.page_info, 3);
+      if (cur.liked_media_connection?.page_info) considerFeedPageInfo('liked', cur.liked_media_connection.page_info, 3);
+      if (cur.liked_posts_connection?.page_info) considerFeedPageInfo('liked', cur.liked_posts_connection.page_info, 3);
+      if (
+        (feedKey === 'saved' || feedKey === 'liked') &&
+        cur.page_info &&
+        typeof cur.page_info.has_next_page === 'boolean' &&
+        (Array.isArray(cur.edges) || Array.isArray(cur.items))
+      ) {
+        considerFeedPageInfo(feedKey, cur.page_info, 1);
       }
 
       if (Array.isArray(cur.thread_items) && cur.thread_items.length) {
@@ -727,6 +783,15 @@
             }
           }
         }
+      }
+      for (const [targetKey, entry] of Object.entries(feedPageCandidates)) {
+        const pi = entry?.pi;
+        if (!pi) continue;
+        batch.collections.feedPageInfoByKey[targetKey] = {
+          endCursor: String(pi.end_cursor || ''),
+          hasNextPage: Boolean(pi.has_next_page && pi.end_cursor),
+          loadingMore: false
+        };
       }
     }
 
@@ -2262,6 +2327,7 @@
   TCO.RelayParser = {
     inferFeedKey,
     hasSavedPayloadKeys,
+    hasLikedPayloadKeys,
     formatApiCount,
     parseTapMessagePayloads,
     relayPostToRecord,
