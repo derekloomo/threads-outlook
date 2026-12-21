@@ -6,6 +6,14 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-21
+
+- **修復正式版貼文回覆與撰寫入口**：啟用 Beta 功能後，現在會正常顯示主閱讀區貼文回覆、內置撰寫按鈕與草稿資料夾，並可直接使用 `R` / `N` 快捷鍵。
+
+---
+
+- **Fixed Post Reply & Compose in Release Builds**: Enabling Beta features now properly shows the in-pane Reply button, Compose controls, Drafts folder, and `R` / `N` shortcuts in release builds.
+
 ## [1.7.1] - 2026-12-18
 
 繁體中文
