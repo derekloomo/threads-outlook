@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.0.1';
-  TCO.VERSION_DISPLAY = '1.8.0-dev.1 (1221-1155)';
+  TCO.VERSION = '1.8.0.2';
+  TCO.VERSION_DISPLAY = '1.8.0-dev.2 (1221-1509)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -28,6 +28,8 @@
 
   TCO.isBetaActive = (cfg) => Boolean(cfg?.enableBetaFeatures);
 
+  TCO.resolveColorScheme = (cfg) => (cfg?.colorScheme === 'dark' ? 'dark' : 'light');
+
   TCO.DEFAULT_CONFIG = {
     enabled: true,
     blurMedia: true,
@@ -39,6 +41,7 @@
     displayName: 'Current User',
     tabTitle: 'Inbox - Mail',
     uiLang: 'en',
+    colorScheme: 'light',
     theme: 'classic-mail'
   };
 
@@ -368,9 +371,15 @@
         dmAttachImage: 'Attach image',
         send: 'Send',
         composeBtn: 'Compose',
+        backToList: 'Back to list',
+        toggleStar: 'Star / Follow up',
+        markRead: 'Mark as read',
         selectToRead: 'Select an item to read',
         selectToReadSub: 'Nothing is selected',
         markUnread: 'Mark as unread',
+        savePost: 'Save to Threads',
+        unsavePost: 'Remove from Saved',
+        flagPost: 'Flag for follow up',
         clickToViewImg: 'Click to view image (auto-hides when switching posts)',
         clickToHideImg: 'Re-blur'
       },
@@ -392,6 +401,8 @@
         optBlankStart: 'Start with Blank Reading Pane',
         optBeta: 'Enable Direct Messages (Beta)',
         optFolders: 'Show Folder Pane',
+        schemeLight: 'Appearance: Light',
+        schemeDark: 'Appearance: Dark',
         newDraft: 'New E-mail Message (Draft)',
         nativeCompose: 'Switch to Original Threads Composer',
         qsSync: 'Sync / Load More Messages',
@@ -434,6 +445,9 @@
         sessionExpired: 'Threads session expired — refresh tab (F5)',
         reposted: 'Repost triggered on Threads',
         repostFail: 'Open original post or sign in to Threads',
+        saved: 'Saved to Threads',
+        unsaved: 'Removed from Saved',
+        saveFail: 'Could not update Saved — sign in or refresh (F5)',
         copied: 'Post link copied',
         draftSaved: 'Draft saved to Drafts folder',
         replySent: 'Reply posted to Threads',
@@ -468,6 +482,8 @@
         markedRead: 'Marked read ✓',
         liked: 'Liked ✓',
         reposted: 'Reposted ✓',
+        saved: 'Saved ✓',
+        unsaved: 'Unsaved ✓',
         flagged: 'Flagged ✓',
         unflagged: 'Unflagged ✓',
         reblurred: 'Hidden ✓',
@@ -655,9 +671,15 @@
         dmAttachImage: '附加圖片',
         send: '傳送',
         composeBtn: '撰寫',
+        backToList: '返回列表',
+        toggleStar: '加上星號／追蹤',
+        markRead: '標示為已讀',
         selectToRead: '請選擇項目以進行閱讀',
         selectToReadSub: '尚未選取任何項目',
         markUnread: '標示為未讀',
+        savePost: '儲存至 Threads',
+        unsavePost: '取消儲存',
+        flagPost: '加上後續追蹤旗標',
         clickToViewImg: '按一下檢視圖片（切換貼文時自動重新模糊）',
         clickToHideImg: '重新模糊'
       },
@@ -679,6 +701,8 @@
         optBlankStart: '啟動時保持閱讀窗空白',
         optBeta: '啟用私訊 DM（Beta）',
         optFolders: '顯示左側資料夾窗格',
+        schemeLight: '外觀：淺色',
+        schemeDark: '外觀：深色',
         newDraft: '開啟偽裝撰寫草稿（工作筆記）',
         nativeCompose: '切換至原版 Threads 發文',
         qsSync: '立即同步 / 載入更多貼文',
@@ -721,6 +745,9 @@
         sessionExpired: 'Threads 登入狀態已過期，請按 F5 重新整理分頁',
         reposted: '已觸發 Threads 轉發',
         repostFail: '請先開啟原始貼文或登入 Threads',
+        saved: '已儲存至 Threads 收藏',
+        unsaved: '已從 Threads 收藏移除',
+        saveFail: '無法更新收藏狀態，請確認已登入或按 F5 重新整理',
         copied: '已複製貼文連結',
         draftSaved: '已將草稿儲存至「草稿」資料夾',
         replySent: '已發佈回覆至 Threads',
@@ -755,6 +782,8 @@
         markedRead: '已標示已讀 ✓',
         liked: '已讚好 ✓',
         reposted: '已轉發 ✓',
+        saved: '已儲存 ✓',
+        unsaved: '已取消儲存 ✓',
         flagged: '已加上旗標 ✓',
         unflagged: '已取消旗標 ✓',
         reblurred: '已隱藏 ✓',

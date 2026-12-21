@@ -169,7 +169,8 @@
         reposts
       },
       viewerState: {
-        isLiked: Boolean(src.isLiked ?? viewerSrc?.isLiked)
+        isLiked: Boolean(src.isLiked ?? viewerSrc?.isLiked),
+        isSaved: Boolean(src.isSaved ?? viewerSrc?.isSaved)
       },
       thread,
       hasMedia: media.length > 0 || Boolean(repostedPost?.hasMedia)
@@ -311,6 +312,7 @@
       prev.metrics.repliesLabel !== next.metrics.repliesLabel ||
       prev.metrics.repostsLabel !== next.metrics.repostsLabel ||
       prev.viewerState.isLiked !== next.viewerState.isLiked ||
+      Boolean(prev.viewerState?.isSaved) !== Boolean(next.viewerState?.isSaved) ||
       prev.thread.depth !== next.thread.depth ||
       prev.thread.hasExpandReplies !== next.thread.hasExpandReplies
     );

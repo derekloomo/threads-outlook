@@ -12,6 +12,7 @@
     displayName: 'Current User',
     tabTitle: 'Inbox - Mail',
     uiLang: 'en',
+    colorScheme: 'light',
     theme: 'classic-mail'
   };
 
@@ -26,11 +27,16 @@
     en: {
       appTitle: 'Working with Threads',
       appSubtitle: 'Classic Mail Workspace · Desktop Light',
+      appSubtitleDark: 'Classic Mail Workspace · Desktop Dark',
       appSubtitleModern: 'Modern Inbox Workspace · Desktop Light',
+      appSubtitleModernDark: 'Modern Inbox Workspace · Desktop Dark',
       langSection: 'Display Language',
       themeSection: 'Workspace Theme',
       themeClassic: 'Classic Mail',
       themeModern: 'Modern Inbox',
+      schemeSection: 'Appearance',
+      schemeLight: 'Light',
+      schemeDark: 'Dark',
       privacySection: 'Privacy & Display',
       blurMedia: 'Blur images & videos by default',
       hoverPeek: 'Reveal blurred media on hover',
@@ -52,11 +58,16 @@
     'zh-Hant': {
       appTitle: 'Working with Threads',
       appSubtitle: '經典郵件介面 · 桌面淺色模式',
+      appSubtitleDark: '經典郵件介面 · 桌面深色模式',
       appSubtitleModern: '現代收件匣介面 · 桌面淺色模式',
+      appSubtitleModernDark: '現代收件匣介面 · 桌面深色模式',
       langSection: '顯示語言',
       themeSection: '介面主題',
       themeClassic: '經典郵件',
       themeModern: '現代收件匣',
+      schemeSection: '外觀模式',
+      schemeLight: '淺色',
+      schemeDark: '深色',
       privacySection: '私隱與顯示',
       blurMedia: '預設模糊圖片及影片',
       hoverPeek: '滑鼠懸停時預覽模糊媒體',
@@ -91,9 +102,10 @@
     statusText: document.getElementById('status-text'),
     statusBadge: document.getElementById('status-badge'),
     versionTag: document.getElementById('version-tag'),
-    appSubtitle: document.getElementById('app-subtitle'),
+    appSubtitle: document.getElementById('app-subtitle') || document.querySelector('.brand-sub'),
     langBtns: Array.from(document.querySelectorAll('.seg-btn[data-lang]')),
-    themeBtns: Array.from(document.querySelectorAll('.seg-btn[data-theme-opt]'))
+    themeBtns: Array.from(document.querySelectorAll('.seg-btn[data-theme-opt]')),
+    schemeBtns: Array.from(document.querySelectorAll('.seg-btn[data-scheme]'))
   };
 
   let state = { ...DEFAULT_CONFIG };
@@ -125,6 +137,31 @@
 
   const langPack = () => STRINGS[state.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en'];
 
+  function resolveColorScheme(mode) {
+    return mode === 'dark' ? 'dark' : 'light';
+  }
+
+  function applySubtitle() {
+    if (!els.appSubtitle) return;
+    const t = langPack();
+    const activeTheme = state.theme === 'modern-inbox' ? 'modern-inbox' : 'classic-mail';
+    const resolved = resolveColorScheme(state.colorScheme);
+    if (activeTheme === 'modern-inbox') {
+      els.appSubtitle.textContent = resolved === 'dark' ? t.appSubtitleModernDark : t.appSubtitleModern;
+    } else {
+      els.appSubtitle.textContent = resolved === 'dark' ? t.appSubtitleDark : t.appSubtitle;
+    }
+  }
+
+  function applyColorScheme() {
+    const resolved = resolveColorScheme(state.colorScheme);
+    document.documentElement.dataset.colorScheme = resolved;
+    applySubtitle();
+    els.schemeBtns.forEach((btn) => {
+      btn.classList.toggle('is-selected', btn.dataset.scheme === resolved);
+    });
+  }
+
   function applyLocalization() {
     const t = langPack();
     document.documentElement.lang = state.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en';
@@ -136,9 +173,6 @@
     });
 
     const activeTheme = state.theme === 'modern-inbox' ? 'modern-inbox' : 'classic-mail';
-    if (els.appSubtitle) {
-      els.appSubtitle.textContent = activeTheme === 'modern-inbox' ? t.appSubtitleModern : t.appSubtitle;
-    }
 
     els.langBtns.forEach((btn) => {
       btn.classList.toggle('is-selected', btn.dataset.lang === state.uiLang);
@@ -147,6 +181,7 @@
       btn.classList.toggle('is-selected', btn.dataset.themeOpt === activeTheme);
     });
 
+    applyColorScheme();
     renderStatus();
   }
 
@@ -279,6 +314,16 @@
         if (nextTheme === curTheme) return;
         broadcastPatch({ theme: nextTheme })
           .then(() => applyLocalization())
+          .catch((err) => console.warn('[TCO popup]', err));
+      });
+    });
+
+    els.schemeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextScheme = btn.dataset.scheme === 'dark' ? 'dark' : 'light';
+        if (nextScheme === state.colorScheme) return;
+        broadcastPatch({ colorScheme: nextScheme })
+          .then(() => applyColorScheme())
           .catch((err) => console.warn('[TCO popup]', err));
       });
     });

@@ -113,6 +113,12 @@
             ${store.folderCollapsed ? TCO.Icons.get('chevRight') : TCO.Icons.get('chevLeft')}
           </button>
         </div>
+        <div class="tco-modern-only tco-sidebar-compose-wrap">
+          <button type="button" class="tco-modern-compose" data-act="new-mail" title="${esc(tr.reading?.composeBtn || 'Compose')}">
+            ${TCO.Icons.get('newMail')}
+            <span class="tco-modern-compose-label">${esc(tr.reading?.composeBtn || 'Compose')}</span>
+          </button>
+        </div>
         <div class="tco-folder-tree">
           ${sectionsHtml}
           ${buildVer ? `<div class="tco-folder-ver" title="Extension build version">v${esc(buildVer)}</div>` : ''}

@@ -56,6 +56,19 @@
   const permalinkHydrateTs = new Map();
   const POST_DETAIL_PATH_RE = /^(?:\/@([^/]+))?\/(?:post|t)\/([A-Za-z0-9_-]+)(?:\/(?!(?:activity|likes|reposts|quotes)(?:\/|$)).*)?$/i;
 
+  const DEFAULT_SAVE_QUERY = {
+    friendlyName: 'useBarcelonaSaveMutationSaveMutation',
+    docId: '29589152237370538',
+    variables: { entry_point: 'feed_ufi', module: 'ig_text_feed_timeline' },
+    idKey: 'media_id'
+  };
+  const DEFAULT_UNSAVE_QUERY = {
+    friendlyName: 'useBarcelonaSaveMutationUnsaveMutation',
+    docId: '29002350549447790',
+    variables: { module: 'ig_text_feed_timeline' },
+    idKey: 'media_id'
+  };
+
   const relaySessionCache = {
     lsd: null,
     fbDtsg: null,
@@ -64,7 +77,9 @@
     likeQuery: null,
     unlikeQuery: null,
     repostQuery: null,
-    unrepostQuery: null
+    unrepostQuery: null,
+    saveQuery: null,
+    unsaveQuery: null
   };
 
   function getBaseOrigin() {
@@ -191,8 +206,50 @@
           variables: meta.variables && typeof meta.variables === 'object' ? meta.variables : {},
           idKey: findLikeIdKey(meta.variables)
         };
+      } else if (/UnsaveMutation/i.test(meta.friendlyName)) {
+        relaySessionCache.unsaveQuery = {
+          friendlyName: String(meta.friendlyName),
+          docId: String(meta.docId),
+          variables: meta.variables && typeof meta.variables === 'object' ? meta.variables : {},
+          idKey: findLikeIdKey(meta.variables)
+        };
+      } else if (/SaveMutation/i.test(meta.friendlyName)) {
+        relaySessionCache.saveQuery = {
+          friendlyName: String(meta.friendlyName),
+          docId: String(meta.docId),
+          variables: meta.variables && typeof meta.variables === 'object' ? meta.variables : {},
+          idKey: findLikeIdKey(meta.variables)
+        };
       }
     }
+  }
+
+  function ensureRelayTokens() {
+    if (relaySessionCache.lsd && relaySessionCache.fbDtsg) return;
+    if (typeof document === 'undefined') return;
+    try {
+      if (!relaySessionCache.fbDtsg) {
+        const dtsgInput = document.querySelector?.('input[name="fb_dtsg"]');
+        if (dtsgInput?.value) relaySessionCache.fbDtsg = String(dtsgInput.value);
+      }
+      const scripts = document.querySelectorAll?.('script[type="application/json"], script:not([src])') || [];
+      for (const sc of scripts) {
+        const raw = sc?.textContent || '';
+        if (!raw) continue;
+        if (!relaySessionCache.lsd) {
+          const mLsd = raw.match(/"LSD"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
+            raw.match(/"lsd"\s*:\s*"([^"]+)"/);
+          if (mLsd?.[1]) relaySessionCache.lsd = String(mLsd[1]);
+        }
+        if (!relaySessionCache.fbDtsg) {
+          const mDtsg = raw.match(/"DTSGInitialData"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
+            raw.match(/"DTSGInitData"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
+            raw.match(/"fb_dtsg"\s*:\s*"([^"]+)"/);
+          if (mDtsg?.[1]) relaySessionCache.fbDtsg = String(mDtsg[1]);
+        }
+        if (relaySessionCache.lsd && relaySessionCache.fbDtsg) break;
+      }
+    } catch (_) {}
   }
 
   const FEED_ROUTES = {
@@ -1293,6 +1350,47 @@
       }
     }
 
+    if (/SaveMutation|UnsaveMutation/i.test(fname)) {
+      const isUnsave = /UnsaveMutation/i.test(fname);
+      const vars = meta?.variables || {};
+      const rawTarget = String(vars.media_id || vars.mediaID || vars.mediaId || vars.postId || vars.post_id || vars.code || '').split('_')[0];
+      let targetId = rawTarget;
+      if (targetId && apiCodeByMediaPk.has(targetId)) {
+        targetId = apiCodeByMediaPk.get(targetId);
+      } else if (targetId) {
+        const postsMap = TCO.Store?.getActive?.()?.entities?.posts;
+        if (postsMap) {
+          for (const rec of Object.values(postsMap)) {
+            if (rec && rec.pk === targetId && rec.id) {
+              targetId = rec.id;
+              break;
+            }
+          }
+        }
+      }
+      if (targetId && !/^[A-Za-z0-9_-]+$/.test(targetId)) targetId = '';
+      if (!targetId) {
+        const activeSaves = TCO.Store?.getActive?.()?.pending?.saves;
+        const keys = activeSaves ? Object.keys(activeSaves) : [];
+        if (keys.length === 1) targetId = keys[0];
+      }
+      if (targetId) {
+        const mediaObj = payload?.data?.data?.media || payload?.data?.media || null;
+        const serverSaved = typeof mediaObj?.has_viewer_saved === 'boolean'
+          ? mediaObj.has_viewer_saved
+          : !isUnsave;
+        const recRes = TCO.Store?.reconcileSaveMutation?.(targetId, {
+          ok,
+          isSaved: ok ? serverSaved : undefined
+        });
+        if (recRes?.rolledBack) {
+          const view = TCO.Runtime?.getView?.();
+          view?.toast?.(view.store?.t?.()?.toasts?.saveFail || 'Save failed');
+        }
+      }
+      return;
+    }
+
     const createdRaw =
       payload?.data?.xdt_create_reply?.post ||
       payload?.data?.xdt_create_reply?.reply ||
@@ -1598,6 +1696,92 @@
         resolve({ ok: true, via: 'dom' });
       }, 250);
     });
+  }
+
+  function toggleSave(postId, shouldSave) {
+    if (!postId) return Promise.resolve({ ok: false, reason: 'missing_id' });
+    ensureRelayTokens();
+    const saveFlag = Boolean(shouldSave);
+    const q = (saveFlag ? relaySessionCache.saveQuery : relaySessionCache.unsaveQuery) ||
+      (saveFlag ? DEFAULT_SAVE_QUERY : DEFAULT_UNSAVE_QUERY);
+    const targetMediaId = String(TCO.Store?.getPost?.(postId)?.pk || apiMediaPkByCode.get(postId) || '')
+      .split('_')[0]
+      .trim();
+    const token = relaySessionCache.lsd || relaySessionCache.fbDtsg;
+    if (
+      !/^\d+$/.test(targetMediaId) ||
+      !token ||
+      typeof fetch !== 'function' ||
+      typeof URLSearchParams !== 'function'
+    ) {
+      return Promise.resolve({ ok: false, reason: 'missing_pk_or_token' });
+    }
+
+    try {
+      const nextVars = JSON.parse(JSON.stringify(q.variables || {}));
+      delete nextVars.ranking_info_token;
+      delete nextVars.nav_chain;
+      nextVars.media_id = targetMediaId;
+      nextVars.module = nextVars.module || 'ig_text_feed_timeline';
+      if (saveFlag) {
+        nextVars.entry_point = nextVars.entry_point || 'feed_ufi';
+      }
+
+      const body = new URLSearchParams();
+      if (relaySessionCache.lsd) body.set('lsd', relaySessionCache.lsd);
+      if (relaySessionCache.fbDtsg) body.set('fb_dtsg', relaySessionCache.fbDtsg);
+      body.set('doc_id', q.docId);
+      body.set('fb_api_req_friendly_name', q.friendlyName);
+      body.set('variables', JSON.stringify(nextVars));
+
+      return fetch(`${getBaseOrigin()}/api/graphql`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      })
+        .then((resp) => {
+          const respUrl = String(resp?.url || '');
+          if (respUrl && /\/login(\/|\?|$)/i.test(respUrl)) {
+            TCO.Store?.reconcileSaveMutation?.(postId, { ok: false });
+            return { __tcoSessionExpired: true };
+          }
+          if (!resp || !resp.ok) throw new Error(`HTTP ${resp?.status || 0}`);
+          return resp.text();
+        })
+        .then((raw) => {
+          if (raw && typeof raw === 'object' && raw.__tcoSessionExpired) {
+            return { ok: false, reason: 'session_expired' };
+          }
+          const cleaned = String(raw || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
+          const json = cleaned ? JSON.parse(cleaned) : {};
+          const hasErrors = Array.isArray(json?.errors) && json.errors.length > 0;
+          const mediaObj =
+            json?.data?.data?.media ||
+            json?.data?.media ||
+            json?.data?.xdt_save_media?.media ||
+            json?.data?.xdt_unsave_media?.media ||
+            null;
+          let stateOk = true;
+          if (mediaObj && Object.prototype.hasOwnProperty.call(mediaObj, 'has_viewer_saved')) {
+            const val = mediaObj.has_viewer_saved;
+            stateOk = saveFlag ? val === true : (val === false || val === null || val === undefined);
+          }
+          const ok = !hasErrors && stateOk;
+          if (ok) {
+            TCO.Store?.reconcileSaveMutation?.(postId, { ok: true, isSaved: saveFlag });
+            return { ok: true, via: 'graphql' };
+          }
+          TCO.Store?.reconcileSaveMutation?.(postId, { ok: false });
+          return { ok: false, reason: 'graphql_error' };
+        })
+        .catch(() => {
+          TCO.Store?.reconcileSaveMutation?.(postId, { ok: false });
+          return { ok: false, reason: 'graphql_failed' };
+        });
+    } catch (_) {
+      return Promise.resolve({ ok: false, reason: 'graphql_failed' });
+    }
   }
 
   function triggerPostAction(postId, kind) {
@@ -2249,6 +2433,8 @@
     triggerPostAction,
     toggleLike,
     toggleRepost,
+    toggleSave,
+    ensureRelayTokens,
     handleRelayTapMessage,
     _inspectRelaySessionCache: () => ({ ...relaySessionCache }),
     normalizeRelayPayload: (payload, focalPostId = '') => TCO.RelayParser?.normalizeRelayPayload?.(payload, null, { focalPostId }),

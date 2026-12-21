@@ -6,6 +6,18 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-12-21
+
+- **深色模式**：新增經典郵件深色主題，支援淺色／深色即時切換、設定視窗深色同步、重新整理零閃白與圖示深色相容。
+- **原生書籤收藏同步**：主閱讀區書籤按鈕現在直接同步 Threads 的儲存／取消儲存並即時更新「已儲存」資料夾，與本機後續追蹤旗標清楚分離。
+- **介面精簡清理**：移除介面中無實際功能的按鈕、假下拉箭咀、重複操作與靜態裝飾元件，畫面更簡潔俐落。
+
+---
+
+- **Classic Mail Dark Mode**: Added a full dark theme with instant Light/Dark switching, synchronized dark popup, flicker-free loading, and dark-compatible icons.
+- **Real Threads Save/Unsave Sync**: Wired the reading pane bookmark button directly to Threads Save/Unsave with live Saved folder sync, cleanly separated from local follow-up flags.
+- **UI Cleanup**: Removed non-functional buttons, fake dropdown arrows, duplicate controls, and static decorative clutter across the interface.
+
 ## [1.7.2] - 2026-12-21
 
 - **修復正式版貼文回覆與撰寫入口**：啟用 Beta 功能後，現在會正常顯示主閱讀區貼文回覆、內置撰寫按鈕與草稿資料夾，並可直接使用 `R` / `N` 快捷鍵。

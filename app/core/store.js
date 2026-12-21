@@ -156,6 +156,7 @@
       this.pending = {
         likes: Object.create(null),
         reposts: Object.create(null),
+        saves: Object.create(null),
         replies: Object.create(null)
       };
       this.ui = {
@@ -466,6 +467,26 @@
       };
     }
 
+    applyPendingSaveToPost(post) {
+      if (!post?.id) return post;
+      const lock = this.pending.saves[post.id];
+      if (!lock) return post;
+      if (lock.expiresAt <= Date.now()) {
+        delete this.pending.saves[post.id];
+        return post;
+      }
+      if (Boolean(post.viewerState?.isSaved) === lock.isSaved) {
+        return post;
+      }
+      return {
+        ...post,
+        viewerState: {
+          ...post.viewerState,
+          isSaved: lock.isSaved
+        }
+      };
+    }
+
     resolvePost(idOrPost) {
       const raw = typeof idOrPost === 'string'
         ? (this.entities.posts[idOrPost] || this.postsById.get(idOrPost) || (this.detailPost?.id === idOrPost ? this.detailPost : null))
@@ -522,7 +543,7 @@
           };
         }
       }
-      return this.applyPendingRepostToPost(this.applyPendingLikeToPost(post));
+      return this.applyPendingSaveToPost(this.applyPendingRepostToPost(this.applyPendingLikeToPost(post)));
     }
 
     upsertEntities({ users, posts } = {}, { silent = false } = {}) {
@@ -595,7 +616,7 @@
           if (prevE && prevE.timestamp > 0 && (!mergedE.timestamp || mergedE.timestamp <= 0)) {
             mergedE = { ...mergedE, timestamp: prevE.timestamp, rawTime: mergedE.rawTime || prevE.rawTime };
           }
-          this.entities.posts[ep.id] = this.applyPendingRepostToPost(this.applyPendingLikeToPost(mergedE));
+          this.entities.posts[ep.id] = this.applyPendingSaveToPost(this.applyPendingRepostToPost(this.applyPendingLikeToPost(mergedE)));
           touchPostOrder(ep.id);
         };
 
@@ -675,12 +696,26 @@
             viewerState: { ...merged.viewerState, isReposted: prev.viewerState.isReposted }
           };
         }
-        merged = this.applyPendingRepostToPost(this.applyPendingLikeToPost(merged));
+        if (
+          prev &&
+          prev.viewerState?.isSaved === true &&
+          !merged.viewerState?.isSaved &&
+          !this.pending.saves[id] &&
+          Array.isArray(this.collections.feedsByKey.saved) &&
+          this.collections.feedsByKey.saved.includes(id)
+        ) {
+          merged = {
+            ...merged,
+            viewerState: { ...merged.viewerState, isSaved: true }
+          };
+        }
+        merged = this.applyPendingSaveToPost(this.applyPendingRepostToPost(this.applyPendingLikeToPost(merged)));
         touchPostOrder(id);
 
         const isChanged = !prev ||
           (TCO.Schema?.hasPostChanged ? TCO.Schema.hasPostChanged(prev, merged) : prev !== merged) ||
-          Boolean(prev.viewerState?.isReposted) !== Boolean(merged.viewerState?.isReposted);
+          Boolean(prev.viewerState?.isReposted) !== Boolean(merged.viewerState?.isReposted) ||
+          Boolean(prev.viewerState?.isSaved) !== Boolean(merged.viewerState?.isSaved);
         if (!prev || isChanged) {
           this.entities.posts[id] = merged;
           if (!this.knownReplyIds.has(id)) {
@@ -1578,6 +1613,81 @@
       return { rolledBack: false };
     }
 
+    _syncSavedFeedMembership(postId, shouldInclude, insertIndex = 0) {
+      const id = String(postId || '');
+      if (!id) return;
+      if (!Array.isArray(this.collections.feedsByKey.saved)) {
+        this.collections.feedsByKey.saved = [];
+      }
+      const next = this.collections.feedsByKey.saved.filter((itemId) => itemId !== id);
+      if (shouldInclude) {
+        const idx = Math.max(0, Math.min(Number(insertIndex) || 0, next.length));
+        next.splice(idx, 0, id);
+      }
+      this.collections.feedsByKey.saved = next;
+      if (Object.prototype.hasOwnProperty.call(this.feeds, 'saved')) {
+        this.feeds.saved = next.slice();
+      }
+      if (this.getActiveFeedKey() === 'saved') {
+        this.collections.feedIds = next.slice();
+      }
+    }
+
+    applyOptimisticSave(postId, isSaved, ttlMs = 5000) {
+      if (!postId) return null;
+      const id = String(postId);
+      const target = this.getPost(id) || this.findPostById(id);
+      const existingPending = this.pending.saves[id];
+      const savedList = Array.isArray(this.collections.feedsByKey.saved) ? this.collections.feedsByKey.saved : [];
+      const curIdx = savedList.indexOf(id);
+      const prevSaved = existingPending ? existingPending.prevSaved : Boolean(target?.viewerState?.isSaved);
+      const prevInSavedFeed = existingPending ? existingPending.prevInSavedFeed : curIdx !== -1;
+      const prevSavedIndex = existingPending ? existingPending.prevSavedIndex : curIdx;
+      const nextSaved = Boolean(isSaved);
+
+      this.pending.saves[id] = {
+        prevSaved,
+        prevInSavedFeed,
+        prevSavedIndex,
+        isSaved: nextSaved,
+        expiresAt: Date.now() + ttlMs
+      };
+
+      this._patchPostEverywhere(id, (p) => this.applyPendingSaveToPost(p));
+      this._syncSavedFeedMembership(id, nextSaved, 0);
+      this.notifySlices(['feed', 'reading', 'chrome']);
+      return this.getPost(id) || this.findPostById(id);
+    }
+
+    reconcileSaveMutation(postId, { ok, isSaved } = {}) {
+      if (!postId) return { rolledBack: false };
+      const id = String(postId);
+      const lock = this.pending.saves[id];
+      delete this.pending.saves[id];
+
+      if (!ok) {
+        if (!lock) return { rolledBack: false };
+        this._patchPostEverywhere(id, (p) => ({
+          ...p,
+          viewerState: { ...p.viewerState, isSaved: lock.prevSaved }
+        }));
+        this._syncSavedFeedMembership(id, lock.prevInSavedFeed, lock.prevSavedIndex >= 0 ? lock.prevSavedIndex : 0);
+        this.notifySlices(['feed', 'reading', 'chrome']);
+        return { rolledBack: true };
+      }
+
+      if (isSaved !== undefined) {
+        const finalSaved = Boolean(isSaved);
+        this._patchPostEverywhere(id, (p) => ({
+          ...p,
+          viewerState: { ...p.viewerState, isSaved: finalSaved }
+        }));
+        this._syncSavedFeedMembership(id, finalSaved, 0);
+        this.notifySlices(['feed', 'reading', 'chrome']);
+      }
+      return { rolledBack: false };
+    }
+
     reconcileReplyMutation(parentId, realReplyPost, { ok } = {}) {
       if (!parentId) return { rolledBack: false };
       const pid = String(parentId);
@@ -2139,6 +2249,12 @@
   );
   Store.reconcileRepostMutation = (postId, result) => (
     activeStore ? activeStore.reconcileRepostMutation(postId, result) : { rolledBack: false }
+  );
+  Store.applyOptimisticSave = (postId, isSaved, ttlMs) => (
+    activeStore ? activeStore.applyOptimisticSave(postId, isSaved, ttlMs) : null
+  );
+  Store.reconcileSaveMutation = (postId, result) => (
+    activeStore ? activeStore.reconcileSaveMutation(postId, result) : { rolledBack: false }
   );
   Store.reconcileReplyMutation = (parentId, realReplyPost, result) => (
     activeStore ? activeStore.reconcileReplyMutation(parentId, realReplyPost, result) : { rolledBack: false }

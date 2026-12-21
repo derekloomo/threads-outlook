@@ -196,7 +196,6 @@
         const ts = TCO.formatTimestamp(p.timestamp, lang, p.rawTime);
         return `
           <div class="tco-row" data-act="open-contact-post" data-id="${esc(p.id)}" style="border-radius:4px;margin-top:4px">
-            <div class="tco-row-chev">${TCO.Icons.get('chevRight')}</div>
             <div class="tco-row-main">
               <div class="tco-row-mid">
                 <span class="tco-row-subject">${esc(subj)}</span>

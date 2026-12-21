@@ -82,6 +82,29 @@
       return String(this.store?.config?.theme || 'classic-mail').trim() || 'classic-mail';
     }
 
+    syncColorScheme() {
+      const resolved = TCO.resolveColorScheme?.(this.store?.config) || 'light';
+      if (this.root) this.root.dataset.colorScheme = resolved;
+      try {
+        document.documentElement?.classList?.toggle?.('tco-dark', resolved === 'dark');
+      } catch (_) {}
+      return resolved;
+    }
+
+    syncLayoutAttrs() {
+      if (!this.root) return;
+      const viewId = this.activeViewId();
+      const theme = this.resolveTheme();
+      this.root.dataset.view = viewId;
+      let modernPane = 'split';
+      if (theme === 'modern-inbox' && viewId === 'feed') {
+        const hasDetail = this.store.readingOverlay === 'compose' ||
+          Boolean(this.store.selectedId && this.store.getPost(this.store.selectedId));
+        modernPane = hasDetail ? 'reading' : 'list';
+      }
+      this.root.dataset.modernPane = modernPane;
+    }
+
     syncInitialRoute() {
       const kind = TCO.Extractor?.getPageFeedKind?.() || '';
       if (kind === 'dm') {
@@ -119,6 +142,8 @@
       el.innerHTML = this.skeletonMarkup();
       document.body.appendChild(el);
       this.root = el;
+      this.syncColorScheme();
+      this.syncLayoutAttrs();
 
       this.wireEvents();
       document.removeEventListener('keydown', this._onKeydown, { capture: true });
@@ -149,7 +174,13 @@
 
     applyConfig(next) {
       this.store.applyConfig(next);
-      if (this.root) this.root.dataset.theme = this.resolveTheme();
+      const theme = this.resolveTheme();
+      if (this.root) this.root.dataset.theme = theme;
+      if (theme === 'modern-inbox' && !this.store.hasUserSelectedPost) {
+        this.store.selectedId = null;
+      }
+      this.syncColorScheme();
+      this.syncLayoutAttrs();
       if (!TCO.isBetaActive?.(this.store.config) && this.store.readingOverlay === 'compose') {
         this.store.readingOverlay = null;
       }
@@ -222,6 +253,29 @@
           e.stopPropagation();
           this.chromeView.closeMenu(menuSlot);
           return;
+        }
+        const activeEl = document.activeElement;
+        const insideRoot = Boolean(activeEl && this.root.contains(activeEl));
+        const tag = insideRoot ? activeEl?.tagName : '';
+        const inField = insideRoot && (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          Boolean(activeEl?.isContentEditable || activeEl?.getAttribute?.('contenteditable') === 'true')
+        );
+        if (!inField && this.resolveTheme() === 'modern-inbox' && this.activeViewId() !== 'dm') {
+          if (this.store.readingOverlay === 'compose') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.dispatchAction('close-compose', { dataset: {} }, e);
+            return;
+          }
+          if (this.store.selectedId) {
+            e.preventDefault();
+            e.stopPropagation();
+            this.dispatchAction('close-reading', { dataset: {} }, e);
+            return;
+          }
         }
         return;
       }
@@ -346,6 +400,11 @@
       store.topicScope = null;
       store.openedDetailFromFeed = false;
       store.loadingReplyId = null;
+      if (this.resolveTheme() === 'modern-inbox' && desc.id !== 'dm') {
+        store.selectedId = null;
+        store.hasUserSelectedPost = false;
+        store.readingOverlay = null;
+      }
 
       const gen = store.nextNavGen();
 
@@ -695,6 +754,11 @@
 
         case 'home':
           store.activeRibbonTab = 'home';
+          if (this.resolveTheme() === 'modern-inbox') {
+            store.selectedId = null;
+            store.hasUserSelectedPost = false;
+            store.readingOverlay = null;
+          }
           if (store.folder === 'for_you' && store.rail === 'mail' && TCO.Extractor?.getPageFeedKind?.() === 'for_you') {
             store.readingOverlay = null;
             store.authorScope = '';
@@ -751,6 +815,7 @@
           return;
 
         case 'menu-view': {
+          const curScheme = store.config.colorScheme === 'dark' ? 'dark' : 'light';
           const viewItems = [
             {
               label: `${store.config.blurMedia ? '✓ ' : ''}${tr.menus.optBlur}`,
@@ -775,6 +840,7 @@
                 this.render(['folders']);
               }
             },
+            { divider: true },
             {
               label: `${this.resolveTheme() === 'classic-mail' ? '✓ ' : ''}${tr.menus.themeClassic}`,
               run: () => TCO.Runtime?.setOption?.('theme', 'classic-mail')
@@ -782,6 +848,15 @@
             {
               label: `${this.resolveTheme() === 'modern-inbox' ? '✓ ' : ''}${tr.menus.themeModern}`,
               run: () => TCO.Runtime?.setOption?.('theme', 'modern-inbox')
+            },
+            { divider: true },
+            {
+              label: `${curScheme === 'light' ? '✓ ' : ''}${tr.menus.schemeLight}`,
+              run: () => TCO.Runtime?.setOption?.('colorScheme', 'light')
+            },
+            {
+              label: `${curScheme === 'dark' ? '✓ ' : ''}${tr.menus.schemeDark}`,
+              run: () => TCO.Runtime?.setOption?.('colorScheme', 'dark')
             }
           ];
           this.openMenu(el, viewItems);
@@ -867,6 +942,7 @@
       }
 
       const set = new Set(Array.isArray(parts) ? parts : [parts]);
+      this.syncLayoutAttrs();
       const ctx = this.buildCtx();
       const view = this.activeView();
 

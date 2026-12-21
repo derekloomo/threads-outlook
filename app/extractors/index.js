@@ -28,6 +28,7 @@
     getDmThreadId: Dm.getDmThreadId,
     triggerPostAction: Feed.triggerPostAction,
     toggleLike: Feed.toggleLike,
+    toggleSave: Feed.toggleSave,
     fetchPostDetailReplies: Feed.fetchPostDetailReplies,
     fetchMorePostReplies: Feed.fetchMorePostReplies,
     openPostDetail: Feed.openPostDetail,

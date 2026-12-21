@@ -9,6 +9,7 @@ const DEFAULT_CONFIG = {
   displayName: 'Current User',
   tabTitle: 'Inbox - Mail',
   uiLang: 'en',
+  colorScheme: 'light',
   theme: 'classic-mail'
 };
 

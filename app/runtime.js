@@ -6,6 +6,7 @@
   const FAVICON_URI =
     "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='9' y='5' width='20' height='22' rx='2' fill='%2328a8ea'/%3E%3Cpath d='M9 11l10 7 10-7v14a2 2 0 0 1-2 2H11a2 2 0 0 1-2-2V11z' fill='%231490df'/%3E%3Crect x='2' y='7' width='18' height='18' rx='2.5' fill='%230f6cbd'/%3E%3Ccircle cx='11' cy='16' r='4.8' fill='none' stroke='%23ffffff' stroke-width='2.6'/%3E%3C/svg%3E";
   const STOCK_TITLES = new Set(['Inbox - Mail', '收件匣 - 郵件', '郵件 - 收件匣']);
+  const SCHEME_CACHE_KEY = 'tco-color-scheme';
   const UNREAD_PREFIX_RE = /^\(\d+\+?\)\s*/;
 
   let config = { ...TCO.DEFAULT_CONFIG };
@@ -59,15 +60,18 @@
 
   function syncPreloadCache() {
     try {
+      const colorScheme = config.colorScheme === 'dark' ? 'dark' : 'light';
       localStorage.setItem(
         TCO.CACHE_KEY,
         JSON.stringify({
           enabled: Boolean(config.enabled),
           disguiseTab: Boolean(config.disguiseTab),
           tabTitle: computedTabTitle(),
-          uiLang: config.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en'
+          uiLang: config.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en',
+          colorScheme
         })
       );
+      localStorage.setItem(SCHEME_CACHE_KEY, colorScheme);
     } catch (_) {}
   }
 
@@ -93,7 +97,13 @@
     const html = document.documentElement;
     html.classList.toggle('tco-ready', Boolean(active));
     html.classList.toggle('tco-lang-zh', Boolean(active) && config.uiLang === 'zh-Hant');
-    if (active) html.classList.remove('tco-boot');
+    if (active) {
+      const isDark = TCO.resolveColorScheme?.(config) === 'dark';
+      html.classList.toggle('tco-dark', isDark);
+      html.classList.remove('tco-boot');
+    } else {
+      html.classList.remove('tco-dark', 'tco-boot');
+    }
   }
 
   function getDmUnreadCount() {
@@ -369,7 +379,7 @@
 
   function suspendForMessages() {
     suspendedForMessages = true;
-    document.documentElement.classList.remove('tco-ready', 'tco-boot', 'tco-lang-zh');
+    document.documentElement.classList.remove('tco-ready', 'tco-boot', 'tco-lang-zh', 'tco-dark');
     if (visibilityBound && typeof document.removeEventListener === 'function') {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       visibilityBound = false;
@@ -419,7 +429,7 @@
 
   function disable() {
     suspendedForMessages = false;
-    document.documentElement.classList.remove('tco-ready', 'tco-boot', 'tco-lang-zh');
+    document.documentElement.classList.remove('tco-ready', 'tco-boot', 'tco-lang-zh', 'tco-dark');
     if (visibilityBound && typeof document.removeEventListener === 'function') {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       visibilityBound = false;
@@ -515,11 +525,11 @@
       if (config.enabled) {
         enable();
       } else {
-        document.documentElement.classList.remove('tco-boot', 'tco-lang-zh');
+        document.documentElement.classList.remove('tco-boot', 'tco-lang-zh', 'tco-dark');
       }
     } catch (err) {
       console.warn('[TCO] runtime error:', err);
-      document.documentElement.classList.remove('tco-boot', 'tco-lang-zh');
+      document.documentElement.classList.remove('tco-boot', 'tco-lang-zh', 'tco-dark');
     }
   }
 

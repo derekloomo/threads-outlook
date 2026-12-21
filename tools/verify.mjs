@@ -370,9 +370,22 @@ function checkConfigAndPatternsParity(manifest, errors) {
 }
 
 function makeSandboxNode(tag = 'div') {
+  const classes = new Set();
   return {
     tagName: String(tag).toUpperCase(),
-    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    classList: {
+      add(...names) { for (const n of names) if (n) classes.add(String(n)); },
+      remove(...names) { for (const n of names) classes.delete(String(n)); },
+      toggle(name, force) {
+        const key = String(name || '');
+        if (!key) return false;
+        const next = force === undefined ? !classes.has(key) : Boolean(force);
+        if (next) classes.add(key);
+        else classes.delete(key);
+        return next;
+      },
+      contains(name) { return classes.has(String(name || '')); }
+    },
     dataset: {},
     style: {},
     children: [],
@@ -539,10 +552,10 @@ function runContentScriptSmokeTest(manifest, errors) {
     errors.push('Smoke test failed: missing TCO.Runtime');
   }
 
-  return { tco, loadedCount };
+  return { tco, loadedCount, sandbox };
 }
 
-function runOfflineFixtureTests(tco, errors) {
+function runOfflineFixtureTests(tco, errors, sandbox) {
   if (!tco?.Schema || !tco?.RelayParser || !tco?.Store) {
     errors.push('Offline fixture tests skipped: missing TCO modules');
     return 0;
@@ -2490,12 +2503,17 @@ function runOfflineFixtureTests(tco, errors) {
     `26d expected undefined theme to fall back to "classic-mail", got ${themeView.root?.dataset?.theme}`
   );
   const tbHtml = themeView.chromeView.titlebarMarkup();
+  const folderPane26 = { innerHTML: '', classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } } };
+  themeView.navView.renderFolders(folderPane26, new tco.Store({ uiLang: 'en' }));
   assert(
-    tbHtml.includes('tco-modern-compose') &&
+    tbHtml.includes('tco-modern-menu-btn') &&
+    tbHtml.includes('tco-modern-brand') &&
     tbHtml.includes('tco-modern-icon-btn') &&
     tbHtml.includes('data-act="menu-view"') &&
-    tbHtml.includes('data-act="menu-help"'),
-    '26e expected modern titlebar controls in ChromeView.titlebarMarkup()'
+    tbHtml.includes('data-act="menu-help"') &&
+    tbHtml.includes('data-act="disable-mode"') &&
+    folderPane26.innerHTML.includes('tco-modern-compose'),
+    '26e expected modern titlebar controls in titlebarMarkup() and compose button in renderFolders()'
   );
   const mockLabel = { textContent: '' };
   const mockComposeBtn = { title: '', querySelector: (s) => (s === '.tco-modern-compose-label' ? mockLabel : null) };
@@ -3320,6 +3338,426 @@ function runOfflineFixtureTests(tco, errors) {
     tco.FeedView.resetReadingCache();
   }
 
+  // 33. Classic Mail Dark Mode: resolveColorScheme, MailboxView data-color-scheme & tco-dark sync, popup STRINGS parity
+  casesRun++;
+  assert(
+    tco.DEFAULT_CONFIG.colorScheme === 'light',
+    `33a expected DEFAULT_CONFIG.colorScheme === "light", got ${tco.DEFAULT_CONFIG.colorScheme}`
+  );
+  assert(tco.resolveColorScheme({ colorScheme: 'dark' }) === 'dark', '33b dark -> dark');
+  assert(tco.resolveColorScheme({ colorScheme: 'light' }) === 'light', '33c light -> light');
+  assert(tco.resolveColorScheme({ colorScheme: 'system' }) === 'light', '33d system -> light');
+  assert(tco.resolveColorScheme({ colorScheme: 'invalid' }) === 'light', '33e invalid -> light');
+  assert(tco.resolveColorScheme({ colorScheme: '' }) === 'light', '33f empty -> light');
+  assert(tco.resolveColorScheme({ colorScheme: null }) === 'light', '33g null -> light');
+  assert(tco.resolveColorScheme({}) === 'light', '33h undefined -> light');
+
+  const dmSchemeView = new tco.MailboxView({ ...tco.DEFAULT_CONFIG });
+  dmSchemeView.mount();
+  assert(
+    dmSchemeView.root?.dataset?.theme === 'classic-mail' &&
+    dmSchemeView.root?.dataset?.colorScheme === 'light' &&
+    sandbox.document.documentElement.classList.contains('tco-dark') === false,
+    `33i default mount mismatch: theme=${dmSchemeView.root?.dataset?.theme} scheme=${dmSchemeView.root?.dataset?.colorScheme} tco-dark=${sandbox.document.documentElement.classList.contains('tco-dark')}`
+  );
+
+  dmSchemeView.applyConfig({ colorScheme: 'dark' });
+  assert(
+    dmSchemeView.root?.dataset?.theme === 'classic-mail' &&
+    dmSchemeView.root?.dataset?.colorScheme === 'dark' &&
+    sandbox.document.documentElement.classList.contains('tco-dark') === true,
+    `33j dark applyConfig mismatch: theme=${dmSchemeView.root?.dataset?.theme} scheme=${dmSchemeView.root?.dataset?.colorScheme} tco-dark=${sandbox.document.documentElement.classList.contains('tco-dark')}`
+  );
+
+  dmSchemeView.applyConfig({ colorScheme: 'light' });
+  assert(
+    dmSchemeView.root?.dataset?.theme === 'classic-mail' &&
+    dmSchemeView.root?.dataset?.colorScheme === 'light' &&
+    sandbox.document.documentElement.classList.contains('tco-dark') === false,
+    `33k light applyConfig mismatch: theme=${dmSchemeView.root?.dataset?.theme} scheme=${dmSchemeView.root?.dataset?.colorScheme} tco-dark=${sandbox.document.documentElement.classList.contains('tco-dark')}`
+  );
+  dmSchemeView.unmount();
+
+  const popupStringsObj = extractAssignedLiteral(
+    path.join(EXTENSION_DIR, 'popup', 'popup.js'),
+    /\bconst\s+STRINGS\s*=/,
+    '{',
+    '}',
+    'popup STRINGS',
+    []
+  );
+  if (popupStringsObj && popupStringsObj.en && popupStringsObj['zh-Hant']) {
+    const enKeys = Object.keys(popupStringsObj.en).sort();
+    const zhKeys = Object.keys(popupStringsObj['zh-Hant']).sort();
+    assert(
+      JSON.stringify(enKeys) === JSON.stringify(zhKeys),
+      `33l popup STRINGS key mismatch: en=[${enKeys.join(',')}] zh=[${zhKeys.join(',')}]`
+    );
+  } else {
+    throw new Error('33l failed to parse popup/popup.js STRINGS object');
+  }
+
+  // 34. UI cleanup regressions: no fake dropdowns, duplicates, zoom control, save-draft, or blank menu dividers
+  casesRun++;
+  const uiChrome = new tco.ChromeView();
+  const titlebarHtml = uiChrome.titlebarMarkup();
+  assert(
+    !titlebarHtml.includes('title="Undo"') &&
+    !titlebarHtml.includes('title="Reply All"') &&
+    !titlebarHtml.includes('M6 4.5L3 7.2 6 10') &&
+    !titlebarHtml.includes('M5.5 4.2L2 7.5l3.5 3.3'),
+    '34a titlebarMarkup must omit Undo and duplicate Reply All buttons'
+  );
+  assert(
+    titlebarHtml.includes('data-act="home"') &&
+    titlebarHtml.includes('data-act="sync"') &&
+    titlebarHtml.includes('data-act="compose-reply"') &&
+    titlebarHtml.includes('data-act="menu-view" data-dd="1"'),
+    '34b titlebarMarkup must keep home, sync, single Reply, and menu-view dropdown'
+  );
+
+  const chevDownSig = 'M2.5 4.2L6 7.8l3.5-3.6';
+  for (const betaFlag of [false, true]) {
+    const rbStore = new tco.Store({ ...tco.DEFAULT_CONFIG, enableBetaFeatures: betaFlag });
+    const rbHost = { innerHTML: '', classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } } };
+    uiChrome.renderRibbon(rbStore, rbHost);
+    const rbHtml = rbHost.innerHTML;
+    assert(
+      !rbHtml.includes('tco-mini-stack') &&
+      !rbHtml.includes('M6 10.8v11.7h16V10.8') &&
+      !rbHtml.includes('M10 7.5L4.5 13l5.5 5.5') &&
+      !rbHtml.includes('M1.5 1.5h6.5v6.5h-6.5z'),
+      `34c ribbon (beta=${betaFlag}) must omit mini-stack, Archive, Reply All, and launcher decoration`
+    );
+    assert(
+      rbHtml.includes('data-act="new-mail-menu"') === betaFlag,
+      `34d ribbon new-mail-menu visibility mismatch for beta=${betaFlag}`
+    );
+    const btnMatches = rbHtml.match(/<button\b[\s\S]*?<\/button>/g) || [];
+    for (const btn of btnMatches) {
+      if (btn.includes(chevDownSig) && !btn.includes('data-act="toggle-ribbon"')) {
+        assert(
+          btn.includes('data-dd="1"'),
+          `34e ribbon button has chevDown without data-dd="1" (beta=${betaFlag}): ${btn.slice(0, 140)}`
+        );
+      }
+    }
+  }
+
+  const stStore = new tco.Store({ ...tco.DEFAULT_CONFIG });
+  const stBar = { innerHTML: '' };
+  uiChrome.renderStatus(stStore, null, { store: stStore }, stBar);
+  assert(!stBar.innerHTML.includes('tco-zoom'), '34f renderStatus must omit static .tco-zoom control');
+
+  const menuSlot = { innerHTML: '', querySelectorAll() { return []; } };
+  uiChrome.openMenu({ getBoundingClientRect() { return { bottom: 40, left: 20 }; } }, [
+    { label: 'One', run() {} },
+    { divider: true },
+    { label: 'Two', run() {} }
+  ], menuSlot);
+  assert(
+    menuSlot.innerHTML.includes('class="tco-menu-sep"') &&
+    (menuSlot.innerHTML.match(/<button\b/g) || []).length === 2,
+    '34g renderMenu must render { divider: true } as .tco-menu-sep, not an empty button'
+  );
+
+  assert(tco.FeedView.module.actions['save-draft'] === undefined, '34h save-draft action handler must be removed');
+  const cpStore = new tco.Store({ ...tco.DEFAULT_CONFIG, enableBetaFeatures: true });
+  const cpPost = tco.Schema.createPostRecord({ id: 'P_34', username: 'bob', text: 'Original post body' });
+  cpStore.upsertEntities({ posts: [cpPost] });
+  const makeCpPane = () => ({
+    innerHTML: '',
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    querySelector() { return null; }
+  });
+  const cpCtx = { store: cpStore, videoMirror: { stop() {}, isActive() { return false; } } };
+  cpStore.readingOverlay = 'compose';
+  cpStore.composeMode = 'new';
+  cpStore.composeTargetId = null;
+  const newCpPane = makeCpPane();
+  tco.FeedView.resetReadingCache();
+  tco.FeedView.renderCompose(cpCtx, newCpPane);
+  assert(
+    !newCpPane.innerHTML.includes('data-act="save-draft"') &&
+    !/<input[^>]*type="text"(?![^>]*\breadonly\b)/i.test(newCpPane.innerHTML),
+    '34i new-post compose must omit save-draft and any editable Subject input'
+  );
+
+  cpStore.composeMode = 'reply';
+  cpStore.composeTargetId = 'P_34';
+  const replyCpPane = makeCpPane();
+  tco.FeedView.resetReadingCache();
+  tco.FeedView.renderCompose(cpCtx, replyCpPane);
+  assert(
+    !replyCpPane.innerHTML.includes('data-act="save-draft"') &&
+    /readonly\s+value="Re:\s/.test(replyCpPane.innerHTML),
+    '34j reply compose must omit save-draft and retain readonly Re: subject context'
+  );
+  tco.FeedView.resetReadingCache();
+
+  // 35. Real Threads Save/Unsave GraphQL, Saved folder optimistic sync, anti-pollution & bookmark/flag separation
+  casesRun++;
+  const svRec = tco.RelayParser.relayPostToRecord({
+    code: 'SAVE_A',
+    pk: '888111222',
+    taken_at: 1700000100,
+    user: { username: 'alice' },
+    caption: { text: 'Saved item' },
+    has_viewer_saved: true
+  });
+  assert(svRec?.viewerState?.isSaved === true, `35a expected has_viewer_saved:true -> isSaved:true, got ${JSON.stringify(svRec?.viewerState)}`);
+
+  const svBatch35 = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      saved_posts: [
+        { code: 'SAVE_IMP', pk: '888111223', taken_at: 1700000101, user: { username: 'alice' }, caption: { text: 'Implicit saved' } },
+        { code: 'SAVE_EXP_F', pk: '888111224', taken_at: 1700000102, user: { username: 'bob' }, caption: { text: 'Explicit unsaved' }, has_viewer_saved: false }
+      ]
+    }
+  }, null, { feedKey: 'saved', source: 'relay' });
+  assert(
+    svBatch35.entities.posts.SAVE_IMP?.viewerState?.isSaved === true &&
+    svBatch35.entities.posts.SAVE_EXP_F?.viewerState?.isSaved === false,
+    '35b /saved feed should auto-mark posts without explicit false as isSaved:true'
+  );
+
+  // 35c: Store optimistic save + Saved feed sync + rollback
+  const svStore35 = new tco.Store({ ...tco.DEFAULT_CONFIG });
+  const svPost35 = tco.Schema.createPostRecord({ id: 'SV_1', pk: '999000111', username: 'carol', text: 'To save' });
+  svStore35.upsertEntities({ posts: [svPost35] });
+  svStore35.commitFeed(['SV_OLD'], { append: false, feedKind: 'saved' });
+  svStore35.applyOptimisticSave('SV_1', true, 5000);
+  assert(
+    svStore35.getPost('SV_1')?.viewerState?.isSaved === true &&
+    svStore35.collections.feedsByKey.saved[0] === 'SV_1' &&
+    svStore35.collections.feedsByKey.saved.includes('SV_OLD'),
+    `35c optimistic save should set isSaved and prepend to saved feed, got ${JSON.stringify(svStore35.collections.feedsByKey.saved)}`
+  );
+  const svRb = svStore35.reconcileSaveMutation('SV_1', { ok: false });
+  assert(
+    svRb?.rolledBack === true &&
+    svStore35.getPost('SV_1')?.viewerState?.isSaved === false &&
+    !svStore35.collections.feedsByKey.saved.includes('SV_1'),
+    `35d failed save rollback must restore isSaved and remove from saved feed, got ${JSON.stringify(svStore35.collections.feedsByKey.saved)}`
+  );
+  svStore35.applyOptimisticSave('SV_1', true, 5000);
+  svStore35.reconcileSaveMutation('SV_1', { ok: true, isSaved: true });
+  svStore35.applyOptimisticSave('SV_1', false, 5000);
+  assert(
+    svStore35.getPost('SV_1')?.viewerState?.isSaved === false &&
+    !svStore35.collections.feedsByKey.saved.includes('SV_1'),
+    '35e optimistic unsave should clear isSaved and remove from saved feed'
+  );
+  const svUnRb = svStore35.reconcileSaveMutation('SV_1', { ok: false });
+  assert(
+    svUnRb?.rolledBack === true &&
+    svStore35.getPost('SV_1')?.viewerState?.isSaved === true &&
+    svStore35.collections.feedsByKey.saved[0] === 'SV_1',
+    '35f failed unsave rollback must restore isSaved and saved feed position'
+  );
+
+  // 35g: FeedAdapter.toggleSave GraphQL requests, token auto-extraction & tap anti-pollution
+  const svFetchCalls = [];
+  const svSandbox = {
+    console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+    Map, Set, WeakMap, WeakSet, Date, Math, RegExp, JSON, Promise, Array, Object, Number, String, Boolean, Error, TypeError, URLSearchParams,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    document: {
+      body: { contains() { return false; } },
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        if (String(sel).includes('script')) {
+          return [{ textContent: '{"require":[["LSD",[],{"token":"lsd_tok_1"}],["DTSGInitialData",[],{"token":"dtsg_tok_1"}]]}' }];
+        }
+        return [];
+      },
+      addEventListener() {}, removeEventListener() {}
+    },
+    setTimeout: () => 0, clearTimeout: () => {},
+    fetch(url, init) {
+      svFetchCalls.push({ url, body: init?.body || '' });
+      const params = new URLSearchParams(init?.body || '');
+      const docId = params.get('doc_id');
+      const isSaveCall = docId === '29589152237370538';
+      return Promise.resolve({
+        ok: true,
+        url: 'https://www.threads.com/api/graphql',
+        text: () => Promise.resolve('for (;;);' + JSON.stringify({ data: { data: { media: { has_viewer_saved: isSaveCall } } } }))
+      });
+    }
+  };
+  svSandbox.window = svSandbox;
+  svSandbox.self = svSandbox;
+  svSandbox.globalThis = svSandbox;
+  const svCtx = vm.createContext(svSandbox);
+  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+    const abs = path.join(EXTENSION_DIR, rel);
+    new vm.Script(fs.readFileSync(abs, 'utf8'), { filename: rel }).runInContext(svCtx);
+  }
+  const svTco = svSandbox.window.TCO;
+  const svLiveStore = new svTco.Store(svTco.DEFAULT_CONFIG);
+  svLiveStore.upsertEntities({
+    posts: [
+      svTco.Schema.createPostRecord({ id: 'SV_GQL', pk: '355500111222', username: 'dana', text: 'GraphQL save post' }),
+      svTco.Schema.createPostRecord({ id: 'SV_NOPK', pk: '', username: 'dana', text: 'No pk post' })
+    ]
+  });
+  svLiveStore.commitFeed(['SV_GQL'], { append: false, feedKind: 'for_you' });
+  svTco.FeedAdapter.toggleSave('SV_NOPK', true);
+  assert(
+    svFetchCalls.length === 0,
+    `35g missing numeric pk must refuse blind GraphQL call, got fetchCalls=${svFetchCalls.length}`
+  );
+  svTco.FeedAdapter.toggleSave('SV_GQL', true);
+  svTco.FeedAdapter.toggleSave('SV_GQL', false);
+  const saveParams = new URLSearchParams(svFetchCalls[0]?.body || '');
+  const unsaveParams = new URLSearchParams(svFetchCalls[1]?.body || '');
+  const saveVars = JSON.parse(saveParams.get('variables') || '{}');
+  const unsaveVars = JSON.parse(unsaveParams.get('variables') || '{}');
+  assert(
+    svFetchCalls.length === 2 &&
+    svFetchCalls[0].url.endsWith('/api/graphql') &&
+    saveParams.get('doc_id') === '29589152237370538' &&
+    saveParams.get('lsd') === 'lsd_tok_1' &&
+    saveParams.get('fb_dtsg') === 'dtsg_tok_1' &&
+    saveVars.media_id === '355500111222' &&
+    saveVars.entry_point === 'feed_ufi' &&
+    saveVars.module === 'ig_text_feed_timeline' &&
+    unsaveParams.get('doc_id') === '29002350549447790' &&
+    unsaveVars.media_id === '355500111222' &&
+    unsaveVars.module === 'ig_text_feed_timeline',
+    `35h toggleSave GraphQL payload mismatch: save=${saveParams.toString()} unsave=${unsaveParams.toString()}`
+  );
+  svTco.FeedAdapter.handleRelayTapMessage({
+    meta: {
+      ok: true,
+      friendlyName: 'useBarcelonaSaveMutationSaveMutation',
+      docId: '29589152237370538',
+      variables: { media_id: '355500111222', module: 'ig_text_feed_timeline' }
+    },
+    payload: {
+      data: {
+        data: {
+          media: { code: 'SV_GQL', pk: '355500111222', has_viewer_saved: true, user: { username: 'dana' }, taken_at: 1700000200 }
+        }
+      }
+    }
+  });
+  assert(
+    svLiveStore.getPost('SV_GQL')?.viewerState?.isSaved === true &&
+    svLiveStore.collections.feedsByKey.for_you.length === 1 &&
+    svLiveStore.collections.feedsByKey.saved.length === 1 &&
+    svLiveStore.collections.feedsByKey.saved[0] === 'SV_GQL',
+    '35i SaveMutation tap must reconcile state without overwriting feeds as full-page payload'
+  );
+
+  // 35j: Reading pane separates data-act="save" (bookmark) and data-act="flag" (local flag)
+  const rdStore35 = new tco.Store({ ...tco.DEFAULT_CONFIG });
+  const rdPost35 = tco.Schema.createPostRecord({ id: 'P_SEP_35', pk: '444000111', username: 'eve', text: 'Separated buttons', isSaved: true });
+  rdStore35.upsertEntities({ posts: [rdPost35] });
+  rdStore35.selectedId = 'P_SEP_35';
+  rdStore35.hasUserSelectedPost = true;
+  rdStore35.flaggedIds.add('P_SEP_35');
+  const mainEl35 = { innerHTML: '', querySelectorAll() { return []; }, querySelector() { return null; } };
+  const repEl35 = { innerHTML: '', style: {}, children: [], querySelectorAll() { return []; }, querySelector() { return null; }, appendChild() {} };
+  const pane35 = {
+    innerHTML: '',
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    querySelector(sel) {
+      if (sel === '.tco-detail-shell') {
+        return {
+          dataset: { postId: 'P_SEP_35' },
+          querySelector: (s) => (s === '.tco-detail-main' ? mainEl35 : (s === '.tco-replies-list' ? repEl35 : null)),
+          querySelectorAll() { return []; }
+        };
+      }
+      return null;
+    }
+  };
+  tco.FeedView.resetReadingCache();
+  tco.FeedView.renderPostReading({ store: rdStore35, videoMirror: { stop() {}, isActive() { return false; } } }, pane35);
+  assert(
+    /class="tco-pill-btn saved"[^>]*data-act="save"/.test(mainEl35.innerHTML) &&
+    /class="tco-pill-btn flagged"[^>]*data-act="flag"/.test(mainEl35.innerHTML),
+    `35j reading pane must render separate data-act="save" (.saved) and data-act="flag" (.flagged), got snippet=${mainEl35.innerHTML.slice(0, 600)}`
+  );
+  tco.FeedView.resetReadingCache();
+
+  // 36. Phase 3-B Modern Inbox topology, dark compatibility, row actions & popup 4-way subtitle parity
+  casesRun++;
+  assert(
+    tco.DEFAULT_CONFIG.theme === 'classic-mail' && tco.DEFAULT_CONFIG.colorScheme === 'light',
+    `36a expected DEFAULT_CONFIG theme="classic-mail" & colorScheme="light", got ${tco.DEFAULT_CONFIG.theme}/${tco.DEFAULT_CONFIG.colorScheme}`
+  );
+  const mView = new tco.MailboxView({ ...tco.DEFAULT_CONFIG, theme: 'modern-inbox', colorScheme: 'light' });
+  mView.mount();
+  const mPost = tco.Schema.createPostRecord({ id: 'MI_P1', pk: '555000111', username: 'alice', text: 'Modern inbox test' });
+  mView.store.upsertEntities({ posts: [mPost] });
+  mView.store.commitFeed(['MI_P1'], { append: false, feedKind: 'for_you' });
+  mView.syncLayoutAttrs();
+  assert(
+    mView.root?.dataset?.theme === 'modern-inbox' &&
+    mView.root?.dataset?.view === 'feed' &&
+    mView.root?.dataset?.modernPane === 'list',
+    `36b expected modern feed initial pane="list", got ${JSON.stringify(mView.root?.dataset)}`
+  );
+  mView.store.selectedId = 'MI_P1';
+  mView.store.hasUserSelectedPost = true;
+  mView.syncLayoutAttrs();
+  assert(
+    mView.root?.dataset?.modernPane === 'reading',
+    `36c expected modern feed with selected post pane="reading", got ${mView.root?.dataset?.modernPane}`
+  );
+  mView.dispatchAction('close-reading', { dataset: {} }, null);
+  assert(
+    mView.store.selectedId === null && mView.root?.dataset?.modernPane === 'list',
+    `36d close-reading must return modern feed to list, got selected=${mView.store.selectedId} pane=${mView.root?.dataset?.modernPane}`
+  );
+  mView.store.selectedId = 'MI_P1';
+  mView.store.hasUserSelectedPost = true;
+  mView.syncLayoutAttrs();
+  mView.handleKeydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  assert(
+    mView.store.selectedId === null && mView.root?.dataset?.modernPane === 'list',
+    '36e Escape key must return modern feed reading pane to list'
+  );
+  mView.store.folder = 'dm';
+  mView.store.rail = 'mail';
+  mView.syncLayoutAttrs();
+  assert(
+    mView.root?.dataset?.view === 'dm' && mView.root?.dataset?.modernPane === 'split',
+    `36f modern DM must keep split topology, got ${JSON.stringify(mView.root?.dataset)}`
+  );
+  mView.store.folder = 'for_you';
+  mView.store.selectedId = null;
+  mView.store.readIds.add('MI_P1');
+  const rowEv = { stopPropagation() {} };
+  mView.dispatchAction('flag-row', { dataset: { id: 'MI_P1' } }, rowEv);
+  assert(
+    mView.store.flaggedIds.has('MI_P1') && mView.store.selectedId === null,
+    '36g flag-row must toggle flag without opening post'
+  );
+  mView.dispatchAction('toggle-read-row', { dataset: { id: 'MI_P1' } }, rowEv);
+  assert(
+    !mView.store.readIds.has('MI_P1') && mView.store.selectedId === null,
+    '36h toggle-read-row must toggle read state without opening post'
+  );
+  mView.applyConfig({ theme: 'modern-inbox', colorScheme: 'dark' });
+  assert(
+    mView.root?.dataset?.theme === 'modern-inbox' &&
+    mView.root?.dataset?.colorScheme === 'dark' &&
+    sandbox.document.documentElement.classList.contains('tco-dark') === true,
+    '36i modern-inbox + dark mode must set both data attributes and html.tco-dark'
+  );
+  mView.unmount();
+
+  assert(
+    Boolean(popupStringsObj?.en?.appSubtitleModernDark) && Boolean(popupStringsObj?.['zh-Hant']?.appSubtitleModernDark),
+    '36j popup STRINGS must define appSubtitleModernDark in both en and zh-Hant'
+  );
+
   return casesRun;
 }
 
@@ -3616,7 +4054,7 @@ export function verify({ throwOnError = true } = {}) {
     runMainWorldSmokeTest(manifest, errors);
     smokeLoadedCount = smoke.loadedCount;
     i18nKeyCount = checkI18nParity(smoke.tco, errors);
-    fixtureCases = runOfflineFixtureTests(smoke.tco, errors);
+    fixtureCases = runOfflineFixtureTests(smoke.tco, errors, smoke.sandbox);
   }
 
   const result = {

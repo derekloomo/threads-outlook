@@ -16,12 +16,11 @@
       return `
         <header class="tco-titlebar">
           <div class="tco-qat">
+            <button type="button" class="tco-modern-only tco-modern-icon-btn tco-modern-menu-btn" data-act="toggle-folders" title="Collapse / Expand Folder Pane"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
             <button class="tco-app-badge" data-act="home" title="Working with Threads">${I.get('app')}</button>
-            <button class="tco-modern-only tco-modern-compose" data-act="new-mail" title="Compose">${I.get('newMail')}<span class="tco-modern-compose-label">Compose</span></button>
+            <span class="tco-modern-only tco-modern-brand">Mail</span>
             <button class="tco-qat-btn" data-act="sync" title="Send/Receive All Folders">${I.get('sync')}</button>
-            <button class="tco-qat-btn" data-act="close-reading" title="Undo">${I.get('undo')}</button>
             <button class="tco-qat-btn" data-act="compose-reply" title="Reply">${I.get('qatReply')}</button>
-            <button class="tco-qat-btn" data-act="compose-reply" title="Reply All">${I.get('qatReplyAll')}</button>
             <button class="tco-qat-btn narrow" data-act="menu-view" data-dd="1" title="Customize Quick Access Toolbar">${I.get('qatMore')}</button>
           </div>
           <div class="tco-search-slot">
@@ -34,6 +33,7 @@
           <div class="tco-win-controls">
             <button class="tco-modern-only tco-modern-icon-btn" data-act="menu-view" data-dd="1" title="View">${I.get('filter')}</button>
             <button class="tco-modern-only tco-modern-icon-btn" data-act="menu-help" title="Help">${I.get('info')}</button>
+            <button type="button" class="tco-modern-only tco-modern-icon-btn" data-act="disable-mode" title="Return to Original Threads">${I.get('winClose')}</button>
             <button class="tco-profile-btn" id="tco-profile" data-act="menu-file" data-dd="1">C</button>
             <button class="tco-win-btn" data-act="toggle-folders" title="Collapse / Expand Folder Pane">${I.get('winMin')}</button>
             <button class="tco-win-btn" data-act="toggle-ribbon" title="Collapse / Expand Ribbon">${I.get('winMax')}</button>
@@ -80,6 +80,14 @@
         const lbl = modernCompose.querySelector('.tco-modern-compose-label');
         if (lbl) lbl.textContent = composeLabel;
       }
+      const modernMenuBtn = root.querySelector('.tco-modern-menu-btn');
+      if (modernMenuBtn) {
+        modernMenuBtn.title = store.folderCollapsed
+          ? (tr.folders?.expandPane || 'Expand Folder Pane')
+          : (tr.folders?.collapsePane || 'Collapse Folder Pane');
+      }
+      const modernExitBtn = root.querySelector('.tco-modern-icon-btn[data-act="disable-mode"]');
+      if (modernExitBtn) modernExitBtn.title = tr.menus?.switchNative || 'Return to Original Threads';
       const modernViewBtn = root.querySelector('.tco-modern-icon-btn[data-act="menu-view"]');
       if (modernViewBtn) modernViewBtn.title = tr.tabs?.view || 'View';
       const modernHelpBtn = root.querySelector('.tco-modern-icon-btn[data-act="menu-help"]');
@@ -99,7 +107,6 @@
       const composeNewTitle = rb.newEmail.join(' ');
       const composeMenuTitle = rb.newItems.join(' ');
       const replyTitle = betaEnabled ? rb.reply : tr.betaDisabledNotice;
-      const replyAllTitle = betaEnabled ? rb.replyAll.join(' ') : tr.betaDisabledNotice;
       const flagged = Boolean(sel && store.flaggedIds.has(sel.id));
       const esc = TCO.escapeHtml;
       const activeTab = store.activeRibbonTab || 'home';
@@ -120,28 +127,21 @@
                 <span class="tco-rbtn-icon">${I.get('newMail')}</span>
                 <span class="tco-rbtn-label"><span>${rb.newEmail[0]}</span><span>${rb.newEmail[1]}</span></span>
               </button>
+              ${betaEnabled ? `
               <button class="tco-rbtn" data-act="new-mail-menu" data-dd="1" ${canCompose ? '' : 'disabled'} title="${esc(composeMenuTitle)}">
                 <span class="tco-rbtn-icon">${I.get('newItems')}</span>
                 <span class="tco-rbtn-label"><span>${rb.newItems[0]}</span><span class="tco-inline-caret">${rb.newItems[1]} ${I.get('chevDown')}</span></span>
               </button>
+              ` : ''}
             </div>
             <div class="tco-group-caption">${rb.grpNew}</div>
           </div>
 
           <div class="tco-group">
             <div class="tco-group-row">
-              <div class="tco-mini-stack">
-                <button class="tco-mini-btn" data-act="mark-read" title="${rb.ignore}">${I.get('miniIgnore')}</button>
-                <button class="tco-mini-btn" data-act="delete-sel" title="${rb.cleanup}">${I.get('miniClean')}${I.get('chevDown')}</button>
-                <button class="tco-mini-btn" data-act="list-filter" data-dd="1" title="${rb.junk}">${I.get('miniJunk')}${I.get('chevDown')}</button>
-              </div>
               <button class="tco-rbtn" data-act="delete-sel" ${hasSel ? '' : 'disabled'} title="${rb.delete}">
                 <span class="tco-rbtn-icon">${I.get('delBig')}</span>
                 <span class="tco-rbtn-label"><span>${rb.delete}</span></span>
-              </button>
-              <button class="tco-rbtn" data-act="delete-sel" ${hasSel ? '' : 'disabled'} title="${rb.archive}">
-                <span class="tco-rbtn-icon">${I.get('archiveBig')}</span>
-                <span class="tco-rbtn-label"><span>${rb.archive}</span></span>
               </button>
             </div>
             <div class="tco-group-caption">${rb.grpDelete}</div>
@@ -152,10 +152,6 @@
               <button class="tco-rbtn" data-act="compose-reply" data-id="${esc(sel?.id || '')}" ${canReply ? '' : 'disabled'} title="${esc(replyTitle)}">
                 <span class="tco-rbtn-icon">${I.get('replyBig')}</span>
                 <span class="tco-rbtn-label"><span>${rb.reply}</span></span>
-              </button>
-              <button class="tco-rbtn" data-act="compose-reply" data-id="${esc(sel?.id || '')}" ${canReply ? '' : 'disabled'} title="${esc(replyAllTitle)}">
-                <span class="tco-rbtn-icon">${I.get('replyAllBig')}</span>
-                <span class="tco-rbtn-label"><span>${rb.replyAll[0]}</span><span>${rb.replyAll[1]}</span></span>
               </button>
               <button class="tco-rbtn" data-act="copy-link" data-url="${esc(sel?.url || '')}" ${hasSel ? '' : 'disabled'} title="${rb.forward}">
                 <span class="tco-rbtn-icon">${I.get('forwardBig')}</span>
@@ -172,7 +168,7 @@
                 <span class="tco-rbtn-label"><span>${rb.quickSteps[0]}</span><span class="tco-inline-caret">${rb.quickSteps[1]} ${I.get('chevDown')}</span></span>
               </button>
             </div>
-            <div class="tco-group-caption"><span>${rb.grpQuickSteps}</span>${I.get('launcher')}</div>
+            <div class="tco-group-caption">${rb.grpQuickSteps}</div>
           </div>
 
           <div class="tco-group">
@@ -193,7 +189,7 @@
               </button>
               <button class="tco-rbtn ${flagged ? 'active' : ''}" data-act="flag" data-id="${esc(sel?.id || '')}" ${hasSel ? '' : 'disabled'} title="${rb.followUp}">
                 <span class="tco-rbtn-icon">${I.get('tagsBig')}</span>
-                <span class="tco-rbtn-label"><span>${rb.followUp}</span><span class="tco-rbtn-caret">${I.get('chevDown')}</span></span>
+                <span class="tco-rbtn-label"><span>${rb.followUp}</span></span>
               </button>
             </div>
             <div class="tco-group-caption">${rb.grpTags}</div>
@@ -203,7 +199,7 @@
             <div class="tco-group-row">
               <button class="tco-rbtn" data-act="focus-search" title="${rb.find}">
                 <span class="tco-rbtn-icon">${I.get('findBig')}</span>
-                <span class="tco-rbtn-label"><span>${rb.find}</span><span class="tco-rbtn-caret">${I.get('chevDown')}</span></span>
+                <span class="tco-rbtn-label"><span>${rb.find}</span></span>
               </button>
             </div>
             <div class="tco-group-caption">${rb.grpFind}</div>
@@ -271,7 +267,6 @@
         <div class="tco-status-group">
           ${folderLabel ? `<span>${esc(folderLabel)}</span>` : ''}
           <span>${tr.connected}</span>
-          <span class="tco-zoom"><span>-</span><span class="tco-zoom-track"><span class="tco-zoom-thumb"></span></span><span>+</span><span>100%</span></span>
         </div>
       `);
     }
@@ -304,7 +299,7 @@
       const esc = TCO.escapeHtml;
       slot.innerHTML = `
         <div class="tco-menu" style="top:${top}px;left:${left}px">
-          ${items.map((it, i) => `<button class="tco-menu-item" data-mi="${i}">${esc(it.label)}</button>`).join('')}
+          ${items.map((it, i) => (it?.divider ? '<div class="tco-menu-sep" role="separator"></div>' : `<button class="tco-menu-item" data-mi="${i}">${esc(it.label)}</button>`)).join('')}
         </div>
       `;
       slot.querySelectorAll('[data-mi]').forEach((btn) => {
