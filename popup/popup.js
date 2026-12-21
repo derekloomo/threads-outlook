@@ -11,7 +11,8 @@
     accountEmail: 'work@company.com',
     displayName: 'Current User',
     tabTitle: 'Inbox - Mail',
-    uiLang: 'en'
+    uiLang: 'en',
+    theme: 'classic-mail'
   };
 
   const THREADS_PATTERNS = [
@@ -25,7 +26,11 @@
     en: {
       appTitle: 'Working with Threads',
       appSubtitle: 'Classic Mail Workspace · Desktop Light',
+      appSubtitleModern: 'Modern Inbox Workspace · Desktop Light',
       langSection: 'Display Language',
+      themeSection: 'Workspace Theme',
+      themeClassic: 'Classic Mail',
+      themeModern: 'Modern Inbox',
       privacySection: 'Privacy & Display',
       blurMedia: 'Blur images & videos by default',
       hoverPeek: 'Reveal blurred media on hover',
@@ -38,6 +43,7 @@
       tabTitle: 'Custom Tab Title',
       shortcutHint: 'Shortcut: Alt+Shift+O',
       statusActive: 'Classic Mail active on Threads',
+      statusActiveModern: 'Modern Inbox active on Threads',
       statusPaused: 'Overlay paused on Threads',
       statusNoTab: 'Open threads.com to use mailbox view',
       statusNeedRefresh: 'Refresh the Threads tab (F5) to apply',
@@ -46,7 +52,11 @@
     'zh-Hant': {
       appTitle: 'Working with Threads',
       appSubtitle: '經典郵件介面 · 桌面淺色模式',
+      appSubtitleModern: '現代收件匣介面 · 桌面淺色模式',
       langSection: '顯示語言',
+      themeSection: '介面主題',
+      themeClassic: '經典郵件',
+      themeModern: '現代收件匣',
       privacySection: '私隱與顯示',
       blurMedia: '預設模糊圖片及影片',
       hoverPeek: '滑鼠懸停時預覽模糊媒體',
@@ -59,6 +69,7 @@
       tabTitle: '自訂分頁標題',
       shortcutHint: '快速鍵：Alt+Shift+O',
       statusActive: '經典郵件介面已於 Threads 啟用',
+      statusActiveModern: '現代收件匣介面已於 Threads 啟用',
       statusPaused: '已暫停套用信箱介面',
       statusNoTab: '請開啟 threads.com 以使用信箱介面',
       statusNeedRefresh: '請重新整理 Threads 分頁（F5）以套用',
@@ -80,7 +91,9 @@
     statusText: document.getElementById('status-text'),
     statusBadge: document.getElementById('status-badge'),
     versionTag: document.getElementById('version-tag'),
-    langBtns: Array.from(document.querySelectorAll('.seg-btn[data-lang]'))
+    appSubtitle: document.getElementById('app-subtitle'),
+    langBtns: Array.from(document.querySelectorAll('.seg-btn[data-lang]')),
+    themeBtns: Array.from(document.querySelectorAll('.seg-btn[data-theme-opt]'))
   };
 
   let state = { ...DEFAULT_CONFIG };
@@ -122,8 +135,16 @@
       }
     });
 
+    const activeTheme = state.theme === 'modern-inbox' ? 'modern-inbox' : 'classic-mail';
+    if (els.appSubtitle) {
+      els.appSubtitle.textContent = activeTheme === 'modern-inbox' ? t.appSubtitleModern : t.appSubtitle;
+    }
+
     els.langBtns.forEach((btn) => {
       btn.classList.toggle('is-selected', btn.dataset.lang === state.uiLang);
+    });
+    els.themeBtns.forEach((btn) => {
+      btn.classList.toggle('is-selected', btn.dataset.themeOpt === activeTheme);
     });
 
     renderStatus();
@@ -152,7 +173,8 @@
     }
 
     els.statusStrip.classList.add('is-active');
-    els.statusText.textContent = t.statusActive;
+    const activeTheme = state.theme === 'modern-inbox' ? 'modern-inbox' : 'classic-mail';
+    els.statusText.textContent = activeTheme === 'modern-inbox' ? t.statusActiveModern : t.statusActive;
     els.statusBadge.textContent = liveState.itemCount > 0 ? t.badgeCount(liveState.itemCount) : '';
   }
 
@@ -245,6 +267,17 @@
         const nextLang = btn.dataset.lang === 'zh-Hant' ? 'zh-Hant' : 'en';
         if (nextLang === state.uiLang) return;
         broadcastPatch({ uiLang: nextLang })
+          .then(() => applyLocalization())
+          .catch((err) => console.warn('[TCO popup]', err));
+      });
+    });
+
+    els.themeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTheme = btn.dataset.themeOpt === 'modern-inbox' ? 'modern-inbox' : 'classic-mail';
+        const curTheme = state.theme === 'modern-inbox' ? 'modern-inbox' : 'classic-mail';
+        if (nextTheme === curTheme) return;
+        broadcastPatch({ theme: nextTheme })
           .then(() => applyLocalization())
           .catch((err) => console.warn('[TCO popup]', err));
       });

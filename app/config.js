@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.7.2';
-  TCO.VERSION_DISPLAY = '1.7.2';
+  TCO.VERSION = '1.8.0.1';
+  TCO.VERSION_DISPLAY = '1.8.0-dev.1 (1221-1155)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -38,7 +38,8 @@
     accountEmail: 'work@company.com',
     displayName: 'Current User',
     tabTitle: 'Inbox - Mail',
-    uiLang: 'en'
+    uiLang: 'en',
+    theme: 'classic-mail'
   };
 
   TCO.AVATAR_PALETTE = [
@@ -366,6 +367,7 @@
         dmCancelReply: 'Cancel reply',
         dmAttachImage: 'Attach image',
         send: 'Send',
+        composeBtn: 'Compose',
         selectToRead: 'Select an item to read',
         selectToReadSub: 'Nothing is selected',
         markUnread: 'Mark as unread',
@@ -401,6 +403,8 @@
         sDate: 'By Date (Default)',
         sLikes: 'By Popularity (Likes)',
         sReplies: 'By Replies',
+        themeClassic: 'Theme: Classic Mail',
+        themeModern: 'Theme: Modern Inbox',
         shortcuts: 'Keyboard Shortcuts'
       },
       modal: {
@@ -650,6 +654,7 @@
         dmCancelReply: '取消回覆',
         dmAttachImage: '附加圖片',
         send: '傳送',
+        composeBtn: '撰寫',
         selectToRead: '請選擇項目以進行閱讀',
         selectToReadSub: '尚未選取任何項目',
         markUnread: '標示為未讀',
@@ -685,6 +690,8 @@
         sDate: '依原始時間順序',
         sLikes: '依熱門度 (讚數)',
         sReplies: '依討論度 (回覆數)',
+        themeClassic: '主題：經典郵件',
+        themeModern: '主題：現代收件匣',
         shortcuts: '鍵盤快速鍵說明'
       },
       modal: {

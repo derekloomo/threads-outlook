@@ -2462,18 +2462,22 @@ function runOfflineFixtureTests(tco, errors) {
     '25d expected dmMessageSignature to include isUnavailable'
   );
 
-  // 26. Theme foundation: MailboxView.mount() & applyConfig() data-theme sync
+  // 26. Theme foundation & Modern Inbox switcher: DEFAULT_CONFIG, MailboxView data-theme & ChromeView controls
   casesRun++;
+  assert(
+    tco.DEFAULT_CONFIG?.theme === 'classic-mail',
+    `26a expected DEFAULT_CONFIG.theme === "classic-mail", got ${tco.DEFAULT_CONFIG?.theme}`
+  );
   const themeView = new tco.MailboxView({ ...tco.DEFAULT_CONFIG });
   themeView.mount();
   assert(
     themeView.root?.id === 'tco-app-root' && themeView.root?.dataset?.theme === 'classic-mail',
     `26a expected default data-theme="classic-mail" on #tco-app-root, got id=${themeView.root?.id} theme=${themeView.root?.dataset?.theme}`
   );
-  themeView.applyConfig({ theme: 'gmail' });
+  themeView.applyConfig({ theme: 'modern-inbox' });
   assert(
-    themeView.root?.dataset?.theme === 'gmail',
-    `26b expected applyConfig({ theme: 'gmail' }) to update data-theme to "gmail", got ${themeView.root?.dataset?.theme}`
+    themeView.root?.dataset?.theme === 'modern-inbox',
+    `26b expected applyConfig({ theme: 'modern-inbox' }) to update data-theme to "modern-inbox", got ${themeView.root?.dataset?.theme}`
   );
   themeView.applyConfig({ theme: '   ' });
   assert(
@@ -2485,6 +2489,31 @@ function runOfflineFixtureTests(tco, errors) {
     themeView.root?.dataset?.theme === 'classic-mail',
     `26d expected undefined theme to fall back to "classic-mail", got ${themeView.root?.dataset?.theme}`
   );
+  const tbHtml = themeView.chromeView.titlebarMarkup();
+  assert(
+    tbHtml.includes('tco-modern-compose') &&
+    tbHtml.includes('tco-modern-icon-btn') &&
+    tbHtml.includes('data-act="menu-view"') &&
+    tbHtml.includes('data-act="menu-help"'),
+    '26e expected modern titlebar controls in ChromeView.titlebarMarkup()'
+  );
+  const mockLabel = { textContent: '' };
+  const mockComposeBtn = { title: '', querySelector: (s) => (s === '.tco-modern-compose-label' ? mockLabel : null) };
+  const mockViewBtn = { title: '' };
+  const mockHelpBtn = { title: '' };
+  const mockTbRoot = {
+    querySelector(sel) {
+      if (sel === '.tco-modern-compose') return mockComposeBtn;
+      if (sel === '.tco-modern-icon-btn[data-act="menu-view"]') return mockViewBtn;
+      if (sel === '.tco-modern-icon-btn[data-act="menu-help"]') return mockHelpBtn;
+      return null;
+    },
+    querySelectorAll() { return []; }
+  };
+  themeView.chromeView.updateTitlebar(new tco.Store({ uiLang: 'en' }), mockTbRoot);
+  assert(mockLabel.textContent === 'Compose' && mockComposeBtn.title === 'Compose', `26e expected EN Compose label, got ${mockLabel.textContent}`);
+  themeView.chromeView.updateTitlebar(new tco.Store({ uiLang: 'zh-Hant' }), mockTbRoot);
+  assert(mockLabel.textContent === '撰寫' && mockComposeBtn.title === '撰寫', `26e expected zh-Hant 撰寫 label, got ${mockLabel.textContent}`);
   themeView.unmount();
 
   // 27. Phase 1-B: Optimistic repost, reconciliation rollback & GraphQL-first toggleRepost

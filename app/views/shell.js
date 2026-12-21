@@ -774,6 +774,14 @@
                 store.folderCollapsed = !store.folderCollapsed;
                 this.render(['folders']);
               }
+            },
+            {
+              label: `${this.resolveTheme() === 'classic-mail' ? '✓ ' : ''}${tr.menus.themeClassic}`,
+              run: () => TCO.Runtime?.setOption?.('theme', 'classic-mail')
+            },
+            {
+              label: `${this.resolveTheme() === 'modern-inbox' ? '✓ ' : ''}${tr.menus.themeModern}`,
+              run: () => TCO.Runtime?.setOption?.('theme', 'modern-inbox')
             }
           ];
           this.openMenu(el, viewItems);

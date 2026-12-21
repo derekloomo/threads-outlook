@@ -17,6 +17,7 @@
         <header class="tco-titlebar">
           <div class="tco-qat">
             <button class="tco-app-badge" data-act="home" title="Working with Threads">${I.get('app')}</button>
+            <button class="tco-modern-only tco-modern-compose" data-act="new-mail" title="Compose">${I.get('newMail')}<span class="tco-modern-compose-label">Compose</span></button>
             <button class="tco-qat-btn" data-act="sync" title="Send/Receive All Folders">${I.get('sync')}</button>
             <button class="tco-qat-btn" data-act="close-reading" title="Undo">${I.get('undo')}</button>
             <button class="tco-qat-btn" data-act="compose-reply" title="Reply">${I.get('qatReply')}</button>
@@ -31,6 +32,8 @@
             </div>
           </div>
           <div class="tco-win-controls">
+            <button class="tco-modern-only tco-modern-icon-btn" data-act="menu-view" data-dd="1" title="View">${I.get('filter')}</button>
+            <button class="tco-modern-only tco-modern-icon-btn" data-act="menu-help" title="Help">${I.get('info')}</button>
             <button class="tco-profile-btn" id="tco-profile" data-act="menu-file" data-dd="1">C</button>
             <button class="tco-win-btn" data-act="toggle-folders" title="Collapse / Expand Folder Pane">${I.get('winMin')}</button>
             <button class="tco-win-btn" data-act="toggle-ribbon" title="Collapse / Expand Ribbon">${I.get('winMax')}</button>
@@ -69,6 +72,18 @@
       root.querySelectorAll('.tco-qat-btn[data-act="compose-reply"]').forEach((btn) => {
         btn.style.display = betaCompose ? '' : 'none';
       });
+
+      const composeLabel = tr.reading?.composeBtn || 'Compose';
+      const modernCompose = root.querySelector('.tco-modern-compose');
+      if (modernCompose) {
+        modernCompose.title = composeLabel;
+        const lbl = modernCompose.querySelector('.tco-modern-compose-label');
+        if (lbl) lbl.textContent = composeLabel;
+      }
+      const modernViewBtn = root.querySelector('.tco-modern-icon-btn[data-act="menu-view"]');
+      if (modernViewBtn) modernViewBtn.title = tr.tabs?.view || 'View';
+      const modernHelpBtn = root.querySelector('.tco-modern-icon-btn[data-act="menu-help"]');
+      if (modernHelpBtn) modernHelpBtn.title = tr.modal?.helpTitle || tr.tabs?.help || 'Help';
     }
 
     renderRibbon(store, host) {

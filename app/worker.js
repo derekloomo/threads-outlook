@@ -8,7 +8,8 @@ const DEFAULT_CONFIG = {
   accountEmail: 'work@company.com',
   displayName: 'Current User',
   tabTitle: 'Inbox - Mail',
-  uiLang: 'en'
+  uiLang: 'en',
+  theme: 'classic-mail'
 };
 
 const THREADS_PATTERNS = [

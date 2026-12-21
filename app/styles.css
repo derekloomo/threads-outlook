@@ -2782,8 +2782,193 @@ input.tco-dm-file-input {
   font-size: 13px;
 }
 
+.tco-modern-only {
+  display: none;
+}
+
+/* ---------- Modern Inbox Theme ---------- */
+#tco-app-root[data-theme="modern-inbox"] {
+  --tco-chrome: #f6f8fc;
+  --tco-surface: #ffffff;
+  --tco-surface-subtle: #f2f6fc;
+  --tco-hover: #eaf1fb;
+  --tco-hover-strong: #e1e9f5;
+  --tco-selected: #d3e3fd;
+  --tco-selected-soft: #edf2fa;
+  --tco-border: #e0e5ec;
+  --tco-border-subtle: #edf1f7;
+  --tco-border-strong: #c4cdd9;
+  --tco-accent: #0b57d0;
+  --tco-accent-hover: #0842a0;
+  --tco-accent-soft: #d3e3fd;
+  --tco-accent-soft-hover: #c2d7fa;
+  --tco-accent-border: #a8c7fa;
+  --tco-accent-ink: #041e49;
+  --tco-ink: #1f1f1f;
+  --tco-ink-secondary: #444746;
+  --tco-ink-muted: #5f6368;
+  --tco-ink-subtle: #202124;
+  --tco-ink-faint: #747775;
+  --tco-titlebar-h: 58px;
+  --tco-rail-w: 54px;
+  --tco-sidebar-w: 228px;
+  --tco-list-w: 368px;
+  --tco-statusbar-h: 22px;
+  --tco-radius-sm: 8px;
+  --tco-radius-md: 16px;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-ribbon-host,
+#tco-app-root[data-theme="modern-inbox"] .tco-qat-btn,
+#tco-app-root[data-theme="modern-inbox"] .tco-win-btn {
+  display: none !important;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-modern-only {
+  display: inline-flex;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-titlebar {
+  padding: 0 16px;
+  gap: 14px;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-qat {
+  margin-right: 6px;
+  gap: 10px;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-modern-compose {
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 16px;
+  background: #c2e7ff;
+  color: #001d35;
+  font-size: 13px;
+  font-weight: 600;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 1px 2px rgba(11, 87, 208, 0.12);
+  transition: box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-modern-compose:hover {
+  background: #b5e0ff;
+  box-shadow: 0 2px 6px rgba(11, 87, 208, 0.18);
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-modern-compose svg {
+  width: 18px;
+  height: 18px;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-search-slot {
+  flex: 0 1 640px;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-search-box {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--tco-hover);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-search-box:focus-within {
+  background: var(--tco-surface);
+  border-color: var(--tco-border);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-win-controls {
+  gap: 6px;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-modern-icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  align-items: center;
+  justify-content: center;
+  color: var(--tco-ink-secondary);
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-modern-icon-btn:hover {
+  background: var(--tco-hover-strong);
+  color: var(--tco-ink);
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-profile-btn {
+  width: 32px;
+  height: 32px;
+  margin-right: 0;
+  margin-left: 4px;
+  background: var(--tco-accent) !important;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-rail {
+  padding: 8px 0 12px;
+  gap: 6px;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-rail-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-rail-btn.active {
+  background: var(--tco-selected);
+  color: var(--tco-accent-ink);
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-rail-btn.active::before {
+  display: none;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-panes {
+  gap: 10px;
+  padding: 0 12px 6px 0;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-folder-pane {
+  padding: 6px 8px 12px 2px;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-folder-btn {
+  border-radius: 999px;
+  padding: 0 12px;
+  min-height: 32px;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-folder-btn.active {
+  background: var(--tco-selected);
+  color: var(--tco-accent-ink);
+  font-weight: 600;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-list-pane,
+#tco-app-root[data-theme="modern-inbox"] .tco-reading {
+  background: var(--tco-surface);
+  border: 1px solid var(--tco-border);
+  border-radius: var(--tco-radius-md);
+  overflow: hidden;
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-row.selected {
+  background: var(--tco-selected-soft);
+}
+
+#tco-app-root[data-theme="modern-inbox"] .tco-statusbar {
+  border-top: none;
+  padding: 0 16px;
+  font-size: 11px;
+}
+
 @media (max-width: 980px) {
-  #tco-app-root {
+  #tco-app-root,
+  #tco-app-root[data-theme="modern-inbox"] {
     --tco-sidebar-w: 175px;
     --tco-list-w: 285px;
   }
