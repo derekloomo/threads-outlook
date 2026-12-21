@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.0.3';
-  TCO.VERSION_DISPLAY = '1.8.0-dev.3 (1221-1631)';
+  TCO.VERSION = '1.8.0.4';
+  TCO.VERSION_DISPLAY = '1.8.0-dev.4 (1221-1652)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -336,6 +336,10 @@
         imgBadge: (i) => `Image #${i} (Click to show)`,
         vidBadge: (i) => `Video #${i} (Muted)`,
         close: 'Close',
+        minimizeCompose: 'Minimize',
+        expandCompose: 'Expand',
+        prevPost: 'Newer / Previous',
+        nextPost: 'Older / Next',
         newMessage: 'New Message',
         replyMessage: 'Reply',
         replyAction: 'Reply',
@@ -433,6 +437,7 @@
         closeEsc: 'Close (Esc)',
         helpTitle: 'Keyboard Shortcuts & Help',
         kNav: 'Previous / Next message',
+        kSearch: 'Focus search box',
         kSpace: 'Reveal or hide images & videos',
         kLight: 'Previous / Next image in lightbox',
         kToggle: 'Toggle Classic Mail Mode globally',
@@ -645,6 +650,10 @@
         imgBadge: (i) => `圖片附件 #${i}（點擊顯示）`,
         vidBadge: (i) => `影片附件 #${i}（預設靜音）`,
         close: '關閉',
+        minimizeCompose: '最小化',
+        expandCompose: '展開',
+        prevPost: '上一篇',
+        nextPost: '下一篇',
         newMessage: '新郵件草稿',
         replyMessage: '回覆郵件',
         replyAction: '回覆',
@@ -742,6 +751,7 @@
         closeEsc: '關閉 (Esc)',
         helpTitle: '鍵盤快速鍵與操作說明',
         kNav: '上一封 / 下一封郵件',
+        kSearch: '聚焦搜尋欄',
         kSpace: '顯示或隱藏目前郵件的圖片與影片',
         kLight: '燈箱內切換上下張圖片',
         kToggle: '全站開關經典郵件模式',

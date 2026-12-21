@@ -15,7 +15,9 @@
   let lastRenderedPostIds = [];
   let lastScrollPull = 0;
   let readDelayTimer = null;
-  let savedModernListScroll = { key: '', top: 0 };
+  const folderScrollTops = new Map();
+  let lastComposeDockFp = '';
+  let composeDockMinimized = false;
 
   function cancelReadTimer() {
     clearTimeout(readDelayTimer);
@@ -29,6 +31,44 @@
       return store.getActiveFeedKey?.() || store.folder;
     }
     return store.folder || 'for_you';
+  }
+
+  function saveFolderScroll(ctx, keyOverride = '') {
+    const store = ctx?.store;
+    if (!store) return;
+    if (store.config?.theme === 'modern-inbox' && ctx?.root?.dataset?.modernPane === 'reading') {
+      return;
+    }
+    const scrollEl = ctx?.root?.querySelector?.('#tco-list-scroll');
+    if (!scrollEl) return;
+    const key = keyOverride || lastRenderedFeedKey || resolveFeedRenderKey(store);
+    if (!key) return;
+    folderScrollTops.set(key, Math.max(0, Number(scrollEl.scrollTop || 0)));
+  }
+
+  function getFolderScrollTop(key) {
+    return folderScrollTops.get(key) || 0;
+  }
+
+  function highlightSearchText(rawText, query) {
+    const text = String(rawText ?? '');
+    const q = String(query || '').trim();
+    if (!q || !text) return TCO.escapeHtml(text);
+    const lowerText = text.toLowerCase();
+    const lowerQ = q.toLowerCase();
+    const qLen = lowerQ.length;
+    let out = '';
+    let idx = 0;
+    let hit = lowerText.indexOf(lowerQ, idx);
+    if (hit === -1) return TCO.escapeHtml(text);
+    while (hit !== -1) {
+      if (hit > idx) out += TCO.escapeHtml(text.slice(idx, hit));
+      out += `<mark class="tco-search-hl">${TCO.escapeHtml(text.slice(hit, hit + qLen))}</mark>`;
+      idx = hit + qLen;
+      hit = lowerText.indexOf(lowerQ, idx);
+    }
+    if (idx < text.length) out += TCO.escapeHtml(text.slice(idx));
+    return out;
   }
 
   function patchRowInPlace(ctx, postId) {
@@ -79,9 +119,17 @@
         `${unread ? '' : `<button type="button" class="tco-row-unread-btn" data-act="toggle-unread-row" data-id="${esc(p.id)}" title="${esc(store.t().reading.markUnread)}">${TCO.Icons.get('railMail')}</button>`}` +
         `${p.hasMedia ? TCO.Icons.get('clip') : ''}${flagged ? TCO.Icons.get('flagOn') : ''}`;
     }
+    const senderEl = row.querySelector('.tco-row-sender');
+    if (senderEl) {
+      senderEl.innerHTML = highlightSearchText(p.author.username, store.searchQuery);
+    }
+    const subjEl = row.querySelector('.tco-row-subject');
+    if (subjEl) {
+      subjEl.innerHTML = highlightSearchText(TCO.deriveSubject(p, store.config), store.searchQuery);
+    }
     const prevEl = row.querySelector('.tco-row-preview');
     if (prevEl) {
-      prevEl.textContent = TCO.derivePreview(p, store.lang());
+      prevEl.innerHTML = highlightSearchText(TCO.derivePreview(p, store.lang()), store.searchQuery);
     }
     row.__tcoHtml = null;
     return true;
@@ -135,7 +183,7 @@
   }
 
   function computeReadingSnapSig(store) {
-    if (!store?.selectedId || store.readingOverlay === 'compose') return '';
+    if (!store?.selectedId || (store.config?.theme !== 'modern-inbox' && store.readingOverlay === 'compose')) return '';
     const post = store.getPost(store.selectedId);
     if (!post) return '';
     const replies = store.getReplies(post.id);
@@ -313,12 +361,7 @@
   function selectPost(ctx, id, opts = {}) {
     const store = ctx.store;
     if (!id) return;
-    if (store.config?.theme === 'modern-inbox') {
-      const scrollEl = ctx.root?.querySelector('#tco-list-scroll');
-      if (scrollEl) {
-        savedModernListScroll = { key: resolveFeedRenderKey(store), top: scrollEl.scrollTop || 0 };
-      }
-    }
+    saveFolderScroll(ctx, resolveFeedRenderKey(store));
     if (id !== store.selectedId) {
       store.clearUnlockedMedia?.();
     }
@@ -352,7 +395,7 @@
 
   function stepSelection(ctx, delta, folderId) {
     const store = ctx.store;
-    const list = TCO.Nav.getVisiblePosts(store, folderId || store.folder);
+    const list = TCO.Nav.getVisiblePosts(store, folderId || resolveFeedRenderKey(store));
     if (!list.length) return false;
     const cur = store.selectedId;
     const idx = list.findIndex((p) => p.id === cur);
@@ -691,8 +734,11 @@
             store.composeMode = 'new';
             store.composeTargetId = null;
             store.readingOverlay = null;
-            clearDetailCache(true);
-            renderParts(ctx, ['folders', 'reading', 'status']);
+            composeDockMinimized = false;
+            if (store.config?.theme !== 'modern-inbox') {
+              clearDetailCache(true);
+            }
+            renderParts(ctx, ['folders', 'reading', 'compose', 'status']);
           }, 420);
           setTimeout(() => TCO.Runtime?.resync?.(), 800);
           setTimeout(() => TCO.Runtime?.resync?.(), 2000);
@@ -808,6 +854,141 @@
     }
   }
 
+  function setComposeMinimized(flag) {
+    composeDockMinimized = Boolean(flag);
+  }
+
+  function toggleComposeMinimized(ctx) {
+    composeDockMinimized = !composeDockMinimized;
+    const dockEl = ctx?.root?.querySelector?.('#tco-compose-dock');
+    if (dockEl) {
+      renderComposeDock(ctx, dockEl);
+    }
+  }
+
+  function renderComposeDock(ctx, dockEl) {
+    if (!dockEl) return;
+    const store = ctx?.store;
+    const shouldShow = Boolean(
+      store &&
+      store.config?.theme === 'modern-inbox' &&
+      store.readingOverlay === 'compose' &&
+      TCO.isBetaActive?.(store.config)
+    );
+    if (!shouldShow) {
+      if (lastComposeDockFp || dockEl.innerHTML) {
+        dockEl.innerHTML = '';
+      }
+      lastComposeDockFp = '';
+      composeDockMinimized = false;
+      return;
+    }
+
+    const lang = store.lang();
+    const rd = store.t().reading;
+    const esc = TCO.escapeHtml;
+    const isReply = store.composeMode === 'reply' && Boolean(store.composeTargetId);
+    const target = isReply ? (store.findPostById?.(store.composeTargetId) || store.getSelectedPost()) : null;
+    const activeReply = Boolean(isReply && target);
+    const draftKey = activeReply ? `reply:${target.id}` : 'new';
+    const fp = `dock:${lang}:${draftKey}`;
+
+    if (composeFilesKey && composeFilesKey !== draftKey) {
+      clearComposeFiles();
+    }
+    composeFilesKey = draftKey;
+
+    const existingCard = dockEl.querySelector?.('.tco-compose-dock');
+    if (lastComposeDockFp === fp && existingCard) {
+      existingCard.classList?.toggle?.('is-minimized', composeDockMinimized);
+      const minBtn = existingCard.querySelector?.('[data-act="toggle-compose-min"]');
+      if (minBtn) {
+        minBtn.title = composeDockMinimized ? (rd.expandCompose || 'Expand') : (rd.minimizeCompose || 'Minimize');
+        minBtn.innerHTML = composeDockMinimized
+          ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>'
+          : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+      }
+      const sendBtn = existingCard.querySelector?.('#tco-compose-send');
+      if (sendBtn) {
+        sendBtn.disabled = Boolean(store.composeSending);
+        sendBtn.textContent = store.composeSending ? rd.sending : rd.send;
+      }
+      syncComposeAttachments(dockEl, store);
+      return;
+    }
+
+    lastComposeDockFp = fp;
+    const title = activeReply ? rd.replyMessage : rd.newMessage;
+    const toValue = activeReply
+      ? `@${target.author.username} <${target.author.email}>`
+      : 'Threads <feed@threads.mail>';
+    const rawSubj = activeReply
+      ? (target.content?.subject || TCO.deriveSubject(target, store.config))
+      : '';
+    const replySubject = activeReply ? `Re: ${rawSubj}` : '';
+    const rawText = activeReply ? String(target.content?.text || '').replace(/\s+/g, ' ').trim() : '';
+    const snippet = rawText.length > 140 ? `${rawText.slice(0, 140)}…` : (rawText || rd.noText);
+    const draftVal = store.composeDraftByKey?.get(draftKey) || '';
+    const minLabel = composeDockMinimized ? (rd.expandCompose || 'Expand') : (rd.minimizeCompose || 'Minimize');
+    const minSvg = composeDockMinimized
+      ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>'
+      : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+
+    dockEl.innerHTML = `
+      <section class="tco-compose-dock ${composeDockMinimized ? 'is-minimized' : ''}" role="dialog" aria-label="${esc(title)}">
+        <header class="tco-compose-dock-head">
+          <button type="button" class="tco-compose-dock-title" data-act="toggle-compose-min">${esc(title)}</button>
+          <div class="tco-compose-dock-controls">
+            <button type="button" class="tco-compose-dock-ctrl" data-act="toggle-compose-min" title="${esc(minLabel)}">${minSvg}</button>
+            <button type="button" class="tco-compose-dock-ctrl" data-act="close-compose" title="${esc(rd.close)}">${TCO.Icons.get('close')}</button>
+          </div>
+        </header>
+        <div class="tco-compose-dock-body">
+          <div class="tco-compose-row"><label>${esc(rd.toField)}</label><input type="text" readonly value="${esc(toValue)}" /></div>
+          ${activeReply ? `<div class="tco-compose-row"><label>${esc(rd.subjField)}</label><input type="text" readonly value="${esc(replySubject)}" /></div>` : ''}
+          ${activeReply ? `<div class="tco-compose-quote"><strong>@${esc(target.author.username)}</strong><span>${esc(snippet)}</span></div>` : ''}
+          <textarea class="tco-compose-area tco-compose-dock-area" id="tco-compose-input" placeholder="${esc(activeReply ? rd.composeReplyPh : rd.composeNewPh)}">${esc(draftVal)}</textarea>
+          <input type="file" id="tco-compose-file-input" accept="image/*" multiple hidden />
+          <div class="tco-compose-thumbs" id="tco-compose-thumbs" style="display:none"></div>
+        </div>
+        <footer class="tco-compose-dock-foot">
+          <div class="tco-compose-dock-foot-left">
+            <button type="button" class="tco-btn tco-btn-primary tco-compose-dock-send" id="tco-compose-send" data-act="send-compose" ${store.composeSending ? 'disabled' : ''}>${esc(store.composeSending ? rd.sending : rd.send)}</button>
+            <button type="button" class="tco-btn tco-compose-dock-attach" id="tco-compose-attach" data-act="attach-compose-img" title="${esc(rd.attachImages)}" ${store.composeSending || composeFiles.length >= MAX_COMPOSE_IMAGES ? 'disabled' : ''}>${TCO.Icons.get('clip')}<span>${esc(rd.attachImages)}</span></button>
+          </div>
+          <button type="button" class="tco-compose-dock-discard" data-act="discard-compose" title="${esc(rd.discard)}" ${store.composeSending ? 'disabled' : ''}>${TCO.Icons.get('delBig')}</button>
+        </footer>
+      </section>
+    `;
+
+    syncComposeAttachments(dockEl, store);
+
+    const fileInp = dockEl.querySelector?.('#tco-compose-file-input');
+    if (fileInp) {
+      fileInp.addEventListener('change', () => {
+        if (fileInp.files?.length) addComposeFiles(fileInp.files, ctx);
+        fileInp.value = '';
+      });
+    }
+
+    const ta = dockEl.querySelector?.('#tco-compose-input');
+    if (ta) {
+      ta.addEventListener('input', () => {
+        store.composeDraftByKey?.set(draftKey, ta.value);
+      });
+      ta.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing && !e.repeat) {
+          e.preventDefault();
+          e.stopPropagation();
+          submitCompose(ctx);
+        }
+      });
+      if (!composeDockMinimized && typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => ta.focus?.());
+      }
+    }
+  }
+
   function renderListHeader(ctx, head, opts = {}) {
     if (!head) return;
     const store = ctx.store;
@@ -836,6 +1017,7 @@
         ? ls.byReplies
         : ls.byDate;
     const filterActive = store.unreadOnly || store.filterMode !== 'all';
+    const unreadFilterOn = Boolean(store.unreadOnly || store.filterMode === 'unread' || (showTabs && store.inboxTab === 'other'));
 
     TCO.Dom.setHtml(head, `
       <div class="tco-list-title-row">
@@ -848,6 +1030,7 @@
         ${store.authorScope || store.topicScope ? `<button type="button" class="tco-btn tco-btn-xs" data-act="clear-scope">${esc(ls.all)}</button>` : ''}
       </div>
       <div class="tco-list-tools">
+        <button type="button" class="tco-unread-pill ${unreadFilterOn ? 'active' : ''}" data-act="toggle-unread-filter" title="${esc(tr.menus.fUnread)}">${esc(ls.unread)}</button>
         <button type="button" class="tco-sort-pill" data-act="list-sort" data-dd="1" title="${esc(ls.sortBtn)}"><span>${esc(sortText)}</span>${TCO.Icons.get('chevDown')}</button>
         <button type="button" class="tco-icon-btn" data-act="sync" title="${esc(ls.syncBtn)}">${TCO.Icons.get('refresh')}</button>
         <button type="button" class="tco-icon-btn ${filterActive ? 'active' : ''}" data-act="list-filter" data-dd="1" title="${esc(ls.filterBtn)}">${TCO.Icons.get('filter')}</button>
@@ -867,10 +1050,26 @@
     const feedSwitched = activeKey !== lastRenderedFeedKey;
 
     if (feedSwitched) {
+      if (lastRenderedFeedKey && !(store.config?.theme === 'modern-inbox' && ctx?.root?.dataset?.modernPane === 'reading')) {
+        folderScrollTops.set(lastRenderedFeedKey, Math.max(0, Number(scroll.scrollTop || 0)));
+      }
       scroll.__tcoHtml = null;
       scroll.innerHTML = '';
-      scroll.scrollTop = 0;
     }
+
+    const restoreFolderScroll = () => {
+      if (!feedSwitched) return;
+      const targetTop = folderScrollTops.get(activeKey) || 0;
+      scroll.scrollTop = targetTop;
+      const syncLater = () => {
+        if (lastRenderedFeedKey === activeKey && scroll.isConnected !== false) {
+          scroll.scrollTop = targetTop;
+        }
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(syncLater);
+      }
+    };
 
     if (!posts.length) {
       lastRenderedFeedKey = activeKey;
@@ -884,6 +1083,7 @@
           ${allowLoadMore ? `<div class="tco-empty-actions"><button type="button" class="tco-btn" data-act="load-more">${ls.loadMore}</button></div>` : ''}
         </div>
       `);
+      restoreFolderScroll();
       return;
     }
 
@@ -911,6 +1111,7 @@
       const subj = TCO.deriveSubject(p, store.config);
       const prev = TCO.derivePreview(p, store.lang());
       const ts = TCO.formatTimestamp(p.timestamp, store.lang(), p.rawTime);
+      const q = store.searchQuery;
 
       blocks.push({
         key: `p:${p.id}`,
@@ -919,17 +1120,17 @@
             <button type="button" class="tco-modern-only tco-row-star ${flagged ? 'is-starred' : ''}" data-act="flag-row" data-id="${esc(p.id)}" title="${esc(store.t().reading.toggleStar)}">${flagged ? '★' : '☆'}</button>
             <div class="tco-row-main">
               <div class="tco-row-top">
-                <span class="tco-row-sender">${esc(p.author.username)}</span>
+                <span class="tco-row-sender">${highlightSearchText(p.author.username, q)}</span>
                 <span class="tco-row-badges">
                   ${unread ? '' : `<button type="button" class="tco-row-unread-btn" data-act="toggle-unread-row" data-id="${esc(p.id)}" title="${esc(store.t().reading.markUnread)}">${TCO.Icons.get('railMail')}</button>`}
                   ${p.hasMedia ? TCO.Icons.get('clip') : ''}${flagged ? TCO.Icons.get('flagOn') : ''}
                 </span>
               </div>
               <div class="tco-row-mid">
-                <span class="tco-row-subject">${esc(subj)}</span>
+                <span class="tco-row-subject">${highlightSearchText(subj, q)}</span>
                 <span class="tco-row-time">${esc(ts.short)}</span>
               </div>
-              <div class="tco-row-preview">${esc(prev)}</div>
+              <div class="tco-row-preview">${highlightSearchText(prev, q)}</div>
               <div class="tco-modern-only tco-row-quick-actions">
                 <button type="button" class="tco-row-qbtn" data-act="toggle-read-row" data-id="${esc(p.id)}" title="${esc(unread ? store.t().reading.markRead : store.t().reading.markUnread)}">${TCO.Icons.get('railMail')}</button>
                 <button type="button" class="tco-row-qbtn" data-act="delete-row" data-id="${esc(p.id)}" title="${esc(store.t().ribbon.delete)}">${TCO.Icons.get('delBig')}</button>
@@ -982,6 +1183,7 @@
     lastRenderedFeedKey = activeKey;
     lastRenderedPostIds = nextIds;
     TCO.Dom.patchKeyedChildren(scroll, blocks);
+    restoreFolderScroll();
   }
 
   function computeReplyFp(r, revealed, store, lang) {
@@ -1012,7 +1214,7 @@
     if (!pane) return;
     const store = ctx.store;
 
-    if (store.readingOverlay === 'compose') {
+    if (store.config?.theme !== 'modern-inbox' && store.readingOverlay === 'compose') {
       renderCompose(ctx, pane);
       return;
     }
@@ -1089,9 +1291,13 @@
     const replyHasVisual = replies.some((r) => r.hasMedia || r.content.linkCards.some((c) => c.thumb));
     const showInfo = imgs.length > 0 || vids.length > 0 || hasLinkThumbs || (repliesOpen && replyHasVisual);
 
+    const activeListKey = resolveFeedRenderKey(store);
+    const visibleList = TCO.Nav?.getVisiblePosts?.(store, activeListKey) || [];
+    const curIdx = visibleList.findIndex((p) => p.id === post.id);
     const mainFp = [
       lang, post.id, subject, recipient, post.content.text, post.content.topicTag, post.content.firstThread,
       store.readingHistory?.length || 0,
+      curIdx, visibleList.length,
       post.repostedPostId || '', post.repostedBy || '',
       repostedPost?.id || '', repostedPost?.content?.text || '',
       post.replyToAuthor || '', post.replyToPostId || '',
@@ -1190,8 +1396,18 @@
 
       if (modernBarEl) {
         const backSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>';
+        const prevSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>';
+        const nextSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
         const betaReplyOn = Boolean(TCO.isBetaActive?.(store.config));
         const origUrl = displayPost.url || post.url || '';
+        const pagerHtml = (curIdx >= 0 && visibleList.length > 0)
+          ? `
+            <span class="tco-modern-rt-sep" aria-hidden="true"></span>
+            <span class="tco-modern-pager-count">${curIdx + 1} / ${visibleList.length}</span>
+            <button type="button" class="tco-modern-rt-btn" data-act="prev-post" title="${esc(rd.prevPost || 'Previous')}" ${curIdx <= 0 ? 'disabled' : ''}>${prevSvg}</button>
+            <button type="button" class="tco-modern-rt-btn" data-act="next-post" title="${esc(rd.nextPost || 'Next')}" ${curIdx >= visibleList.length - 1 ? 'disabled' : ''}>${nextSvg}</button>
+          `
+          : '';
         TCO.Dom.setHtml(modernBarEl, `
           <div class="tco-modern-rt-group">
             <button type="button" class="tco-modern-rt-btn" data-act="close-reading" title="${esc(rd.backToList)}">${backSvg}</button>
@@ -1205,6 +1421,7 @@
             ${betaReplyOn ? `<button type="button" class="tco-modern-rt-btn" data-act="compose-reply" data-id="${esc(post.id)}" title="${esc(rd.replyAction)}">${TCO.Icons.get('reply')}</button>` : ''}
             <button type="button" class="tco-modern-rt-btn" data-act="copy-link" data-url="${esc(origUrl)}" title="${esc(store.t().ribbon.forward)}">${TCO.Icons.get('threadsShare')}</button>
             ${origUrl ? `<a class="tco-modern-rt-btn" href="${esc(origUrl)}" target="_blank" rel="noopener noreferrer" title="${esc(rd.openOriginalTab)}">${TCO.Icons.get('external')}</a>` : ''}
+            ${pagerHtml}
           </div>
         `);
       }
@@ -1427,6 +1644,7 @@
     scroll.addEventListener('scroll', () => {
       const store = ctx.store;
       if (TCO.Nav.getActiveViewId(store) !== 'feed') return;
+      saveFolderScroll(ctx, lastRenderedFeedKey || resolveFeedRenderKey(store));
       const nearEnd = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 260;
       const now = Date.now();
       if (nearEnd && now - lastScrollPull > 1600) {
@@ -1643,6 +1861,30 @@
         renderParts(ctx, ['list', 'status']);
       },
 
+      'toggle-unread-filter'(ctx) {
+        const store = ctx.store;
+        const desc = TCO.Nav?.getFolder?.(store.folder);
+        const isUnread = Boolean(store.unreadOnly || store.filterMode === 'unread' || (desc?.showInboxTabs && store.inboxTab === 'other'));
+        if (isUnread) {
+          store.unreadOnly = false;
+          store.filterMode = 'all';
+          if (desc?.showInboxTabs) store.inboxTab = 'focused';
+        } else {
+          store.unreadOnly = true;
+          store.filterMode = 'unread';
+          if (desc?.showInboxTabs) store.inboxTab = 'other';
+        }
+        renderParts(ctx, ['list', 'status']);
+      },
+
+      'prev-post'(ctx) {
+        stepSelection(ctx, -1);
+      },
+
+      'next-post'(ctx) {
+        stepSelection(ctx, 1);
+      },
+
       'list-filter'(ctx, el) {
         const store = ctx.store;
         const tr = store.t();
@@ -1714,16 +1956,13 @@
         renderParts(ctx, ['ribbon', 'list', 'reading', 'status']);
         if (store.config?.theme === 'modern-inbox') {
           const curKey = resolveFeedRenderKey(store);
-          if (savedModernListScroll.key === curKey && savedModernListScroll.top > 0) {
-            const top = savedModernListScroll.top;
-            savedModernListScroll = { key: '', top: 0 };
-            const restore = () => {
-              const sc = ctx.root?.querySelector('#tco-list-scroll');
-              if (sc) sc.scrollTop = top;
-            };
-            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore);
-            else restore();
-          }
+          const top = folderScrollTops.get(curKey) || 0;
+          const restore = () => {
+            const sc = ctx.root?.querySelector('#tco-list-scroll');
+            if (sc) sc.scrollTop = top;
+          };
+          restore();
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore);
         }
       },
 
@@ -1845,63 +2084,6 @@
             .find((b) => b.dataset.id === id);
         TCO.Dom?.flashButtonState?.(btn, tr.feedback.markedUnread, { variant: 'success' });
         ctx.toast?.(tr.toasts.markedUnread);
-      },
-
-      'flag-row'(ctx, el, e) {
-        e?.stopPropagation?.();
-        const store = ctx.store;
-        const tr = store.t();
-        const id = el.dataset.id;
-        if (!id) return;
-        if (store.flaggedIds.has(id)) {
-          store.flaggedIds.delete(id);
-          ctx.toast?.(tr.toasts.unflagged);
-        } else {
-          store.flaggedIds.add(id);
-          ctx.toast?.(tr.toasts.flagged);
-        }
-        const patched = patchRowInPlace(ctx, id);
-        renderParts(ctx, patched ? ['folders', 'status'] : ['folders', 'list', 'status']);
-      },
-
-      'toggle-read-row'(ctx, el, e) {
-        e?.stopPropagation?.();
-        const store = ctx.store;
-        const tr = store.t();
-        const id = el.dataset.id;
-        if (!id) return;
-        cancelReadTimer();
-        if (store.readIds.has(id)) {
-          store.markUnread?.(id);
-          ctx.toast?.(tr.toasts.markedUnread);
-        } else {
-          store.markRead?.(id);
-          ctx.toast?.(tr.toasts.markedRead);
-        }
-        const patched = patchRowInPlace(ctx, id);
-        renderParts(ctx, patched ? ['folders', 'status'] : ['folders', 'list', 'status']);
-      },
-
-      'delete-row'(ctx, el, e) {
-        e?.stopPropagation?.();
-        const store = ctx.store;
-        const tr = store.t();
-        const id = el.dataset.id;
-        if (!id) return;
-        cancelReadTimer();
-        if (store.folder === 'deleted') {
-          store.deletedIds.delete(id);
-          ctx.toast?.(tr.toasts.restored);
-        } else {
-          store.deletedIds.add(id);
-          if (store.selectedId === id) {
-            store.selectedId = null;
-            store.clearUnlockedMedia?.();
-          }
-          ctx.toast?.(tr.toasts.deleted);
-        }
-        clearDetailCache(true);
-        renderParts(ctx, 'all');
       },
 
       'unlock-media'(ctx, el, e) {
@@ -2509,6 +2691,10 @@
         removeComposeFile(el.dataset.imgId, ctx);
       },
 
+      'toggle-compose-min'(ctx) {
+        toggleComposeMinimized(ctx);
+      },
+
       'discard-compose'(ctx) {
         const store = ctx.store;
         clearComposeFiles();
@@ -2520,14 +2706,25 @@
         store.composeTargetId = null;
         store.composeSending = false;
         store.readingOverlay = null;
-        clearDetailCache(true);
-        renderParts(ctx, ['folders', 'reading']);
+        composeDockMinimized = false;
+        if (store.config?.theme === 'modern-inbox') {
+          renderParts(ctx, ['folders', 'compose']);
+        } else {
+          clearDetailCache(true);
+          renderParts(ctx, ['folders', 'reading', 'compose']);
+        }
       },
 
       'close-compose'(ctx) {
-        ctx.store.readingOverlay = null;
-        clearDetailCache(true);
-        renderParts(ctx, ['folders', 'reading']);
+        const store = ctx.store;
+        store.readingOverlay = null;
+        composeDockMinimized = false;
+        if (store.config?.theme === 'modern-inbox') {
+          renderParts(ctx, ['folders', 'compose']);
+        } else {
+          clearDetailCache(true);
+          renderParts(ctx, ['folders', 'reading', 'compose']);
+        }
       },
 
       'vid-toggle'(ctx, el, e) {
@@ -2569,6 +2766,12 @@
     renderLinkCardsHtml,
     renderRepliesHtml,
     renderCompose,
+    renderComposeDock,
+    setComposeMinimized,
+    toggleComposeMinimized,
+    saveFolderScroll,
+    getFolderScrollTop,
+    highlightSearchText,
     submitCompose,
     clearComposeFiles,
     removeComposeFile,

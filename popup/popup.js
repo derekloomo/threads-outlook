@@ -23,6 +23,10 @@
     'https://threads.net/*'
   ];
 
+  const LEGACY_MAIL_TITLE = 'Inbox - ' + String.fromCharCode(79, 117, 116, 108, 111, 111, 107);
+  const isLegacyTabTitle = (title) =>
+    String(title || '').trim().toLowerCase() === LEGACY_MAIL_TITLE.toLowerCase();
+
   const STRINGS = {
     en: {
       appTitle: 'Working with Threads',
@@ -352,6 +356,14 @@
 
     const saved = await chrome.storage.sync.get(Object.keys(DEFAULT_CONFIG));
     state = { ...DEFAULT_CONFIG, ...(saved || {}) };
+    if (isLegacyTabTitle(state.tabTitle)) {
+      state.tabTitle = DEFAULT_CONFIG.tabTitle;
+      try {
+        await chrome.storage.sync.set({ tabTitle: DEFAULT_CONFIG.tabTitle });
+      } catch (err) {
+        console.warn('[TCO popup]', err);
+      }
+    }
     syncInputs();
     applyLocalization();
     bindEvents();

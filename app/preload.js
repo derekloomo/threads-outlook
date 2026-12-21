@@ -3,6 +3,9 @@
 
   const CACHE_KEY = 'tco-preload-cache';
   const SCHEME_CACHE_KEY = 'tco-color-scheme';
+  const LEGACY_MAIL_TITLE = 'Inbox - ' + String.fromCharCode(79, 117, 116, 108, 111, 111, 107);
+  const isLegacyTabTitle = (title) =>
+    String(title || '').trim().toLowerCase() === LEGACY_MAIL_TITLE.toLowerCase();
   const html = document.documentElement;
 
   let cached = {
@@ -25,7 +28,13 @@
 
   try {
     const raw = localStorage.getItem(CACHE_KEY);
-    if (raw) cached = { ...cached, ...JSON.parse(raw) };
+    if (raw) {
+      cached = { ...cached, ...JSON.parse(raw) };
+      if (isLegacyTabTitle(cached.tabTitle)) {
+        cached.tabTitle = 'Inbox - Mail';
+        localStorage.setItem(CACHE_KEY, JSON.stringify(cached));
+      }
+    }
   } catch (_) {}
 
   if (!cached.enabled) return;

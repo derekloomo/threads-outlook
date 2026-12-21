@@ -20,10 +20,18 @@ const THREADS_PATTERNS = [
   'https://threads.net/*'
 ];
 
+const LEGACY_MAIL_TITLE = 'Inbox - ' + String.fromCharCode(79, 117, 116, 108, 111, 111, 107);
+const isLegacyTabTitle = (title) =>
+  String(title || '').trim().toLowerCase() === LEGACY_MAIL_TITLE.toLowerCase();
+
 chrome.runtime.onInstalled.addListener(async () => {
   try {
     const saved = await chrome.storage.sync.get(Object.keys(DEFAULT_CONFIG));
-    await chrome.storage.sync.set({ ...DEFAULT_CONFIG, ...saved });
+    const merged = { ...DEFAULT_CONFIG, ...(saved || {}) };
+    if (isLegacyTabTitle(merged.tabTitle)) {
+      merged.tabTitle = DEFAULT_CONFIG.tabTitle;
+    }
+    await chrome.storage.sync.set(merged);
   } catch (err) {
     console.warn('[TCO worker]', err);
   }

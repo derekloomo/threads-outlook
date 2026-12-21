@@ -28,33 +28,30 @@
       <span class="status-badge" id="status-badge"></span>
     </section>
 
-    <section class="card">
-      <div class="card-head">
-        <span class="card-label" data-i18n="langSection">Display Language</span>
+    <section class="card card-compact">
+      <div class="setting-row">
+        <span class="card-label setting-label" data-i18n="langSection">Display Language</span>
+        <div class="segmented segmented-inline" role="group" aria-label="Language">
+          <button type="button" class="seg-btn" data-lang="en">English</button>
+          <button type="button" class="seg-btn" data-lang="zh-Hant">繁體中文</button>
+        </div>
       </div>
-      <div class="segmented" role="group" aria-label="Language">
-        <button type="button" class="seg-btn" data-lang="en">English</button>
-        <button type="button" class="seg-btn" data-lang="zh-Hant">繁體中文</button>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="card-head">
-        <span class="card-label" data-i18n="themeSection">Workspace Theme</span>
-      </div>
-      <div class="segmented" role="group" aria-label="Workspace Theme">
-        <button type="button" class="seg-btn" data-theme-opt="classic-mail" data-i18n="themeClassic">Classic Mail</button>
-        <button type="button" class="seg-btn" data-theme-opt="modern-inbox" data-i18n="themeModern">Modern Inbox</button>
+      <div class="setting-row">
+        <span class="card-label setting-label" data-i18n="schemeSection">Appearance</span>
+        <div class="segmented segmented-inline" role="group" aria-label="Appearance">
+          <button type="button" class="seg-btn" data-scheme="light" data-i18n="schemeLight">Light</button>
+          <button type="button" class="seg-btn" data-scheme="dark" data-i18n="schemeDark">Dark</button>
+        </div>
       </div>
     </section>
 
-    <section class="card">
-      <div class="card-head">
-        <span class="card-label" data-i18n="schemeSection">Appearance</span>
-      </div>
-      <div class="segmented" role="group" aria-label="Appearance">
-        <button type="button" class="seg-btn" data-scheme="light" data-i18n="schemeLight">Light</button>
-        <button type="button" class="seg-btn" data-scheme="dark" data-i18n="schemeDark">Dark</button>
+    <section class="card card-compact">
+      <div class="setting-row">
+        <span class="card-label setting-label" data-i18n="themeSection">Workspace Theme</span>
+        <div class="segmented segmented-inline" role="group" aria-label="Workspace Theme">
+          <button type="button" class="seg-btn" data-theme-opt="classic-mail" data-i18n="themeClassic">Classic Mail</button>
+          <button type="button" class="seg-btn" data-theme-opt="modern-inbox" data-i18n="themeModern">Modern Inbox</button>
+        </div>
       </div>
     </section>
 
@@ -84,23 +81,26 @@
       </label>
     </section>
 
-    <section class="card">
-      <div class="card-head">
+    <details class="card card-collapsible" id="identity-details">
+      <summary class="card-head card-summary">
         <span class="card-label" data-i18n="identitySection">Mailbox Identity</span>
+        <span class="summary-chevron" aria-hidden="true"></span>
+      </summary>
+      <div class="collapsible-body">
+        <div class="field">
+          <label for="opt-email" data-i18n="accountEmail">Account Email</label>
+          <input type="text" id="opt-email" autocomplete="off" spellcheck="false" placeholder="work@company.com">
+        </div>
+        <div class="field">
+          <label for="opt-name" data-i18n="displayName">Display Name</label>
+          <input type="text" id="opt-name" autocomplete="off" spellcheck="false" placeholder="Current User">
+        </div>
+        <div class="field">
+          <label for="opt-title" data-i18n="tabTitle">Custom Tab Title</label>
+          <input type="text" id="opt-title" autocomplete="off" spellcheck="false" placeholder="Inbox - Mail">
+        </div>
       </div>
-      <div class="field">
-        <label for="opt-email" data-i18n="accountEmail">Account Email</label>
-        <input type="text" id="opt-email" autocomplete="off" spellcheck="false" placeholder="work@company.com">
-      </div>
-      <div class="field">
-        <label for="opt-name" data-i18n="displayName">Display Name</label>
-        <input type="text" id="opt-name" autocomplete="off" spellcheck="false" placeholder="Current User">
-      </div>
-      <div class="field">
-        <label for="opt-title" data-i18n="tabTitle">Custom Tab Title</label>
-        <input type="text" id="opt-title" autocomplete="off" spellcheck="false" placeholder="Inbox - Mail">
-      </div>
-    </section>
+    </details>
   </main>
 
   <footer class="footer">

@@ -9,6 +9,15 @@
     "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='6' width='28' height='20' rx='3.8' fill='%23ffffff'/%3E%3Cpath d='M2 9.8A3.8 3.8 0 0 1 5.8 6H8v20H5.8A3.8 3.8 0 0 1 2 22.2V9.8z' fill='%234285f4'/%3E%3Cpath d='M24 6h2.2A3.8 3.8 0 0 1 30 9.8v12.4a3.8 3.8 0 0 1-3.8 3.8H24V6z' fill='%2334a853'/%3E%3Cpath d='M5.8 6H16v11.2L3.5 9A3.8 3.8 0 0 1 5.8 6z' fill='%23ea4335'/%3E%3Cpath d='M26.2 6H16v11.2L28.5 9A3.8 3.8 0 0 0 26.2 6z' fill='%23fbbc04'/%3E%3C/svg%3E";
   const activeFaviconUri = () => (config.theme === 'modern-inbox' ? MODERN_FAVICON_URI : FAVICON_URI);
   const STOCK_TITLES = new Set(['Inbox - Mail', '收件匣 - 郵件', '郵件 - 收件匣']);
+  const LEGACY_MAIL_TITLE = 'Inbox - ' + String.fromCharCode(79, 117, 116, 108, 111, 111, 107);
+  const isLegacyTabTitle = (title) =>
+    String(title || '').trim().toLowerCase() === LEGACY_MAIL_TITLE.toLowerCase();
+  const migrateLegacyTabTitle = (title) =>
+    isLegacyTabTitle(title) ? TCO.DEFAULT_CONFIG.tabTitle : title;
+  const isDefaultTabTitle = (raw) => {
+    const trimmed = String(raw || '').trim();
+    return !trimmed || STOCK_TITLES.has(trimmed) || isLegacyTabTitle(trimmed);
+  };
   const SCHEME_CACHE_KEY = 'tco-color-scheme';
   const UNREAD_PREFIX_RE = /^\(\d+\+?\)\s*/;
 
@@ -24,6 +33,7 @@
   const dirtySlices = new Set();
   const pendingSyncTimers = new Set();
   let origTitle = document.title;
+  let lastAppliedBaseTitle = '';
   let origIcons = [];
   let lastHref = location.href;
   let lastPathname = location.pathname;
@@ -47,18 +57,49 @@
           resolve({ ...TCO.DEFAULT_CONFIG });
           return;
         }
-        resolve({ ...TCO.DEFAULT_CONFIG, ...(saved || {}) });
+        const merged = { ...TCO.DEFAULT_CONFIG, ...(saved || {}) };
+        if (isLegacyTabTitle(merged.tabTitle)) {
+          merged.tabTitle = TCO.DEFAULT_CONFIG.tabTitle;
+          try {
+            const maybePromise = chrome.storage.sync.set({ tabTitle: TCO.DEFAULT_CONFIG.tabTitle }, () => {
+              if (chrome.runtime?.lastError) {
+                console.warn('[TCO] legacy title migration failed:', chrome.runtime.lastError);
+              }
+            });
+            if (maybePromise && typeof maybePromise.catch === 'function') {
+              maybePromise.catch((err) => console.warn('[TCO] legacy title migration failed:', err));
+            }
+          } catch (err) {
+            console.warn('[TCO] legacy title migration failed:', err);
+          }
+        }
+        resolve(merged);
       });
     });
   }
 
-  function computedTabTitle() {
-    const raw = config.tabTitle || TCO.DEFAULT_CONFIG.tabTitle;
-    if (STOCK_TITLES.has(raw)) {
-      const acct = config.accountEmail || TCO.DEFAULT_CONFIG.accountEmail;
-      return config.uiLang === 'zh-Hant' ? `收件匣 - ${acct} - 郵件` : `Inbox - ${acct} - Mail`;
+  function getActiveFolderLabel(targetStore = view?.store, targetCfg = config) {
+    const lang = targetCfg?.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en';
+    const folders = TCO.I18N?.[lang]?.folders || TCO.I18N?.en?.folders || {};
+    const fallback = folders.inbox || (lang === 'zh-Hant' ? '收件匣' : 'Inbox');
+    if (!targetStore) return fallback;
+    if (targetStore.rail === 'contacts') {
+      return folders.contacts || (lang === 'zh-Hant' ? '聯絡人清單' : 'Contacts');
     }
-    return raw;
+    if (targetStore.rail === 'todo') {
+      return folders.flagged || (lang === 'zh-Hant' ? '已標記旗標' : 'Flagged Items');
+    }
+    const desc = TCO.Nav?.getFolder?.(targetStore.folder);
+    return (desc?.labelKey && folders[desc.labelKey]) || TCO.Nav?.getFolderLabel?.(desc, targetStore) || fallback;
+  }
+
+  function computedTabTitle(targetCfg = config, targetStore = view?.store) {
+    const raw = targetCfg?.tabTitle;
+    if (isDefaultTabTitle(raw)) {
+      const brand = targetCfg?.uiLang === 'zh-Hant' ? '郵件' : 'Mail';
+      return `${getActiveFolderLabel(targetStore, targetCfg)} - ${brand}`;
+    }
+    return String(raw).trim();
   }
 
   function syncPreloadCache() {
@@ -109,24 +150,48 @@
     }
   }
 
-  function getDmUnreadCount() {
-    if (!TCO.isBetaActive?.(config)) return 0;
-    const raw = view?.store?.getDmUnreadCount?.();
+  function getDmUnreadCount(targetCfg = config, targetStore = view?.store) {
+    if (!TCO.isBetaActive?.(targetCfg)) return 0;
+    const raw = targetStore?.getDmUnreadCount?.();
     const n = Number(raw || 0);
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
   }
 
-  function withUnreadPrefix(title) {
+  function getActiveFolderUnreadCount(targetStore = view?.store) {
+    if (!targetStore) return 0;
+    const viewId = TCO.Nav?.getActiveViewId?.(targetStore);
+    if (viewId === 'dm') return 0;
+    if (viewId === 'todo') {
+      return (TCO.Nav?.getVisiblePosts?.(targetStore, 'todo', { ignoreUiFilters: true }) || [])
+        .filter((p) => !targetStore.readIds.has(p.id)).length;
+    }
+    if (viewId === 'feed') {
+      return (TCO.Nav?.getVisiblePosts?.(targetStore, targetStore.folder, { ignoreUiFilters: true }) || [])
+        .filter((p) => !targetStore.readIds.has(p.id)).length;
+    }
+    return 0;
+  }
+
+  function getTitleUnreadCount(useDynamicUnread = false, targetCfg = config, targetStore = view?.store) {
+    const dmUnread = getDmUnreadCount(targetCfg, targetStore);
+    if (!useDynamicUnread) return dmUnread;
+    const viewId = TCO.Nav?.getActiveViewId?.(targetStore);
+    if (viewId === 'dm') return dmUnread;
+    return getActiveFolderUnreadCount(targetStore) + dmUnread;
+  }
+
+  function withUnreadPrefix(title, useDynamicUnread = false, targetCfg = config, targetStore = view?.store) {
     const clean = String(title || '').replace(UNREAD_PREFIX_RE, '');
-    const unread = getDmUnreadCount();
+    const unread = getTitleUnreadCount(useDynamicUnread, targetCfg, targetStore);
     return unread > 0 ? `(${unread}) ${clean}` : clean;
   }
 
   function enforceTabIdentity() {
     const baseTitle = computedTabTitle();
-    const title = withUnreadPrefix(baseTitle);
+    const title = withUnreadPrefix(baseTitle, isDefaultTabTitle(config.tabTitle));
     if (document.title !== title) {
-      if (!origTitle || origTitle === baseTitle) origTitle = 'Threads';
+      if (!origTitle || origTitle === baseTitle || origTitle === lastAppliedBaseTitle) origTitle = 'Threads';
+      lastAppliedBaseTitle = baseTitle;
       document.title = title;
     }
 
@@ -184,7 +249,7 @@
       headObs = null;
     }
     const cleanTitle = String(document.title || '').replace(UNREAD_PREFIX_RE, '');
-    if (origTitle && cleanTitle === computedTabTitle()) {
+    if (origTitle && (cleanTitle === computedTabTitle() || (lastAppliedBaseTitle && cleanTitle === lastAppliedBaseTitle))) {
       document.title = active ? withUnreadPrefix(origTitle) : origTitle;
     } else if (!active && document.title !== cleanTitle) {
       document.title = cleanTitle;
@@ -453,11 +518,15 @@
 
   function applyPatch(patch) {
     if (!patch || typeof patch !== 'object') return;
-    const keys = Object.keys(patch);
-    if (!keys.length || !keys.some((k) => config[k] !== patch[k])) return;
+    let nextPatch = patch;
+    if (Object.prototype.hasOwnProperty.call(patch, 'tabTitle') && isLegacyTabTitle(patch.tabTitle)) {
+      nextPatch = { ...patch, tabTitle: TCO.DEFAULT_CONFIG.tabTitle };
+    }
+    const keys = Object.keys(nextPatch);
+    if (!keys.length || !keys.some((k) => config[k] !== nextPatch[k])) return;
 
     const wasOn = config.enabled;
-    config = { ...config, ...patch };
+    config = { ...config, ...nextPatch };
     syncPreloadCache();
 
     if (config.enabled) {
@@ -517,6 +586,15 @@
     },
     syncUnreadTabTitle() {
       syncUnreadTabTitle();
+    },
+    migrateLegacyTabTitle(title) {
+      return migrateLegacyTabTitle(title);
+    },
+    computeTabTitle(opts = {}) {
+      const targetCfg = opts.config ? { ...config, ...opts.config } : config;
+      const targetStore = Object.prototype.hasOwnProperty.call(opts, 'store') ? opts.store : view?.store;
+      const base = computedTabTitle(targetCfg, targetStore);
+      return withUnreadPrefix(base, isDefaultTabTitle(targetCfg.tabTitle), targetCfg, targetStore);
     },
     getView() {
       return view;

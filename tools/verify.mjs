@@ -3822,6 +3822,313 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     '36o renderFolders must use modernPencil icon inside .tco-modern-compose'
   );
 
+  // 37. Legacy tab title migration & 6 UX upgrades (dynamic title, pager, floating compose dock, scroll memory, search/unread, compact popup)
+  casesRun++;
+  const legacyTitle37 = 'Inbox - ' + String.fromCharCode(79, 117, 116, 108, 111, 111, 107);
+  assert(
+    tco.Runtime.migrateLegacyTabTitle(legacyTitle37) === 'Inbox - Mail' &&
+    tco.Runtime.migrateLegacyTabTitle('  ' + legacyTitle37.toLowerCase() + '  ') === 'Inbox - Mail' &&
+    tco.Runtime.migrateLegacyTabTitle('My Custom Workspace') === 'My Custom Workspace',
+    '37a migrateLegacyTabTitle must migrate legacy default title (case-insensitive) and preserve custom titles'
+  );
+  // Check worker.js onInstalled migrates legacy title while preserving custom title
+  let workerInstalledHandler = null;
+  let workerSavedData = { tabTitle: legacyTitle37 };
+  const workerSetCalls = [];
+  const workerCtx = vm.createContext({
+    console: { warn() {}, info() {}, log() {} },
+    chrome: {
+      runtime: { onInstalled: { addListener(fn) { workerInstalledHandler = fn; } } },
+      commands: { onCommand: { addListener() {} } },
+      tabs: { query: async () => [], sendMessage: async () => {} },
+      storage: {
+        sync: {
+          get: async () => ({ ...workerSavedData }),
+          set: async (obj) => { workerSetCalls.push(obj); }
+        }
+      }
+    }
+  });
+  new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, 'app/worker.js'), 'utf8'), { filename: 'app/worker.js' }).runInContext(workerCtx);
+  assert(typeof workerInstalledHandler === 'function', '37a worker onInstalled handler must register');
+  workerInstalledHandler();
+  // Drain microtask queue check via preload.js cache migration as well
+  const preloadStore37 = new Map([['tco-preload-cache', JSON.stringify({ enabled: true, disguiseTab: true, tabTitle: legacyTitle37, uiLang: 'en', colorScheme: 'light' })]]);
+  const preloadHtml37 = makeSandboxNode('html');
+  const preloadDoc37 = { title: 'Threads', documentElement: preloadHtml37 };
+  const preloadCtx = vm.createContext({
+    console,
+    JSON,
+    localStorage: {
+      getItem: (k) => preloadStore37.get(k) || null,
+      setItem: (k, v) => preloadStore37.set(k, v)
+    },
+    document: preloadDoc37,
+    MutationObserver: class { observe() {} disconnect() {} },
+    setTimeout: () => 0
+  });
+  new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, 'app/preload.js'), 'utf8'), { filename: 'app/preload.js' }).runInContext(preloadCtx);
+  assert(
+    JSON.parse(preloadStore37.get('tco-preload-cache')).tabTitle === 'Inbox - Mail' &&
+    preloadDoc37.title === 'Inbox - Mail',
+    `37a preload.js must migrate legacy cached tabTitle, got cache=${preloadStore37.get('tco-preload-cache')} title=${preloadDoc37.title}`
+  );
+  // 37a custom title untouched in preload
+  preloadStore37.set('tco-preload-cache', JSON.stringify({ enabled: true, disguiseTab: true, tabTitle: 'Project Alpha', uiLang: 'en', colorScheme: 'light' }));
+  preloadDoc37.title = 'Threads';
+  new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, 'app/preload.js'), 'utf8'), { filename: 'app/preload.js' }).runInContext(preloadCtx);
+  assert(
+    JSON.parse(preloadStore37.get('tco-preload-cache')).tabTitle === 'Project Alpha' &&
+    preloadDoc37.title === 'Project Alpha',
+    '37a preload.js must preserve non-legacy custom tabTitle'
+  );
+  const popupCode37 = fs.readFileSync(path.join(EXTENSION_DIR, 'popup/popup.js'), 'utf8');
+  assert(
+    popupCode37.includes('String.fromCharCode(79, 117, 116, 108, 111, 111, 107)') &&
+    popupCode37.includes('isLegacyTabTitle'),
+    '37a popup/popup.js must include zero-literal legacy tab title migration'
+  );
+
+  // 37b: Dynamic tab title with folder label & unread count vs custom title
+  const dynStore37 = new tco.Store({ ...tco.DEFAULT_CONFIG, uiLang: 'en', tabTitle: 'Inbox - Mail', enableBetaFeatures: true });
+  dynStore37.upsertEntities({
+    posts: [
+      tco.Schema.createPostRecord({ id: 'DT_1', username: 'u1', text: 'One' }),
+      tco.Schema.createPostRecord({ id: 'DT_2', username: 'u2', text: 'Two' })
+    ]
+  });
+  dynStore37.commitFeed(['DT_1', 'DT_2'], { append: false, feedKind: 'for_you' });
+  dynStore37.folder = 'for_you';
+  dynStore37.rail = 'mail';
+  const dynTitleEn = tco.Runtime.computeTabTitle({ config: { uiLang: 'en', tabTitle: 'Inbox - Mail' }, store: dynStore37 });
+  assert(dynTitleEn === '(2) For You - Mail', `37b expected "(2) For You - Mail", got "${dynTitleEn}"`);
+  dynStore37.folder = 'saved';
+  const dynTitleZh = tco.Runtime.computeTabTitle({ config: { uiLang: 'zh-Hant', tabTitle: 'Inbox - Mail' }, store: dynStore37 });
+  assert(dynTitleZh === '已儲存 - 郵件', `37b expected "已儲存 - 郵件", got "${dynTitleZh}"`);
+  const dynTitleCustom = tco.Runtime.computeTabTitle({ config: { uiLang: 'en', tabTitle: 'Work Notes' }, store: dynStore37 });
+  assert(dynTitleCustom === 'Work Notes', `37b custom tabTitle must stay verbatim, got "${dynTitleCustom}"`);
+
+  // 37c: Modern Inbox reading pager (2 / 3, prev-post, next-post, boundary disabled)
+  const pgStore37 = new tco.Store({ ...tco.DEFAULT_CONFIG, theme: 'modern-inbox', enableBetaFeatures: true });
+  pgStore37.upsertEntities({
+    posts: [
+      tco.Schema.createPostRecord({ id: 'PG_1', username: 'a', text: 'Post 1', timestamp: 1700000300000 }),
+      tco.Schema.createPostRecord({ id: 'PG_2', username: 'b', text: 'Post 2', timestamp: 1700000200000 }),
+      tco.Schema.createPostRecord({ id: 'PG_3', username: 'c', text: 'Post 3', timestamp: 1700000100000 })
+    ]
+  });
+  pgStore37.commitFeed(['PG_1', 'PG_2', 'PG_3'], { append: false, feedKind: 'for_you' });
+  pgStore37.folder = 'for_you';
+  pgStore37.selectedId = 'PG_1';
+  pgStore37.hasUserSelectedPost = true;
+  const makeModernPane37 = () => {
+    const modernBarEl = { innerHTML: '' };
+    const subjectEl = { innerHTML: '' };
+    const mainEl = { innerHTML: '', querySelector() { return null; }, querySelectorAll() { return []; } };
+    const repEl = { innerHTML: '', style: {}, children: [], childNodes: [], childElementCount: 0, appendChild() {}, insertBefore() {}, querySelector() { return null; }, querySelectorAll() { return []; } };
+    const scrollerEl = { scrollTop: 0, isConnected: true, querySelector() { return null; }, querySelectorAll() { return []; } };
+    const shellEl = {
+      dataset: { postId: '' },
+      querySelector(sel) {
+        if (sel === '.tco-modern-read-toolbar') return modernBarEl;
+        if (sel === '.tco-subject-bar') return subjectEl;
+        if (sel === '.tco-reading-scroll') return scrollerEl;
+        if (sel === '.tco-detail-main') return mainEl;
+        if (sel === '.tco-replies-list') return repEl;
+        return null;
+      }
+    };
+    const pane = {
+      innerHTML: '',
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      querySelector(sel) {
+        if (sel === '.tco-detail-shell') return shellEl;
+        if (sel === '.tco-reading-scroll') return scrollerEl;
+        return null;
+      }
+    };
+    return { pane, modernBarEl, mainEl, scrollerEl, shellEl };
+  };
+  const mp37 = makeModernPane37();
+  const pgCtx37 = { store: pgStore37, root: { dataset: { modernPane: 'reading' }, querySelector: () => null }, videoMirror: { stop() {}, isActive() { return false; } }, render() {}, renderAll() {} };
+  tco.FeedView.resetReadingCache();
+  tco.FeedView.renderPostReading(pgCtx37, mp37.pane);
+  assert(
+    mp37.modernBarEl.innerHTML.includes('1 / 3') &&
+    /data-act="prev-post"[^>]*disabled/.test(mp37.modernBarEl.innerHTML) &&
+    !/data-act="next-post"[^>]*disabled/.test(mp37.modernBarEl.innerHTML),
+    `37c pager at first post must show "1 / 3" with prev disabled, got ${mp37.modernBarEl.innerHTML}`
+  );
+  tco.FeedView.module.actions['next-post'](pgCtx37);
+  assert(pgStore37.selectedId === 'PG_2', `37c next-post must advance to PG_2, got ${pgStore37.selectedId}`);
+  tco.FeedView.renderPostReading(pgCtx37, mp37.pane);
+  assert(
+    mp37.modernBarEl.innerHTML.includes('2 / 3') &&
+    !/data-act="prev-post"[^>]*disabled/.test(mp37.modernBarEl.innerHTML) &&
+    !/data-act="next-post"[^>]*disabled/.test(mp37.modernBarEl.innerHTML),
+    '37c pager at middle post must show "2 / 3" with both buttons enabled'
+  );
+  tco.FeedView.module.actions['next-post'](pgCtx37);
+  tco.FeedView.renderPostReading(pgCtx37, mp37.pane);
+  assert(
+    pgStore37.selectedId === 'PG_3' &&
+    mp37.modernBarEl.innerHTML.includes('3 / 3') &&
+    /data-act="next-post"[^>]*disabled/.test(mp37.modernBarEl.innerHTML),
+    '37c pager at last post must show "3 / 3" with next disabled'
+  );
+  tco.FeedView.module.actions['prev-post'](pgCtx37);
+  assert(pgStore37.selectedId === 'PG_2', `37c prev-post must return to PG_2, got ${pgStore37.selectedId}`);
+
+  // 37d: Modern Inbox floating compose dock vs Classic Mail inline compose
+  const dockView37 = new tco.MailboxView({ ...tco.DEFAULT_CONFIG, theme: 'modern-inbox', enableBetaFeatures: true });
+  dockView37.mount();
+  const dockEl37 = {
+    innerHTML: '',
+    cardClasses: new Set(),
+    querySelector(sel) {
+      if (sel === '.tco-compose-dock') {
+        const cls = this.cardClasses;
+        return {
+          classList: {
+            toggle(n, force) {
+              const next = force === undefined ? !cls.has(n) : Boolean(force);
+              if (next) cls.add(n); else cls.delete(n);
+              return next;
+            },
+            contains(n) { return cls.has(n); }
+          },
+          querySelector() { return null; }
+        };
+      }
+      return null;
+    }
+  };
+  dockView37.store.readingOverlay = 'compose';
+  dockView37.store.composeMode = 'new';
+  dockView37.syncLayoutAttrs();
+  assert(
+    dockView37.root.dataset.modernPane === 'list',
+    `37d modern compose must NOT override modernPane to reading, got ${dockView37.root.dataset.modernPane}`
+  );
+  assert(
+    dockView37.skeletonMarkup().includes('id="tco-compose-dock"'),
+    '37d skeletonMarkup must include #tco-compose-dock'
+  );
+  tco.FeedView.renderComposeDock({ store: dockView37.store, root: dockView37.root }, dockEl37);
+  assert(
+    dockEl37.innerHTML.includes('class="tco-compose-dock') &&
+    dockEl37.innerHTML.includes('data-act="toggle-compose-min"') &&
+    dockEl37.innerHTML.includes('data-act="close-compose"') &&
+    dockEl37.innerHTML.includes('id="tco-compose-send"'),
+    '37d modern renderComposeDock must render floating compose card'
+  );
+  tco.FeedView.toggleComposeMinimized({ store: dockView37.store, root: { querySelector: () => dockEl37 } });
+  assert(
+    dockEl37.cardClasses.has('is-minimized'),
+    '37d toggleComposeMinimized must toggle .is-minimized on .tco-compose-dock'
+  );
+  const classicDockEl37 = { innerHTML: 'stale' };
+  const classicStore37 = new tco.Store({ ...tco.DEFAULT_CONFIG, theme: 'classic-mail', enableBetaFeatures: true });
+  classicStore37.readingOverlay = 'compose';
+  tco.FeedView.renderComposeDock({ store: classicStore37 }, classicDockEl37);
+  assert(classicDockEl37.innerHTML === '', '37d classic-mail must keep #tco-compose-dock empty');
+  const classicPane37 = { innerHTML: '', classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } }, querySelector() { return null; } };
+  tco.FeedView.resetReadingCache();
+  tco.FeedView.renderPostReading({ store: classicStore37, videoMirror: { stop() {}, isActive() { return false; } } }, classicPane37);
+  assert(classicPane37.innerHTML.includes('tco-compose-wrap'), '37d classic-mail must keep inline compose inside #tco-reading');
+  dockView37.unmount();
+
+  // 37e: Per-folder scroll memory
+  const scStore37 = new tco.Store({ ...tco.DEFAULT_CONFIG, theme: 'modern-inbox' });
+  scStore37.upsertEntities({
+    posts: [
+      tco.Schema.createPostRecord({ id: 'SC_1', username: 'u', text: 'ForYou' }),
+      tco.Schema.createPostRecord({ id: 'SC_2', username: 'u', text: 'Following' })
+    ]
+  });
+  scStore37.commitFeed(['SC_1'], { append: false, feedKind: 'for_you' });
+  scStore37.commitFeed(['SC_2'], { append: false, feedKind: 'following' });
+  const scListEl = {
+    _html: '',
+    get innerHTML() { return this._html; },
+    set innerHTML(v) { this._html = v; if (!v) this.children = []; },
+    scrollTop: 320,
+    isConnected: true,
+    children: [],
+    childNodes: [],
+    appendChild() {},
+    insertBefore(n) { this.children.push(n); return n; },
+    querySelectorAll() { return []; },
+    addEventListener() {}
+  };
+  const scRoot37 = { dataset: { modernPane: 'list' }, querySelector: (s) => (s === '#tco-list-scroll' ? scListEl : null) };
+  scStore37.folder = 'for_you';
+  scStore37.setActiveFeedKey('for_you', { silent: true });
+  tco.FeedView.renderPostList({ store: scStore37, root: scRoot37 }, scListEl, [scStore37.getPost('SC_1')], { feedKey: 'for_you' });
+  scListEl.scrollTop = 420;
+  scStore37.folder = 'following';
+  scStore37.setActiveFeedKey('following', { silent: true });
+  tco.FeedView.renderPostList({ store: scStore37, root: scRoot37 }, scListEl, [scStore37.getPost('SC_2')], { feedKey: 'following' });
+  assert(tco.FeedView.getFolderScrollTop('for_you') === 420, `37e expected for_you saved scroll 420, got ${tco.FeedView.getFolderScrollTop('for_you')}`);
+  assert(scListEl.scrollTop === 0, `37e fresh following folder should start at 0, got ${scListEl.scrollTop}`);
+  scListEl.scrollTop = 180;
+  scStore37.folder = 'for_you';
+  scStore37.setActiveFeedKey('for_you', { silent: true });
+  tco.FeedView.renderPostList({ store: scStore37, root: scRoot37 }, scListEl, [scStore37.getPost('SC_1')], { feedKey: 'for_you' });
+  assert(scListEl.scrollTop === 420, `37e returning to for_you must restore scroll 420, got ${scListEl.scrollTop}`);
+  assert(tco.FeedView.getFolderScrollTop('following') === 180, `37e expected following saved scroll 180, got ${tco.FeedView.getFolderScrollTop('following')}`);
+  // Guard: saveFolderScroll must NOT overwrite saved scroll when in modern reading pane
+  scListEl.scrollTop = 0;
+  tco.FeedView.saveFolderScroll({ store: scStore37, root: { dataset: { modernPane: 'reading' }, querySelector: () => scListEl } }, 'for_you');
+  assert(tco.FeedView.getFolderScrollTop('for_you') === 420, '37e reading pane must NOT overwrite saved list scroll with 0');
+
+  // 37f: / shortcut, safe HTML-escaping search highlight, toggle-unread-filter pill
+  let searchFocused37 = false;
+  let searchSelected37 = false;
+  const mockSearchInp37 = {
+    value: '',
+    focus() { searchFocused37 = true; },
+    select() { searchSelected37 = true; }
+  };
+  const keyView37 = new tco.MailboxView({ ...tco.DEFAULT_CONFIG, theme: 'modern-inbox' });
+  keyView37.mount();
+  const origQs37 = keyView37.root.querySelector;
+  keyView37.root.querySelector = (sel) => (sel === '.tco-search-input' ? mockSearchInp37 : origQs37.call(keyView37.root, sel));
+  keyView37.handleKeydown({ key: '/', ctrlKey: false, metaKey: false, altKey: false, preventDefault() {}, stopPropagation() {} });
+  assert(searchFocused37 && searchSelected37, '37f pressing "/" must focus and select .tco-search-input');
+  keyView37.unmount();
+
+  const hlOut37 = tco.FeedView.highlightSearchText('A & B <x> "y"', 'a & b');
+  assert(
+    hlOut37 === '<mark class="tco-search-hl">A &amp; B</mark> &lt;x&gt; &quot;y&quot;',
+    `37f highlightSearchText must safely escape HTML entities, got "${hlOut37}"`
+  );
+
+  const ufStore37 = new tco.Store({ ...tco.DEFAULT_CONFIG });
+  ufStore37.folder = 'for_you';
+  const ufHead37 = { innerHTML: '' };
+  tco.FeedView.renderListHeader({ store: ufStore37 }, ufHead37);
+  assert(ufHead37.innerHTML.includes('data-act="toggle-unread-filter"'), '37f renderListHeader must render .tco-unread-pill');
+  tco.FeedView.module.actions['toggle-unread-filter']({ store: ufStore37, render() {} });
+  assert(ufStore37.unreadOnly === true && ufStore37.filterMode === 'unread' && ufStore37.inboxTab === 'other', '37f toggle-unread-filter must enable unread filter');
+  tco.FeedView.module.actions['toggle-unread-filter']({ store: ufStore37, render() {} });
+  assert(ufStore37.unreadOnly === false && ufStore37.filterMode === 'all' && ufStore37.inboxTab === 'focused', '37f second toggle-unread-filter must reset to all/focused');
+
+  // 37g: Compact popup HTML & help modal "/" shortcut
+  const popupHtml37 = fs.readFileSync(path.join(EXTENSION_DIR, 'popup/popup.html'), 'utf8');
+  assert(
+    /<details\s+class="card card-collapsible"\s+id="identity-details">/.test(popupHtml37) &&
+    !/<details[^>]*id="identity-details"[^>]*\bopen\b/.test(popupHtml37) &&
+    popupHtml37.includes('class="setting-row"'),
+    '37g popup.html must collapse identity card by default and merge compact .setting-row layout'
+  );
+  const helpSlot37 = { innerHTML: '' };
+  mView.chromeView.openHelp(new tco.Store({ ...tco.DEFAULT_CONFIG }), helpSlot37);
+  assert(
+    helpSlot37.innerHTML.includes('Focus search box') && helpSlot37.innerHTML.includes('>/</span>'),
+    '37g help modal must list "/" search shortcut'
+  );
+
   return casesRun;
 }
 

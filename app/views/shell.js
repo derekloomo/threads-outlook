@@ -72,6 +72,7 @@
           </div>
         </div>
         <footer class="tco-statusbar" id="tco-status"></footer>
+        <div id="tco-compose-dock"></div>
         <div id="tco-modal"></div>
         <div id="tco-menu-slot"></div>
         <div class="tco-toast" id="tco-toast"></div>
@@ -98,8 +99,7 @@
       this.root.dataset.view = viewId;
       let modernPane = 'split';
       if (theme === 'modern-inbox' && viewId === 'feed') {
-        const hasDetail = this.store.readingOverlay === 'compose' ||
-          Boolean(this.store.selectedId && this.store.getPost(this.store.selectedId));
+        const hasDetail = Boolean(this.store.selectedId && this.store.getPost(this.store.selectedId));
         modernPane = hasDetail ? 'reading' : 'list';
       }
       this.root.dataset.modernPane = modernPane;
@@ -200,6 +200,19 @@
           if (clearEl) clearEl.style.display = this.store.searchQuery ? 'inline-block' : 'none';
           this.render(['list', 'status']);
         });
+        searchEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            if (this.store.searchQuery || searchEl.value) {
+              this.store.searchQuery = '';
+              searchEl.value = '';
+              if (clearEl) clearEl.style.display = 'none';
+              this.render(['list', 'status']);
+            }
+            searchEl.blur?.();
+          }
+        });
       }
 
       this.root.addEventListener('click', (e) => {
@@ -263,14 +276,14 @@
           tag === 'SELECT' ||
           Boolean(activeEl?.isContentEditable || activeEl?.getAttribute?.('contenteditable') === 'true')
         );
-        if (!inField && this.resolveTheme() === 'modern-inbox' && this.activeViewId() !== 'dm') {
+        if (!inField && this.resolveTheme() === 'modern-inbox') {
           if (this.store.readingOverlay === 'compose') {
             e.preventDefault();
             e.stopPropagation();
             this.dispatchAction('close-compose', { dataset: {} }, e);
             return;
           }
-          if (this.store.selectedId) {
+          if (this.activeViewId() !== 'dm' && this.store.selectedId) {
             e.preventDefault();
             e.stopPropagation();
             this.dispatchAction('close-reading', { dataset: {} }, e);
@@ -301,6 +314,17 @@
         Boolean(activeEl?.isContentEditable || activeEl?.getAttribute?.('contenteditable') === 'true')
       );
       if (inField || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === '/') {
+        const searchEl = this.root.querySelector('.tco-search-input');
+        if (searchEl) {
+          e.preventDefault();
+          e.stopPropagation();
+          searchEl.focus?.();
+          searchEl.select?.();
+          return;
+        }
+      }
 
       if (activeEl && !insideRoot && activeEl !== document.body && activeEl !== document.documentElement) {
         const isSending = Boolean(this.store?.composeSending || this.store?.dmSending);
@@ -386,10 +410,12 @@
         store.composeMode = 'new';
         store.composeTargetId = null;
         store.readingOverlay = 'compose';
-        this.render(['folders', 'reading']);
+        TCO.FeedView?.setComposeMinimized?.(false);
+        this.render(['folders', 'reading', 'compose']);
         return;
       }
 
+      TCO.FeedView?.saveFolderScroll?.(this.buildCtx());
       this.leaveActiveView();
       TCO.FeedView?.cancelReadTimer?.();
       store.clearUnlockedMedia?.();
@@ -671,7 +697,8 @@
           store.composeMode = 'reply';
           store.composeTargetId = target.id;
           store.readingOverlay = 'compose';
-          this.render(['folders', 'reading']);
+          TCO.FeedView?.setComposeMinimized?.(false);
+          this.render(['folders', 'reading', 'compose']);
           return;
         }
 
@@ -685,7 +712,12 @@
           store.composeMode = 'new';
           store.composeTargetId = null;
           store.readingOverlay = 'compose';
-          this.render(['folders', 'reading']);
+          TCO.FeedView?.setComposeMinimized?.(false);
+          this.render(['folders', 'reading', 'compose']);
+          return;
+
+        case 'toggle-compose-min':
+          TCO.FeedView?.toggleComposeMinimized?.(ctx);
           return;
 
         case 'discard-compose': {
@@ -698,15 +730,25 @@
           store.composeTargetId = null;
           store.composeSending = false;
           store.readingOverlay = null;
-          TCO.FeedView?.resetReadingCache?.();
-          this.render(['folders', 'reading']);
+          TCO.FeedView?.setComposeMinimized?.(false);
+          if (this.resolveTheme() === 'modern-inbox') {
+            this.render(['folders', 'compose']);
+          } else {
+            TCO.FeedView?.resetReadingCache?.();
+            this.render(['folders', 'reading', 'compose']);
+          }
           return;
         }
 
         case 'close-compose':
           store.readingOverlay = null;
-          TCO.FeedView?.resetReadingCache?.();
-          this.render(['folders', 'reading']);
+          TCO.FeedView?.setComposeMinimized?.(false);
+          if (this.resolveTheme() === 'modern-inbox') {
+            this.render(['folders', 'compose']);
+          } else {
+            TCO.FeedView?.resetReadingCache?.();
+            this.render(['folders', 'reading', 'compose']);
+          }
           return;
 
         case 'send-compose':
@@ -739,7 +781,8 @@
                 store.composeMode = 'new';
                 store.composeTargetId = null;
                 store.readingOverlay = 'compose';
-                this.render(['folders', 'reading']);
+                TCO.FeedView?.setComposeMinimized?.(false);
+                this.render(['folders', 'reading', 'compose']);
               }
             },
             {
@@ -921,8 +964,13 @@
         case 'close-reading':
           if (store.readingOverlay === 'compose') {
             store.readingOverlay = null;
-            TCO.FeedView?.resetReadingCache?.();
-            this.render(['folders', 'reading']);
+            TCO.FeedView?.setComposeMinimized?.(false);
+            if (this.resolveTheme() === 'modern-inbox') {
+              this.render(['folders', 'compose']);
+            } else {
+              TCO.FeedView?.resetReadingCache?.();
+              this.render(['folders', 'reading', 'compose']);
+            }
             return;
           }
           break;
@@ -964,6 +1012,9 @@
       if (set.has('reading')) {
         view?.renderReading?.(ctx, this.root.querySelector('#tco-reading'));
       }
+      if (set.has('reading') || set.has('compose')) {
+        TCO.FeedView?.renderComposeDock?.(ctx, this.root.querySelector('#tco-compose-dock'));
+      }
       if (set.has('status') || set.has('folders') || set.has('list')) {
         this.chromeView.renderStatus(this.store, view, ctx, this.root.querySelector('#tco-status'));
       }
@@ -976,13 +1027,16 @@
       if (set.has('rail') || set.has('folders') || set.has('list')) {
         TCO.DmAdapter?.pokeDmPolling?.();
       }
+      if (set.has('folders') || set.has('list') || set.has('status') || set.has('titlebar') || set.has('rail')) {
+        TCO.Runtime?.syncUnreadTabTitle?.();
+      }
     }
 
     renderAll() {
       if (!this.root) return;
       TCO.FeedView?.resetReadingCache?.();
       TCO.DmView?.resetReadingCache?.();
-      this.render(['titlebar', 'rail', 'ribbon', 'folders', 'list', 'reading', 'status', 'modal', 'menu']);
+      this.render(['titlebar', 'rail', 'ribbon', 'folders', 'list', 'reading', 'compose', 'status', 'modal', 'menu']);
     }
   }
 
