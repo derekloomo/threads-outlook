@@ -54,7 +54,6 @@
       const esc = TCO.escapeHtml;
       const tr = store.t();
       const f = tr.folders || {};
-      const isDev = Boolean(TCO.isDevBuild?.());
       const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
       const dmUnread = betaEnabled && typeof store.getDmUnreadCount === 'function' ? store.getDmUnreadCount() : 0;
       const dmUnreadBadge = formatDmUnreadBadge(dmUnread);
@@ -70,7 +69,7 @@
         const itemsHtml = collapsed
           ? ''
           : (sec.items || [])
-              .filter((item) => isDev || item.id !== 'drafts')
+              .filter((item) => betaEnabled || item.id !== 'drafts')
               .map((item) => {
               const isCompose = item.isOverlay === 'compose';
               const isBetaItem = item.id === 'dm' || isCompose;

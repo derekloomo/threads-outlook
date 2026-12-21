@@ -150,7 +150,7 @@
     applyConfig(next) {
       this.store.applyConfig(next);
       if (this.root) this.root.dataset.theme = this.resolveTheme();
-      if (!this.store.config.enableBetaFeatures && this.store.readingOverlay === 'compose') {
+      if (!TCO.isBetaActive?.(this.store.config) && this.store.readingOverlay === 'compose') {
         this.store.readingOverlay = null;
       }
       this.syncDmPolling();
@@ -255,11 +255,9 @@
         }
       }
 
-      const isDev = Boolean(TCO.isDevBuild?.());
       const betaActive = Boolean(TCO.isBetaActive?.(this.store.config));
 
       if (e.key === 'r' || e.key === 'R') {
-        if (!isDev) return;
         if (!betaActive) {
           e.preventDefault();
           e.stopPropagation();
@@ -277,13 +275,9 @@
       if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
         e.stopPropagation();
-        if (!isDev) {
+        if (!betaActive) {
           TCO.Runtime?.setEnabled?.(false);
           setTimeout(() => TCO.Extractor?.openNativeComposer?.(), 200);
-          return;
-        }
-        if (!betaActive) {
-          this.toast(this.store.t().betaDisabledNotice);
           return;
         }
         this.dispatchAction('new-mail', { dataset: {} }, e);
@@ -328,10 +322,8 @@
       if (!desc) return;
 
       const store = this.store;
-      const isDev = Boolean(TCO.isDevBuild?.());
       const betaActive = Boolean(TCO.isBetaActive?.(store.config));
       if (desc.isOverlay === 'compose') {
-        if (!isDev) return;
         if (!betaActive) {
           this.toast(store.t().betaDisabledNotice);
           return;
@@ -536,7 +528,6 @@
       const tr = store.t();
       const ctx = this.buildCtx();
       const modalSlot = this.root?.querySelector('#tco-modal');
-      const isDev = Boolean(TCO.isDevBuild?.());
       const betaActive = Boolean(TCO.isBetaActive?.(store.config));
 
       switch (act) {
@@ -607,7 +598,6 @@
           return;
 
         case 'compose-reply': {
-          if (!isDev) return;
           if (!betaActive) {
             this.toast(tr.betaDisabledNotice);
             return;
@@ -627,13 +617,9 @@
         }
 
         case 'new-mail':
-          if (!isDev) {
+          if (!betaActive) {
             TCO.Runtime?.setEnabled?.(false);
             setTimeout(() => TCO.Extractor?.openNativeComposer?.(), 200);
-            return;
-          }
-          if (!betaActive) {
-            this.toast(tr.betaDisabledNotice);
             return;
           }
           this.videoMirror.stop();
@@ -665,7 +651,6 @@
           return;
 
         case 'send-compose':
-          if (!isDev) return;
           if (!betaActive) {
             this.toast(tr.betaDisabledNotice);
             return;
@@ -682,13 +667,9 @@
           return;
 
         case 'new-mail-menu':
-          if (!isDev) {
+          if (!betaActive) {
             TCO.Runtime?.setEnabled?.(false);
             setTimeout(() => TCO.Extractor?.openNativeComposer?.(), 200);
-            return;
-          }
-          if (!betaActive) {
-            this.toast(tr.betaDisabledNotice);
             return;
           }
           this.openMenu(el, [

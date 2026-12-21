@@ -65,9 +65,9 @@
         prof.title = `${name || acct}\n${acct}`;
       }
 
-      const devCompose = Boolean(TCO.isDevBuild?.() && TCO.isBetaActive?.(store.config));
+      const betaCompose = Boolean(TCO.isBetaActive?.(store.config));
       root.querySelectorAll('.tco-qat-btn[data-act="compose-reply"]').forEach((btn) => {
-        btn.style.display = devCompose ? '' : 'none';
+        btn.style.display = betaCompose ? '' : 'none';
       });
     }
 
@@ -78,15 +78,13 @@
       const rb = tr.ribbon;
       const sel = store.getSelectedPost();
       const hasSel = Boolean(sel);
-      const isDev = Boolean(TCO.isDevBuild?.());
       const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
-      const devCompose = isDev && betaEnabled;
-      const canCompose = isDev ? betaEnabled : true;
-      const canReply = devCompose && hasSel;
-      const composeNewTitle = isDev && !betaEnabled ? tr.betaDisabledNotice : rb.newEmail.join(' ');
-      const composeMenuTitle = isDev && !betaEnabled ? tr.betaDisabledNotice : rb.newItems.join(' ');
-      const replyTitle = devCompose ? rb.reply : (isDev ? tr.betaDisabledNotice : rb.reply);
-      const replyAllTitle = devCompose ? rb.replyAll.join(' ') : (isDev ? tr.betaDisabledNotice : rb.replyAll.join(' '));
+      const canCompose = true;
+      const canReply = betaEnabled && hasSel;
+      const composeNewTitle = rb.newEmail.join(' ');
+      const composeMenuTitle = rb.newItems.join(' ');
+      const replyTitle = betaEnabled ? rb.reply : tr.betaDisabledNotice;
+      const replyAllTitle = betaEnabled ? rb.replyAll.join(' ') : tr.betaDisabledNotice;
       const flagged = Boolean(sel && store.flaggedIds.has(sel.id));
       const esc = TCO.escapeHtml;
       const activeTab = store.activeRibbonTab || 'home';
@@ -359,7 +357,7 @@
 
       if (this.helpOpen) {
         const tr = store.t();
-        const isDev = Boolean(TCO.isDevBuild?.());
+        const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
         const buildVer = TCO.getBuildVersion?.() || '';
         slot.innerHTML = `
           <div class="tco-backdrop" data-act="close-modal">
@@ -367,7 +365,7 @@
               <h3>${md.helpTitle}</h3>
               <div class="tco-shortcuts">
                 <div class="tco-shortcut-row"><span>${md.kNav}</span><span class="tco-kbd">↑ / ↓ / J / K</span></div>
-                ${isDev ? `
+                ${betaEnabled ? `
                   <div class="tco-shortcut-row"><span>${md.kReply}</span><span class="tco-kbd">R</span></div>
                   <div class="tco-shortcut-row"><span>${md.kNew}</span><span class="tco-kbd">N</span></div>
                 ` : ''}

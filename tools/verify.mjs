@@ -432,7 +432,13 @@ function runContentScriptSmokeTest(manifest, errors) {
       removeEventListener() {},
       querySelector() { return null; },
       querySelectorAll() { return []; },
-      createElement: (tag) => makeSandboxNode(tag),
+      createElement: (tag) => {
+        const n = makeSandboxNode(tag);
+        if (String(tag).toLowerCase() === 'template') {
+          n.content = { firstElementChild: makeSandboxNode('div') };
+        }
+        return n;
+      },
       contains() { return false; }
     },
     chrome: {
@@ -1565,7 +1571,11 @@ function runOfflineFixtureTests(tco, errors) {
 
     assert(relRailEl.innerHTML.includes('data-rail="dm"'), 'release rail must include dm button (Beta opt-in)');
     assert(relFolderEl.innerHTML.includes('data-folder="dm"'), 'release folders must include dm folder (Beta opt-in)');
-    assert(!relFolderEl.innerHTML.includes('data-folder="drafts"'), 'release folders must omit drafts folder');
+    assert(relFolderEl.innerHTML.includes('data-folder="drafts"'), 'release folders must include drafts folder when Beta is enabled');
+    const relOffStore = new tco.Store({ enableBetaFeatures: false });
+    const relOffFolderEl = makeHtmlSlot();
+    navView.renderFolders(relOffFolderEl, relOffStore);
+    assert(!relOffFolderEl.innerHTML.includes('data-folder="drafts"'), 'release folders must omit drafts folder when Beta is disabled');
     assert(relModalSlot.innerHTML.includes('data-act="toggle-beta"'), 'release Help modal must include toggle-beta');
     assert(!relModalSlot.innerHTML.includes('Esc × 2'), 'Help modal must omit Boss Key shortcut');
 
@@ -3126,6 +3136,160 @@ function runOfflineFixtureTests(tco, errors) {
     store31.getDmMessages('t31s').length === 1 && store31.getDmMessages('t31s')[0].id === 'm1',
     '31c expected _dmDeletedUntil TTL to prevent m2 resurrection on subsequent upsertDmData'
   );
+
+  // 32. v1.7.2 Quick Fix: release-mode post reply, compose, QAT, Ribbon, Help & Drafts unified under Beta toggle
+  casesRun++;
+  const makeMiniPane = () => {
+    const slot = {
+      innerHTML: '',
+      dataset: {},
+      style: {},
+      scrollTop: 0,
+      children: [],
+      childNodes: [],
+      childElementCount: 0,
+      isConnected: true,
+      classList: {
+        _set: new Set(),
+        add(c) { this._set.add(c); },
+        remove(c) { this._set.delete(c); },
+        toggle(c, on) { if (on === undefined) { if (this._set.has(c)) this._set.delete(c); else this._set.add(c); } else if (on) this._set.add(c); else this._set.delete(c); },
+        contains(c) { return this._set.has(c); }
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      appendChild() {},
+      insertBefore() {},
+      removeChild() {},
+      replaceChild() {}
+    };
+    return slot;
+  };
+  const makeReadingPane = () => {
+    const subjectEl = makeMiniPane();
+    const mainEl = makeMiniPane();
+    const repliesEl = makeMiniPane();
+    const scroller = makeMiniPane();
+    const shell = makeMiniPane();
+    shell.dataset.postId = 'P_32';
+    shell.querySelector = (sel) => {
+      if (sel === '.tco-subject-bar') return subjectEl;
+      if (sel === '.tco-reading-scroll') return scroller;
+      if (sel === '.tco-detail-main') return mainEl;
+      if (sel === '.tco-replies-list') return repliesEl;
+      return null;
+    };
+    const pane = makeMiniPane();
+    pane.querySelector = (sel) => {
+      if (sel === '.tco-detail-shell') return shell;
+      if (sel === '.tco-reading-scroll') return scroller;
+      if (sel === '.tco-compose-wrap') return pane.innerHTML.includes('tco-compose-wrap') ? pane : null;
+      return null;
+    };
+    return { pane, mainEl, repliesEl };
+  };
+
+  try {
+    tco._forceDevBuild = false;
+    const post32 = tco.Schema.createPostRecord({
+      id: 'P_32',
+      pk: '320001',
+      username: 'alice',
+      text: 'Hello release beta',
+      replies: 1,
+      repliesLabel: '1',
+      url: 'https://www.threads.com/@alice/post/P_32'
+    });
+    const reply32 = tco.Schema.createPostRecord({
+      id: 'R_32',
+      pk: '320002',
+      username: 'bob',
+      text: 'Reply under beta',
+      url: 'https://www.threads.com/@bob/post/R_32'
+    });
+
+    const mkStore32 = (betaOn) => {
+      const s = new tco.Store({ enableBetaFeatures: betaOn });
+      s.upsertEntities({ posts: [post32, reply32] });
+      s.registerReplyIds(['R_32']);
+      s.selectedId = 'P_32';
+      s.hasUserSelectedPost = true;
+      s.repliesOpenIds.add('P_32');
+      s.commitReplies('P_32', ['R_32'], { open: true });
+      return s;
+    };
+
+    const chrome32 = new tco.ChromeView();
+    const runBetaCheck = (betaOn) => {
+      const s32 = mkStore32(betaOn);
+      const nav32 = new tco.NavView(s32);
+      const ctx32 = { store: s32, videoMirror: { stop() {}, isActive() { return false; } } };
+      const rObj = makeReadingPane();
+      tco.FeedView.resetReadingCache();
+      tco.FeedView.renderPostReading(ctx32, rObj.pane);
+      const repliesHtml = tco.FeedView.renderRepliesHtml([reply32], false, true, 'P_32', s32);
+
+      const composePane = makeReadingPane().pane;
+      s32.readingOverlay = 'compose';
+      tco.FeedView.resetReadingCache();
+      tco.FeedView.renderCompose(ctx32, composePane);
+
+      const qatBtn = { style: { display: '' } };
+      const mockRoot = {
+        querySelector() { return null; },
+        querySelectorAll(sel) {
+          return sel.includes('compose-reply') ? [qatBtn] : [];
+        }
+      };
+      chrome32.updateTitlebar(s32, mockRoot);
+
+      const ribbonHost = makeMiniPane();
+      chrome32.renderRibbon(s32, ribbonHost);
+      const modalSlot = makeMiniPane();
+      chrome32.openHelp(s32, modalSlot);
+      const folderSlot = makeMiniPane();
+      nav32.renderFolders(folderSlot, s32);
+
+      return {
+        readingHasReply: rObj.mainEl.innerHTML.includes('data-act="compose-reply"'),
+        replyItemHasReply: repliesHtml.includes('data-act="compose-reply"'),
+        composeRendered: composePane.innerHTML.includes('id="tco-compose-input"'),
+        overlayAfterCompose: s32.readingOverlay,
+        qatDisplay: qatBtn.style.display,
+        ribbonReplyDisabled: /data-act="compose-reply"[^>]*disabled/.test(ribbonHost.innerHTML),
+        helpHasRN: modalSlot.innerHTML.includes('>R<') && modalSlot.innerHTML.includes('>N<'),
+        hasDrafts: folderSlot.innerHTML.includes('data-folder="drafts"')
+      };
+    };
+
+    const onRes = runBetaCheck(true);
+    assert(
+      onRes.readingHasReply &&
+      onRes.replyItemHasReply &&
+      onRes.composeRendered &&
+      onRes.qatDisplay === '' &&
+      !onRes.ribbonReplyDisabled &&
+      onRes.helpHasRN &&
+      onRes.hasDrafts,
+      `32a release+Beta ON must enable all reply/compose entries, got ${JSON.stringify(onRes)}`
+    );
+
+    const offRes = runBetaCheck(false);
+    assert(
+      !offRes.readingHasReply &&
+      !offRes.replyItemHasReply &&
+      !offRes.composeRendered &&
+      offRes.overlayAfterCompose === null &&
+      offRes.qatDisplay === 'none' &&
+      offRes.ribbonReplyDisabled &&
+      !offRes.helpHasRN &&
+      !offRes.hasDrafts,
+      `32b release+Beta OFF must hide/disable all reply/compose entries, got ${JSON.stringify(offRes)}`
+    );
+  } finally {
+    delete tco._forceDevBuild;
+    tco.FeedView.resetReadingCache();
+  }
 
   return casesRun;
 }
