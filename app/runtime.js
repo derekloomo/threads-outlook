@@ -5,6 +5,9 @@
 
   const FAVICON_URI =
     "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='9' y='5' width='20' height='22' rx='2' fill='%2328a8ea'/%3E%3Cpath d='M9 11l10 7 10-7v14a2 2 0 0 1-2 2H11a2 2 0 0 1-2-2V11z' fill='%231490df'/%3E%3Crect x='2' y='7' width='18' height='18' rx='2.5' fill='%230f6cbd'/%3E%3Ccircle cx='11' cy='16' r='4.8' fill='none' stroke='%23ffffff' stroke-width='2.6'/%3E%3C/svg%3E";
+  const MODERN_FAVICON_URI =
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='6' width='28' height='20' rx='3.8' fill='%23ffffff'/%3E%3Cpath d='M2 9.8A3.8 3.8 0 0 1 5.8 6H8v20H5.8A3.8 3.8 0 0 1 2 22.2V9.8z' fill='%234285f4'/%3E%3Cpath d='M24 6h2.2A3.8 3.8 0 0 1 30 9.8v12.4a3.8 3.8 0 0 1-3.8 3.8H24V6z' fill='%2334a853'/%3E%3Cpath d='M5.8 6H16v11.2L3.5 9A3.8 3.8 0 0 1 5.8 6z' fill='%23ea4335'/%3E%3Cpath d='M26.2 6H16v11.2L28.5 9A3.8 3.8 0 0 0 26.2 6z' fill='%23fbbc04'/%3E%3C/svg%3E";
+  const activeFaviconUri = () => (config.theme === 'modern-inbox' ? MODERN_FAVICON_URI : FAVICON_URI);
   const STOCK_TITLES = new Set(['Inbox - Mail', '收件匣 - 郵件', '郵件 - 收件匣']);
   const SCHEME_CACHE_KEY = 'tco-color-scheme';
   const UNREAD_PREFIX_RE = /^\(\d+\+?\)\s*/;
@@ -127,19 +130,25 @@
       document.title = title;
     }
 
+    const targetFavicon = activeFaviconUri();
     const icons = Array.from(document.querySelectorAll('link[rel*="icon"]'));
     for (const el of icons) {
       const href = el.getAttribute('href');
-      if (href === FAVICON_URI) continue;
-      if (el.dataset.tcoInjected !== '1' && !origIcons.some((o) => o.el === el)) {
+      if (href === targetFavicon) continue;
+      if (
+        el.dataset.tcoInjected !== '1' &&
+        href !== FAVICON_URI &&
+        href !== MODERN_FAVICON_URI &&
+        !origIcons.some((o) => o.el === el)
+      ) {
         origIcons.push({ el, href });
       }
-      el.setAttribute('href', FAVICON_URI);
+      el.setAttribute('href', targetFavicon);
     }
     if (!icons.length && document.head) {
       const link = document.createElement('link');
       link.rel = 'icon';
-      link.href = FAVICON_URI;
+      link.href = targetFavicon;
       link.dataset.tcoInjected = '1';
       document.head.appendChild(link);
     }

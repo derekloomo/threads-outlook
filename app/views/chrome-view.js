@@ -17,7 +17,7 @@
         <header class="tco-titlebar">
           <div class="tco-qat">
             <button type="button" class="tco-modern-only tco-modern-icon-btn tco-modern-menu-btn" data-act="toggle-folders" title="Collapse / Expand Folder Pane"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
-            <button class="tco-app-badge" data-act="home" title="Working with Threads">${I.get('app')}</button>
+            <button class="tco-app-badge" data-act="home" title="Working with Threads"><span class="tco-classic-only">${I.get('app')}</span><span class="tco-modern-only">${I.get('modernApp')}</span></button>
             <span class="tco-modern-only tco-modern-brand">Mail</span>
             <button class="tco-qat-btn" data-act="sync" title="Send/Receive All Folders">${I.get('sync')}</button>
             <button class="tco-qat-btn" data-act="compose-reply" title="Reply">${I.get('qatReply')}</button>
@@ -48,10 +48,15 @@
       const tr = store.t();
       const inp = root.querySelector('.tco-search-input');
       if (inp) {
-        inp.placeholder = tr.searchPlaceholder;
+        const isModern = store.config?.theme === 'modern-inbox';
+        inp.placeholder = isModern ? (tr.modernSearchPlaceholder || tr.searchPlaceholder) : tr.searchPlaceholder;
         if (inp.value !== store.searchQuery && document.activeElement !== inp) {
           inp.value = store.searchQuery || '';
         }
+      }
+      const modernBrand = root.querySelector('.tco-modern-brand');
+      if (modernBrand) {
+        modernBrand.textContent = tr.modernBrand || 'Mail';
       }
       const clr = root.querySelector('.tco-search-clear');
       if (clr) {

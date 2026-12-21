@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.0.2';
-  TCO.VERSION_DISPLAY = '1.8.0-dev.2 (1221-1509)';
+  TCO.VERSION = '1.8.0.3';
+  TCO.VERSION_DISPLAY = '1.8.0-dev.3 (1221-1631)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -197,6 +197,8 @@
       betaDisabledNotice: 'Direct Messages are currently in Beta. Enable Direct Messages (Beta) in Settings to use them.',
       betaEnableBtn: 'Enable Beta Features',
       searchPlaceholder: 'Search',
+      modernBrand: 'Mail',
+      modernSearchPlaceholder: 'Search in mail',
       clearSearch: 'Clear search',
       tabs: { file: 'File', home: 'Home', sendReceive: 'Send / Receive', folder: 'Folder', view: 'View', help: 'Help' },
       ribbon: {
@@ -237,6 +239,13 @@
         people: 'People',
         tasks: 'Tasks (Flagged)',
         more: 'More Apps'
+      },
+      railShort: {
+        mail: 'Mail',
+        dm: 'Chat',
+        contacts: 'Contacts',
+        todo: 'Tasks',
+        more: 'More'
       },
       folders: {
         favorites: 'Favorites',
@@ -497,6 +506,8 @@
       betaDisabledNotice: '私訊（DM）目前為 Beta 實驗功能，請先於「設定」開啟後使用。',
       betaEnableBtn: '啟用 Beta 功能',
       searchPlaceholder: '搜尋',
+      modernBrand: '郵件',
+      modernSearchPlaceholder: '搜尋郵件',
       clearSearch: '清除搜尋',
       tabs: { file: '檔案', home: '常用', sendReceive: '傳送/接收', folder: '資料夾', view: '檢視', help: '說明' },
       ribbon: {
@@ -537,6 +548,13 @@
         people: '連絡人',
         tasks: '工作（已標記旗標）',
         more: '更多應用程式'
+      },
+      railShort: {
+        mail: '郵件',
+        dm: '私訊',
+        contacts: '聯絡人',
+        todo: '待辦',
+        more: '更多'
       },
       folders: {
         favorites: '我的最愛',

@@ -3758,6 +3758,70 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     '36j popup STRINGS must define appSubtitleModernDark in both en and zh-Hant'
   );
 
+  const modernAppSvg = tco.Icons.get('modernApp');
+  const modernPencilSvg = tco.Icons.get('modernPencil');
+  const tmRe36 = new RegExp(['micro' + 'soft', 'ex' + 'change', 'out' + 'look', 'g' + 'mail', 'goo' + 'gle'].join('|'), 'i');
+  assert(
+    modernAppSvg.includes('<svg') && modernPencilSvg.includes('<svg') &&
+    !tmRe36.test(modernAppSvg) && !tmRe36.test(modernPencilSvg),
+    '36k modernApp and modernPencil SVGs must exist and contain zero third-party trademark strings'
+  );
+
+  const tbHtml36 = mView.chromeView.titlebarMarkup();
+  assert(
+    tbHtml36.includes('tco-classic-only') && tbHtml36.includes('tco-modern-only'),
+    '36l titlebarMarkup must include tco-classic-only and tco-modern-only icon wrappers'
+  );
+
+  const mockInp36 = { placeholder: '', value: '' };
+  const mockBrand36 = { textContent: '' };
+  const mockRoot36 = {
+    querySelector(sel) {
+      if (sel === '.tco-search-input') return mockInp36;
+      if (sel === '.tco-modern-brand') return mockBrand36;
+      return null;
+    },
+    querySelectorAll() { return []; }
+  };
+  mView.chromeView.updateTitlebar(new tco.Store({ uiLang: 'en', theme: 'modern-inbox' }), mockRoot36);
+  assert(
+    mockInp36.placeholder === 'Search in mail' && mockBrand36.textContent === 'Mail',
+    `36m EN modern-inbox titlebar mismatch: placeholder="${mockInp36.placeholder}" brand="${mockBrand36.textContent}"`
+  );
+  mView.chromeView.updateTitlebar(new tco.Store({ uiLang: 'zh-Hant', theme: 'modern-inbox' }), mockRoot36);
+  assert(
+    mockInp36.placeholder === '搜尋郵件' && mockBrand36.textContent === '郵件',
+    `36m zh-Hant modern-inbox titlebar mismatch: placeholder="${mockInp36.placeholder}" brand="${mockBrand36.textContent}"`
+  );
+  mView.chromeView.updateTitlebar(new tco.Store({ uiLang: 'en', theme: 'classic-mail' }), mockRoot36);
+  assert(
+    mockInp36.placeholder === 'Search',
+    `36m classic-mail search placeholder must remain "Search", got "${mockInp36.placeholder}"`
+  );
+
+  const railSlotEn = { innerHTML: '' };
+  mView.navView.renderRail(railSlotEn, new tco.Store({ uiLang: 'en', theme: 'modern-inbox' }));
+  assert(
+    railSlotEn.innerHTML.includes('class="tco-rail-icon"') &&
+    railSlotEn.innerHTML.includes('tco-rail-label">Mail<') &&
+    railSlotEn.innerHTML.includes('tco-rail-label">Chat<'),
+    '36n EN renderRail must include .tco-rail-icon and short labels Mail/Chat'
+  );
+  const railSlotZh = { innerHTML: '' };
+  mView.navView.renderRail(railSlotZh, new tco.Store({ uiLang: 'zh-Hant', theme: 'modern-inbox' }));
+  assert(
+    railSlotZh.innerHTML.includes('tco-rail-label">郵件<') &&
+    railSlotZh.innerHTML.includes('tco-rail-label">私訊<'),
+    '36n zh-Hant renderRail must include short labels 郵件/私訊'
+  );
+  const folderSlot36 = { innerHTML: '', classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } } };
+  mView.navView.renderFolders(folderSlot36, new tco.Store({ uiLang: 'en', theme: 'modern-inbox' }));
+  assert(
+    folderSlot36.innerHTML.includes('tco-modern-compose') &&
+    folderSlot36.innerHTML.includes('M17 3a2.83 2.83 0 1 1 4 4'),
+    '36o renderFolders must use modernPencil icon inside .tco-modern-compose'
+  );
+
   return casesRun;
 }
 

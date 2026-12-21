@@ -19,6 +19,7 @@
       const esc = TCO.escapeHtml;
       const tr = store.t();
       const railDict = tr.rail || {};
+      const railShort = tr.railShort || {};
       const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
       const dmUnread = betaEnabled && typeof store.getDmUnreadCount === 'function' ? store.getDmUnreadCount() : 0;
       const dmUnreadBadge = formatDmUnreadBadge(dmUnread);
@@ -32,8 +33,8 @@
             : '';
           return `
             <button type="button" class="tco-rail-btn ${active ? 'active' : ''}" data-act="rail" data-rail="${esc(item.id)}" title="${esc(label)}">
-              ${TCO.Icons.get(item.icon)}
-              ${railBadge}
+              <span class="tco-rail-icon">${TCO.Icons.get(item.icon)}${railBadge}</span>
+              <span class="tco-modern-only tco-rail-label">${esc(railShort[item.id] || baseLabel)}</span>
             </button>
           `;
         }).join('');
@@ -42,7 +43,8 @@
         ${buttons}
         <div class="tco-rail-spacer"></div>
         <button type="button" class="tco-rail-btn" data-act="rail" data-rail="apps" data-dd="1" title="${esc(railDict.more || 'More Apps')}">
-          ${TCO.Icons.get('railApps')}
+          <span class="tco-rail-icon">${TCO.Icons.get('railApps')}</span>
+          <span class="tco-modern-only tco-rail-label">${esc(railShort.more || railDict.more || 'More')}</span>
         </button>
       `);
     }
@@ -115,7 +117,7 @@
         </div>
         <div class="tco-modern-only tco-sidebar-compose-wrap">
           <button type="button" class="tco-modern-compose" data-act="new-mail" title="${esc(tr.reading?.composeBtn || 'Compose')}">
-            ${TCO.Icons.get('newMail')}
+            ${TCO.Icons.get('modernPencil')}
             <span class="tco-modern-compose-label">${esc(tr.reading?.composeBtn || 'Compose')}</span>
           </button>
         </div>
