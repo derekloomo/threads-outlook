@@ -31,7 +31,6 @@
       schemeSection: 'Appearance',
       schemeLight: 'Light',
       schemeDark: 'Dark',
-      schemeSystem: 'System',
       privacySection: 'Privacy & Display',
       blurMedia: 'Blur images & videos by default',
       hoverPeek: 'Reveal blurred media on hover',
@@ -54,10 +53,9 @@
       appSubtitle: '經典郵件介面 · 桌面淺色模式',
       appSubtitleDark: '經典郵件介面 · 桌面深色模式',
       langSection: '顯示語言',
-      schemeSection: '外觀主題',
+      schemeSection: '外觀模式',
       schemeLight: '淺色',
       schemeDark: '深色',
-      schemeSystem: '跟隨系統',
       privacySection: '私隱與顯示',
       blurMedia: '預設模糊圖片及影片',
       hoverPeek: '滑鼠懸停時預覽模糊媒體',
@@ -126,31 +124,18 @@
   const langPack = () => STRINGS[state.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en'];
 
   function resolveColorScheme(mode) {
-    const m = String(mode || 'light').trim().toLowerCase();
-    if (m === 'dark') return 'dark';
-    if (m === 'system') {
-      try {
-        return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)')?.matches
-          ? 'dark'
-          : 'light';
-      } catch (_) {
-        return 'light';
-      }
-    }
-    return 'light';
+    return mode === 'dark' ? 'dark' : 'light';
   }
 
   function applyColorScheme() {
-    const rawMode = String(state.colorScheme || 'light').trim().toLowerCase();
-    const mode = rawMode === 'dark' || rawMode === 'system' ? rawMode : 'light';
-    const resolved = resolveColorScheme(mode);
+    const resolved = resolveColorScheme(state.colorScheme);
     document.documentElement.dataset.colorScheme = resolved;
     const t = langPack();
     if (els.appSubtitle) {
       els.appSubtitle.textContent = resolved === 'dark' ? t.appSubtitleDark : t.appSubtitle;
     }
     els.schemeBtns.forEach((btn) => {
-      btn.classList.toggle('is-selected', btn.dataset.scheme === mode);
+      btn.classList.toggle('is-selected', btn.dataset.scheme === resolved);
     });
   }
 
@@ -295,25 +280,13 @@
 
     els.schemeBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
-        const raw = String(btn.dataset.scheme || 'light').trim().toLowerCase();
-        const nextScheme = raw === 'dark' || raw === 'system' ? raw : 'light';
+        const nextScheme = btn.dataset.scheme === 'dark' ? 'dark' : 'light';
         if (nextScheme === state.colorScheme) return;
         broadcastPatch({ colorScheme: nextScheme })
           .then(() => applyColorScheme())
           .catch((err) => console.warn('[TCO popup]', err));
       });
     });
-
-    try {
-      const mql = window.matchMedia?.('(prefers-color-scheme: dark)');
-      const onChange = () => {
-        if (String(state.colorScheme || 'light').trim().toLowerCase() === 'system') {
-          applyColorScheme();
-        }
-      };
-      if (mql?.addEventListener) mql.addEventListener('change', onChange);
-      else if (mql?.addListener) mql.addListener(onChange);
-    } catch (_) {}
 
     const bindText = (input, key, fallback) => {
       input.addEventListener('input', () => {

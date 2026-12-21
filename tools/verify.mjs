@@ -3310,65 +3310,39 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     tco.DEFAULT_CONFIG.colorScheme === 'light',
     `33a expected DEFAULT_CONFIG.colorScheme === "light", got ${tco.DEFAULT_CONFIG.colorScheme}`
   );
-  const origMatchMedia = sandbox.window.matchMedia;
-  let mockSystemDark = false;
-  const mockListeners = new Set();
-  const mockMql = {
-    get matches() { return mockSystemDark; },
-    addEventListener(ev, fn) { if (ev === 'change' && typeof fn === 'function') mockListeners.add(fn); },
-    removeEventListener(ev, fn) { if (ev === 'change' && typeof fn === 'function') mockListeners.delete(fn); },
-    addListener(fn) { if (typeof fn === 'function') mockListeners.add(fn); },
-    removeListener(fn) { if (typeof fn === 'function') mockListeners.delete(fn); }
-  };
-  sandbox.window.matchMedia = (q) => (q === '(prefers-color-scheme: dark)' ? mockMql : null);
-  try {
-    assert(tco.resolveColorScheme({ colorScheme: 'light' }) === 'light', '33b light -> light');
-    assert(tco.resolveColorScheme({ colorScheme: 'dark' }) === 'dark', '33c dark -> dark');
-    mockSystemDark = true;
-    assert(tco.resolveColorScheme({ colorScheme: 'system' }) === 'dark', '33d system (dark OS) -> dark');
-    mockSystemDark = false;
-    assert(tco.resolveColorScheme({ colorScheme: 'system' }) === 'light', '33e system (light OS) -> light');
-    assert(tco.resolveColorScheme({ colorScheme: 'invalid' }) === 'light', '33f invalid -> light');
+  assert(tco.resolveColorScheme({ colorScheme: 'dark' }) === 'dark', '33b dark -> dark');
+  assert(tco.resolveColorScheme({ colorScheme: 'light' }) === 'light', '33c light -> light');
+  assert(tco.resolveColorScheme({ colorScheme: 'system' }) === 'light', '33d system -> light');
+  assert(tco.resolveColorScheme({ colorScheme: 'invalid' }) === 'light', '33e invalid -> light');
+  assert(tco.resolveColorScheme({ colorScheme: '' }) === 'light', '33f empty -> light');
+  assert(tco.resolveColorScheme({ colorScheme: null }) === 'light', '33g null -> light');
+  assert(tco.resolveColorScheme({}) === 'light', '33h undefined -> light');
 
-    const dmSchemeView = new tco.MailboxView({ ...tco.DEFAULT_CONFIG });
-    dmSchemeView.mount();
-    assert(
-      dmSchemeView.root?.dataset?.theme === 'classic-mail' &&
-      dmSchemeView.root?.dataset?.colorScheme === 'light' &&
-      sandbox.document.documentElement.classList.contains('tco-dark') === false,
-      `33g default mount mismatch: theme=${dmSchemeView.root?.dataset?.theme} scheme=${dmSchemeView.root?.dataset?.colorScheme} tco-dark=${sandbox.document.documentElement.classList.contains('tco-dark')}`
-    );
+  const dmSchemeView = new tco.MailboxView({ ...tco.DEFAULT_CONFIG });
+  dmSchemeView.mount();
+  assert(
+    dmSchemeView.root?.dataset?.theme === 'classic-mail' &&
+    dmSchemeView.root?.dataset?.colorScheme === 'light' &&
+    sandbox.document.documentElement.classList.contains('tco-dark') === false,
+    `33i default mount mismatch: theme=${dmSchemeView.root?.dataset?.theme} scheme=${dmSchemeView.root?.dataset?.colorScheme} tco-dark=${sandbox.document.documentElement.classList.contains('tco-dark')}`
+  );
 
-    dmSchemeView.applyConfig({ colorScheme: 'dark' });
-    assert(
-      dmSchemeView.root?.dataset?.theme === 'classic-mail' &&
-      dmSchemeView.root?.dataset?.colorScheme === 'dark' &&
-      sandbox.document.documentElement.classList.contains('tco-dark') === true,
-      `33h dark applyConfig mismatch: theme=${dmSchemeView.root?.dataset?.theme} scheme=${dmSchemeView.root?.dataset?.colorScheme} tco-dark=${sandbox.document.documentElement.classList.contains('tco-dark')}`
-    );
+  dmSchemeView.applyConfig({ colorScheme: 'dark' });
+  assert(
+    dmSchemeView.root?.dataset?.theme === 'classic-mail' &&
+    dmSchemeView.root?.dataset?.colorScheme === 'dark' &&
+    sandbox.document.documentElement.classList.contains('tco-dark') === true,
+    `33j dark applyConfig mismatch: theme=${dmSchemeView.root?.dataset?.theme} scheme=${dmSchemeView.root?.dataset?.colorScheme} tco-dark=${sandbox.document.documentElement.classList.contains('tco-dark')}`
+  );
 
-    mockSystemDark = true;
-    dmSchemeView.applyConfig({ colorScheme: 'system' });
-    assert(
-      dmSchemeView.root?.dataset?.colorScheme === 'dark' &&
-      sandbox.document.documentElement.classList.contains('tco-dark') === true,
-      '33i system mode with dark OS should set dark + tco-dark'
-    );
-
-    mockSystemDark = false;
-    for (const fn of Array.from(mockListeners)) fn({ matches: false });
-    assert(
-      dmSchemeView.root?.dataset?.colorScheme === 'light' &&
-      sandbox.document.documentElement.classList.contains('tco-dark') === false,
-      '33j live matchMedia change to light should clear tco-dark'
-    );
-
-    assert(mockListeners.size === 1, `33k expected 1 matchMedia listener, got ${mockListeners.size}`);
-    dmSchemeView.unmount();
-    assert(mockListeners.size === 0, `33l expected unmount to clean matchMedia listener, got ${mockListeners.size}`);
-  } finally {
-    sandbox.window.matchMedia = origMatchMedia;
-  }
+  dmSchemeView.applyConfig({ colorScheme: 'light' });
+  assert(
+    dmSchemeView.root?.dataset?.theme === 'classic-mail' &&
+    dmSchemeView.root?.dataset?.colorScheme === 'light' &&
+    sandbox.document.documentElement.classList.contains('tco-dark') === false,
+    `33k light applyConfig mismatch: theme=${dmSchemeView.root?.dataset?.theme} scheme=${dmSchemeView.root?.dataset?.colorScheme} tco-dark=${sandbox.document.documentElement.classList.contains('tco-dark')}`
+  );
+  dmSchemeView.unmount();
 
   const popupStringsObj = extractAssignedLiteral(
     path.join(EXTENSION_DIR, 'popup', 'popup.js'),
@@ -3383,10 +3357,10 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     const zhKeys = Object.keys(popupStringsObj['zh-Hant']).sort();
     assert(
       JSON.stringify(enKeys) === JSON.stringify(zhKeys),
-      `33m popup STRINGS key mismatch: en=[${enKeys.join(',')}] zh=[${zhKeys.join(',')}]`
+      `33l popup STRINGS key mismatch: en=[${enKeys.join(',')}] zh=[${zhKeys.join(',')}]`
     );
   } else {
-    throw new Error('33m failed to parse popup/popup.js STRINGS object');
+    throw new Error('33l failed to parse popup/popup.js STRINGS object');
   }
 
   return casesRun;

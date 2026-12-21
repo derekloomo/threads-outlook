@@ -28,20 +28,7 @@
 
   TCO.isBetaActive = (cfg) => Boolean(cfg?.enableBetaFeatures);
 
-  TCO.resolveColorScheme = (cfg) => {
-    const mode = String(cfg?.colorScheme || 'light').trim().toLowerCase();
-    if (mode === 'dark') return 'dark';
-    if (mode === 'system') {
-      try {
-        return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)')?.matches
-          ? 'dark'
-          : 'light';
-      } catch (_) {
-        return 'light';
-      }
-    }
-    return 'light';
-  };
+  TCO.resolveColorScheme = (cfg) => (cfg?.colorScheme === 'dark' ? 'dark' : 'light');
 
   TCO.DEFAULT_CONFIG = {
     enabled: true,
@@ -408,7 +395,6 @@
         optFolders: 'Show Folder Pane',
         schemeLight: 'Appearance: Light',
         schemeDark: 'Appearance: Dark',
-        schemeSystem: 'Appearance: System',
         newDraft: 'New E-mail Message (Draft)',
         nativeCompose: 'Switch to Original Threads Composer',
         qsSync: 'Sync / Load More Messages',
@@ -695,7 +681,6 @@
         optFolders: '顯示左側資料夾窗格',
         schemeLight: '外觀：淺色',
         schemeDark: '外觀：深色',
-        schemeSystem: '外觀：跟隨系統',
         newDraft: '開啟偽裝撰寫草稿（工作筆記）',
         nativeCompose: '切換至原版 Threads 發文',
         qsSync: '立即同步 / 載入更多貼文',

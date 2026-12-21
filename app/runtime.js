@@ -60,7 +60,7 @@
 
   function syncPreloadCache() {
     try {
-      const colorScheme = String(config.colorScheme || 'light').trim().toLowerCase() || 'light';
+      const colorScheme = config.colorScheme === 'dark' ? 'dark' : 'light';
       localStorage.setItem(
         TCO.CACHE_KEY,
         JSON.stringify({

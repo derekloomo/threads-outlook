@@ -20,16 +20,7 @@
         rawScheme = localStorage.getItem(SCHEME_CACHE_KEY);
       } catch (_) {}
     }
-    const mode = String(rawScheme || 'light').trim().toLowerCase();
-    if (mode === 'dark') return true;
-    if (mode === 'system') {
-      try {
-        return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)')?.matches === true;
-      } catch (_) {
-        return false;
-      }
-    }
-    return false;
+    return rawScheme === 'dark';
   }
 
   try {

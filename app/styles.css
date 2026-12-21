@@ -2823,63 +2823,85 @@ input.tco-dm-file-input {
   --tco-surface-elevated: #292929;
   --tco-surface-subtle: #252525;
   --tco-hover: #2d2d2d;
-  --tco-hover-strong: #363636;
-  --tco-selected: #1b3a5c;
-  --tco-selected-soft: #1a2d42;
-  --tco-border: #333333;
-  --tco-border-subtle: #2b2b2b;
-  --tco-border-strong: #484848;
-  --tco-border-control: #3d3d3d;
-  --tco-border-hover: #5e5e5e;
-  --tco-input-border: #3d3d3d;
-  --tco-ribbon-sep: #333333;
+  --tco-hover-strong: #333333;
+  --tco-selected: #1b3a57;
+  --tco-selected-soft: #162c42;
+  --tco-border: #383838;
+  --tco-border-subtle: #2e2e2e;
+  --tco-border-strong: #525252;
+  --tco-border-control: #3e3e3e;
+  --tco-border-hover: #606060;
+  --tco-input-border: #3e3e3e;
+  --tco-ribbon-sep: #383838;
   --tco-accent: #479ef5;
   --tco-accent-hover: #62abf5;
-  --tco-accent-soft: #1d3550;
-  --tco-accent-soft-hover: #244365;
-  --tco-accent-border: #2f557d;
-  --tco-accent-ink: #84c1ff;
+  --tco-accent-soft: #1a334d;
+  --tco-accent-soft-hover: #214060;
+  --tco-accent-border: #2c557d;
+  --tco-accent-ink: #8ec5fc;
   --tco-profile-bg: #115ea3;
-  --tco-ink: #f3f3f3;
-  --tco-ink-secondary: #d6d6d6;
-  --tco-ink-subtle: #e0e0e0;
-  --tco-ink-muted: #a6a6a6;
-  --tco-ink-faint: #848484;
-  --tco-chev-color: #9e9e9e;
-  --tco-danger: #f26c63;
+  --tco-ink: #f3f2f1;
+  --tco-ink-secondary: #d2d0ce;
+  --tco-ink-subtle: #e1dfdd;
+  --tco-ink-muted: #a19f9d;
+  --tco-ink-faint: #8a8886;
+  --tco-chev-color: #a19f9d;
+  --tco-danger: #f1707b;
   --tco-badge-danger: #e74856;
   --tco-green: #54b054;
   --tco-purple: #b494e8;
-  --tco-warn-bg: #3b2f16;
-  --tco-warn-border: #634d21;
-  --tco-summary-bg: #1a2634;
+  --tco-warn-bg: #3b2e12;
+  --tco-warn-border: #66501f;
+  --tco-summary-bg: #1c2733;
   --tco-summary-border: #2c4663;
-  --tco-ancestor-line: #345270;
+  --tco-ancestor-line: #36506b;
   --tco-scroll-thumb: rgba(255, 255, 255, 0.22);
   --tco-scroll-thumb-hover: rgba(255, 255, 255, 0.38);
-  --tco-media-mask-bg: rgba(20, 20, 20, 0.88);
+  --tco-media-mask-bg: rgba(31, 31, 31, 0.92);
   --tco-link-warn: #f0a35e;
   --tco-dm-older-hover-border: #3d628c;
-  --tco-success-bg: #17331e;
-  --tco-success-ink: #8ad48a;
-  --tco-beta-ink: #f6cf7a;
-  --tco-beta-border: #6b5424;
+  --tco-success-bg: #14361a;
+  --tco-success-ink: #8de697;
+  --tco-beta-ink: #f5cf6e;
+  --tco-beta-border: #66501f;
   --tco-zoom-track: #525252;
   --tco-shadow-xs: 0 0.5px 1px rgba(0, 0, 0, 0.35);
-  --tco-shadow-ribbon: 0 1px 3px rgba(0, 0, 0, 0.38), 0 0 1px rgba(0, 0, 0, 0.3);
-  --tco-shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.55);
-  --tco-shadow-dialog: 0 12px 36px rgba(0, 0, 0, 0.65);
-  --tco-shadow-toast: 0 6px 20px rgba(0, 0, 0, 0.55);
+  --tco-shadow-ribbon: 0 6px 20px rgba(0, 0, 0, 0.45);
+  --tco-shadow-menu: 0 6px 20px rgba(0, 0, 0, 0.45);
+  --tco-shadow-dialog: 0 10px 32px rgba(0, 0, 0, 0.55);
+  --tco-shadow-toast: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 
 #tco-app-root[data-color-scheme="dark"] .tco-ribbon-card {
-  background: var(--tco-surface);
+  background: var(--tco-surface-elevated);
   border-color: var(--tco-border);
+  box-shadow: var(--tco-shadow-ribbon);
 }
 
 #tco-app-root[data-color-scheme="dark"] .tco-search-box {
-  background: var(--tco-surface-subtle);
+  background: #252525;
   border-color: var(--tco-input-border);
+}
+
+#tco-app-root[data-color-scheme="dark"] .tco-search-box:hover {
+  background: #2b2b2b;
+}
+
+#tco-app-root[data-color-scheme="dark"] .tco-search-box:focus-within {
+  background: #2b2b2b;
+  border-color: var(--tco-accent);
+}
+
+#tco-app-root[data-color-scheme="dark"] .is-feedback.is-success {
+  background: #14361a !important;
+  border-color: #2b7a36 !important;
+  color: #8de697 !important;
+}
+
+#tco-app-root[data-color-scheme="dark"] .is-feedback.is-pending {
+  background: var(--tco-selected-soft) !important;
+  border-color: var(--tco-accent) !important;
+  color: var(--tco-accent) !important;
 }
 
 #tco-app-root[data-color-scheme="dark"] .tco-btn-primary,
@@ -2896,8 +2918,8 @@ input.tco-dm-file-input {
 }
 
 #tco-app-root[data-color-scheme="dark"] .tco-dm-msg.self {
-  background: #1b2f45;
-  border-color: #2c4a6b;
+  background: #162c42;
+  border-color: #2c557d;
 }
 
 #tco-app-root[data-color-scheme="dark"] .tco-dm-msg.is-unavailable,
