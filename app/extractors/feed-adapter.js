@@ -1390,7 +1390,9 @@
           return { ok: false, reason: 'session_expired' };
         }
         if (!resp || !resp.ok) {
-          console.debug('[TCO][replies]', { postId: id, status, matchedScripts: 0, extractedReplies: 0 });
+          if (TCO.isDevBuild?.()) {
+            console.debug('[TCO][replies]', { postId: id, status, matchedScripts: 0, extractedReplies: 0 });
+          }
           return { ok: false, reason: 'no_replies_found' };
         }
         return resp.text().then((html) => {
@@ -1470,14 +1472,18 @@
             if (extractedReplies > 0) {
               return { ok: true, mainPost: finalHit.mainPost, replies: finalHit.replies };
             }
-            console.debug('[TCO][replies]', { postId: id, status, matchedScripts, extractedReplies: 0 });
+            if (TCO.isDevBuild?.()) {
+              console.debug('[TCO][replies]', { postId: id, status, matchedScripts, extractedReplies: 0 });
+            }
             return { ok: false, reason: 'no_replies_found' };
           });
         });
       })
       .catch((err) => {
         console.warn('[TCO] fetchPostDetailReplies failed:', err);
-        console.debug('[TCO][replies]', { postId: id, status: 0, matchedScripts: 0, extractedReplies: 0 });
+        if (TCO.isDevBuild?.()) {
+          console.debug('[TCO][replies]', { postId: id, status: 0, matchedScripts: 0, extractedReplies: 0 });
+        }
         return { ok: false, reason: 'no_replies_found' };
       })
       .finally(() => {
@@ -1550,15 +1556,17 @@
     const q = relaySessionCache.replyPageQuery;
 
     if (!q || !q.docId || !relaySessionCache.lsd || typeof fetch !== 'function' || typeof URLSearchParams !== 'function') {
-      console.debug('[TCO][replies-more]', {
-        postId,
-        hasQuery: Boolean(q),
-        docId: q?.docId || '',
-        hasLsd: Boolean(relaySessionCache.lsd),
-        cursor: Boolean(pageInfo?.endCursor),
-        errors: '',
-        addedCount: 0
-      });
+      if (TCO.isDevBuild?.()) {
+        console.debug('[TCO][replies-more]', {
+          postId,
+          hasQuery: Boolean(q),
+          docId: q?.docId || '',
+          hasLsd: Boolean(relaySessionCache.lsd),
+          cursor: Boolean(pageInfo?.endCursor),
+          errors: '',
+          addedCount: 0
+        });
+      }
       TCO.Store?.setReplyPageLoading?.(postId, false);
       return Promise.resolve({ ok: false, reason: 'no_replies_found' });
     }
@@ -1627,15 +1635,17 @@
             ? String(json.errors[0]?.message || 'graphql_error')
             : '';
           if (errMsg || !batch || (!addedCount && !batchRepliesLen)) {
-            console.debug('[TCO][replies-more]', {
-              postId,
-              hasQuery: true,
-              docId: q.docId,
-              hasLsd: true,
-              cursor: true,
-              errors: errMsg,
-              addedCount
-            });
+            if (TCO.isDevBuild?.()) {
+              console.debug('[TCO][replies-more]', {
+                postId,
+                hasQuery: true,
+                docId: q.docId,
+                hasLsd: true,
+                cursor: true,
+                errors: errMsg,
+                addedCount
+              });
+            }
           }
           if (!addedCount && !batchRepliesLen) {
             return { ok: false, reason: 'no_replies_found' };
@@ -1643,15 +1653,17 @@
           return { ok: true, addedCount };
         })
         .catch((err) => {
-          console.debug('[TCO][replies-more]', {
-            postId,
-            hasQuery: true,
-            docId: q.docId,
-            hasLsd: true,
-            cursor: true,
-            errors: String(err?.message || err || ''),
-            addedCount: 0
-          });
+          if (TCO.isDevBuild?.()) {
+            console.debug('[TCO][replies-more]', {
+              postId,
+              hasQuery: true,
+              docId: q.docId,
+              hasLsd: true,
+              cursor: true,
+              errors: String(err?.message || err || ''),
+              addedCount: 0
+            });
+          }
           if (err?.reason === 'session_expired') {
             return { ok: false, reason: 'session_expired' };
           }
@@ -1661,15 +1673,17 @@
           TCO.Store?.setReplyPageLoading?.(postId, false);
         });
     } catch (err) {
-      console.debug('[TCO][replies-more]', {
-        postId,
-        hasQuery: true,
-        docId: q?.docId || '',
-        hasLsd: Boolean(relaySessionCache.lsd),
-        cursor: true,
-        errors: String(err?.message || err || ''),
-        addedCount: 0
-      });
+      if (TCO.isDevBuild?.()) {
+        console.debug('[TCO][replies-more]', {
+          postId,
+          hasQuery: true,
+          docId: q?.docId || '',
+          hasLsd: Boolean(relaySessionCache.lsd),
+          cursor: true,
+          errors: String(err?.message || err || ''),
+          addedCount: 0
+        });
+      }
     }
 
     TCO.Store?.setReplyPageLoading?.(postId, false);
@@ -2445,7 +2459,9 @@
     if (canonicalKind === 'saved') {
       fetchSavedFeedFromHtml().catch(() => {});
     }
-    console.debug('[TCO][nav]', { kind: canonicalKind, ok: false, triggersTried });
+    if (TCO.isDevBuild?.()) {
+      console.debug('[TCO][nav]', { kind: canonicalKind, ok: false, triggersTried });
+    }
     restoreQuietFocus();
     return { ok: false, reason: 'not_found', triggersTried };
   }

@@ -109,11 +109,14 @@
     appSubtitle: document.getElementById('app-subtitle') || document.querySelector('.brand-sub'),
     langBtns: Array.from(document.querySelectorAll('.seg-btn[data-lang]')),
     themeBtns: Array.from(document.querySelectorAll('.seg-btn[data-theme-opt]')),
-    schemeBtns: Array.from(document.querySelectorAll('.seg-btn[data-scheme]'))
+    schemeBtns: Array.from(document.querySelectorAll('.seg-btn[data-scheme]')),
+    modernThemeBadge: document.getElementById('modern-theme-badge')
   };
 
+  const SEEN_MODERN_THEME_KEY = 'tco_seen_modern_theme';
   let state = { ...DEFAULT_CONFIG };
   let liveState = { connected: false, needsRefresh: false, itemCount: 0 };
+  let seenModernTheme = true;
   let textTimer = null;
 
   const THREADS_URL_RE = /^https:\/\/(www\.)?threads\.(com|net)(\/|$)/i;
@@ -166,6 +169,12 @@
     });
   }
 
+  function syncModernThemeBadge() {
+    if (!els.modernThemeBadge) return;
+    const activeTheme = state.theme === 'modern-inbox' ? 'modern-inbox' : 'classic-mail';
+    els.modernThemeBadge.hidden = !(activeTheme !== 'modern-inbox' && !seenModernTheme);
+  }
+
   function applyLocalization() {
     const t = langPack();
     document.documentElement.lang = state.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en';
@@ -185,6 +194,7 @@
       btn.classList.toggle('is-selected', btn.dataset.themeOpt === activeTheme);
     });
 
+    syncModernThemeBadge();
     applyColorScheme();
     renderStatus();
   }
@@ -315,6 +325,13 @@
       btn.addEventListener('click', () => {
         const nextTheme = btn.dataset.themeOpt === 'modern-inbox' ? 'modern-inbox' : 'classic-mail';
         const curTheme = state.theme === 'modern-inbox' ? 'modern-inbox' : 'classic-mail';
+        if (nextTheme === 'modern-inbox' && !seenModernTheme) {
+          seenModernTheme = true;
+          syncModernThemeBadge();
+          try {
+            chrome.storage.local?.set?.({ [SEEN_MODERN_THEME_KEY]: true });
+          } catch (_) {}
+        }
         if (nextTheme === curTheme) return;
         broadcastPatch({ theme: nextTheme })
           .then(() => applyLocalization())
@@ -356,6 +373,12 @@
 
     const saved = await chrome.storage.sync.get(Object.keys(DEFAULT_CONFIG));
     state = { ...DEFAULT_CONFIG, ...(saved || {}) };
+    try {
+      const localSaved = await chrome.storage.local?.get?.(SEEN_MODERN_THEME_KEY);
+      seenModernTheme = Boolean(localSaved?.[SEEN_MODERN_THEME_KEY]);
+    } catch (_) {
+      seenModernTheme = true;
+    }
     if (isLegacyTabTitle(state.tabTitle)) {
       state.tabTitle = DEFAULT_CONFIG.tabTitle;
       try {

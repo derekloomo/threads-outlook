@@ -1128,12 +1128,16 @@
     const filterActive = store.unreadOnly || store.filterMode !== 'all';
     const unreadFilterOn = Boolean(store.unreadOnly || store.filterMode === 'unread' || (showTabs && store.inboxTab === 'other'));
 
+    const isModern = store.config?.theme === 'modern-inbox';
+    const focusedLabel = isModern ? (ls.modernFocused || ls.focused || ls.all) : (ls.focused || ls.all);
+    const otherLabel = isModern ? (ls.modernOther || ls.other || ls.unread) : (ls.other || ls.unread);
+
     TCO.Dom.setHtml(head, `
       <div class="tco-list-title-row">
         ${showTabs ? `
           <div class="tco-list-tabs">
-            <button type="button" class="tco-list-tab ${!otherActive ? 'active' : ''}" data-act="set-inbox-tab" data-tab="focused">${esc(ls.focused || ls.all)}</button>
-            <button type="button" class="tco-list-tab ${otherActive ? 'active' : ''}" data-act="set-inbox-tab" data-tab="other">${esc(ls.other || ls.unread)}</button>
+            <button type="button" class="tco-list-tab ${!otherActive ? 'active' : ''}" data-act="set-inbox-tab" data-tab="focused">${esc(focusedLabel)}</button>
+            <button type="button" class="tco-list-tab ${otherActive ? 'active' : ''}" data-act="set-inbox-tab" data-tab="other">${esc(otherLabel)}</button>
           </div>
         ` : `<span class="tco-list-title">${esc(title)}</span>`}
         ${store.authorScope || store.topicScope ? `<button type="button" class="tco-btn tco-btn-xs" data-act="clear-scope">${esc(ls.all)}</button>` : ''}

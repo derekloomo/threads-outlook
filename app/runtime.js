@@ -605,7 +605,9 @@
     try {
       if (!loggedBootVersion) {
         loggedBootVersion = true;
-        console.info('[TCO] Loaded', TCO.getBuildVersion?.() || '');
+        if (TCO.isDevBuild?.()) {
+          console.info('[TCO] Loaded', TCO.getBuildVersion?.() || '');
+        }
       }
       config = await readConfig();
       syncPreloadCache();

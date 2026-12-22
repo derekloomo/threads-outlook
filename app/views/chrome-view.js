@@ -381,6 +381,7 @@
               <div class="tco-shortcuts">
                 <div class="tco-shortcut-row"><span>${md.kNav}</span><span class="tco-kbd">↑ / ↓ / J / K</span></div>
                 <div class="tco-shortcut-row"><span>${md.kSearch}</span><span class="tco-kbd">/</span></div>
+                <div class="tco-shortcut-row"><span>${md.kEsc}</span><span class="tco-kbd">Esc</span></div>
                 ${betaEnabled ? `
                   <div class="tco-shortcut-row"><span>${md.kReply}</span><span class="tco-kbd">R</span></div>
                   <div class="tco-shortcut-row"><span>${md.kNew}</span><span class="tco-kbd">N</span></div>

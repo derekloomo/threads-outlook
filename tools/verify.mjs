@@ -5105,6 +5105,98 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     '42f re-saving must clear unsavedPostIds and restore saved list membership'
   );
 
+  // 43. v1.8.0 polish: Modern Inbox Primary/Other tabs, debug log gating, Popup NEW badge, Help modal Esc & README checks
+  casesRun++;
+  const mkHead43 = () => ({ innerHTML: '' });
+  const tabCases43 = [
+    { theme: 'modern-inbox', lang: 'en', f: '>Primary</button>', o: '>Other</button>' },
+    { theme: 'modern-inbox', lang: 'zh-Hant', f: '>主要</button>', o: '>其他</button>' },
+    { theme: 'classic-mail', lang: 'en', f: '>Focused</button>', o: '>Other</button>' },
+    { theme: 'classic-mail', lang: 'zh-Hant', f: '>焦點</button>', o: '>其他</button>' }
+  ];
+  for (const tc of tabCases43) {
+    const s43 = new tco.Store({ ...tco.DEFAULT_CONFIG, theme: tc.theme, uiLang: tc.lang });
+    s43.folder = 'for_you';
+    const h43 = mkHead43();
+    tco.FeedView.renderListHeader({ store: s43 }, h43);
+    assert(
+      h43.innerHTML.includes('data-tab="focused"') &&
+      h43.innerHTML.includes('data-tab="other"') &&
+      h43.innerHTML.includes(tc.f) &&
+      h43.innerHTML.includes(tc.o),
+      `43a tab label mismatch for ${tc.theme}/${tc.lang}: ${h43.innerHTML}`
+    );
+  }
+
+  // 43b: All console.debug/info in feed-adapter.js & runtime.js must be gated by TCO.isDevBuild; zero console.log
+  for (const rel of ['app/extractors/feed-adapter.js', 'app/runtime.js']) {
+    const lines43 = fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8').split(/\r?\n/);
+    for (let i = 0; i < lines43.length; i++) {
+      const line = lines43[i];
+      assert(!/\bconsole\.log\s*\(/.test(line), `43b ${rel}:${i + 1} must not contain console.log`);
+      if (/\bconsole\.(debug|info)\s*\(/.test(line)) {
+        const ctxWindow = lines43.slice(Math.max(0, i - 6), i + 1).join('\n');
+        assert(
+          ctxWindow.includes('TCO.isDevBuild'),
+          `43b ${rel}:${i + 1} console.debug/info must be gated by TCO.isDevBuild`
+        );
+      }
+    }
+  }
+  const faText43 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/extractors/feed-adapter.js'), 'utf8');
+  assert(
+    /TCO\.isDevBuild\?\.\(\)[\s\S]{0,160}\[TCO-SAVED-TAP\]/.test(faText43),
+    '43b [TCO-SAVED-TAP] must remain gated by TCO.isDevBuild'
+  );
+
+  // 43c: Popup one-time NEW badge + Help modal Esc & J/K wording
+  const popupHtml43 = fs.readFileSync(path.join(EXTENSION_DIR, 'popup/popup.html'), 'utf8');
+  const popupJs43 = fs.readFileSync(path.join(EXTENSION_DIR, 'popup/popup.js'), 'utf8');
+  const popupCss43 = fs.readFileSync(path.join(EXTENSION_DIR, 'popup/popup.css'), 'utf8');
+  assert(
+    popupHtml43.includes('<span data-i18n="themeModern">Modern Inbox</span>') &&
+    popupHtml43.includes('id="modern-theme-badge" hidden>NEW</span>') &&
+    popupJs43.includes('tco_seen_modern_theme') &&
+    popupJs43.includes('chrome.storage.local') &&
+    popupCss43.includes('.badge-new') &&
+    popupCss43.includes('.badge-new[hidden]'),
+    '43c popup one-time NEW badge markup/storage/CSS incomplete'
+  );
+  const helpView43 = new tco.MailboxView({ ...tco.DEFAULT_CONFIG, uiLang: 'en' });
+  const helpEn43 = { innerHTML: '' };
+  helpView43.chromeView.openHelp(new tco.Store({ ...tco.DEFAULT_CONFIG, uiLang: 'en' }), helpEn43);
+  const helpZh43 = { innerHTML: '' };
+  helpView43.chromeView.openHelp(new tco.Store({ ...tco.DEFAULT_CONFIG, uiLang: 'zh-Hant' }), helpZh43);
+  assert(
+    helpEn43.innerHTML.includes('Clear search / close compose / back to list') &&
+    helpEn43.innerHTML.includes('>Esc</span>') &&
+    helpEn43.innerHTML.includes('>/</span>') &&
+    helpEn43.innerHTML.includes('↑ / ↓ / J / K') &&
+    helpZh43.innerHTML.includes('清空搜尋／關閉撰寫視窗／返回列表') &&
+    helpZh43.innerHTML.includes('聚焦搜尋欄') &&
+    helpZh43.innerHTML.includes('上一篇 / 下一篇（支援列表與閱讀頁）'),
+    '43c Help modal must document /, Esc, and J/K clearly in both EN and zh-Hant'
+  );
+
+  // 43d: README updated for v1.8.0 and zero third-party trademark text
+  const readme43 = fs.readFileSync(path.join(EXTENSION_DIR, 'README.md'), 'utf8');
+  const tmRe43 = new RegExp(['micro' + 'soft', 'ex' + 'change', 'out' + 'look', 'g' + 'mail', 'goo' + 'gle'].join('|'), 'i');
+  const cwsUrlRe43 = new RegExp('https://chromewebstore\\.goo' + 'gle\\.com/[^\\s)]+', 'gi');
+  const badgeLogoRe43 = new RegExp('logo=goo' + 'glechrome', 'gi');
+  const repoSlugRe43 = new RegExp('threads-out' + 'look', 'gi');
+  const readmeClean43 = readme43
+    .replace(cwsUrlRe43, '')
+    .replace(badgeLogoRe43, '')
+    .replace(repoSlugRe43, '');
+  assert(
+    readme43.includes('v1.8.0') &&
+    readme43.includes('Modern Inbox') &&
+    readme43.includes('Classic Mail') &&
+    readme43.includes('Dark') &&
+    !tmRe43.test(readmeClean43),
+    '43d README.md must highlight v1.8.0 features with zero third-party trademarks'
+  );
+
   return casesRun;
 }
 

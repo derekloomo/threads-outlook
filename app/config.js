@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.0.8';
-  TCO.VERSION_DISPLAY = '1.8.0-dev.8 (1222-1416)';
+  TCO.VERSION = '1.8.0.9';
+  TCO.VERSION_DISPLAY = '1.8.0-dev.9 (1222-1427)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -272,6 +272,8 @@
         unread: 'Unread',
         focused: 'Focused',
         other: 'Other',
+        modernFocused: 'Primary',
+        modernOther: 'Other',
         byDate: 'By Date',
         byLikes: 'By Likes',
         byReplies: 'By Replies',
@@ -436,8 +438,9 @@
         next: 'Next →',
         closeEsc: 'Close (Esc)',
         helpTitle: 'Keyboard Shortcuts & Help',
-        kNav: 'Previous / Next message',
+        kNav: 'Previous / Next message (list & reading)',
         kSearch: 'Focus search box',
+        kEsc: 'Clear search / close compose / back to list',
         kSpace: 'Reveal or hide images & videos',
         kLight: 'Previous / Next image in lightbox',
         kToggle: 'Toggle Classic Mail Mode globally',
@@ -586,6 +589,8 @@
         unread: '未讀取',
         focused: '焦點',
         other: '其他',
+        modernFocused: '主要',
+        modernOther: '其他',
         byDate: '依日期',
         byLikes: '依讚數',
         byReplies: '依回覆數',
@@ -750,8 +755,9 @@
         next: '下一張 →',
         closeEsc: '關閉 (Esc)',
         helpTitle: '鍵盤快速鍵與操作說明',
-        kNav: '上一封 / 下一封郵件',
+        kNav: '上一篇 / 下一篇（支援列表與閱讀頁）',
         kSearch: '聚焦搜尋欄',
+        kEsc: '清空搜尋／關閉撰寫視窗／返回列表',
         kSpace: '顯示或隱藏目前郵件的圖片與影片',
         kLight: '燈箱內切換上下張圖片',
         kToggle: '全站開關經典郵件模式',
