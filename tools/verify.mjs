@@ -5197,6 +5197,46 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     '43d README.md must highlight v1.8.0 features with zero third-party trademarks'
   );
 
+  // 44. Popup collapsible Keyboard Shortcuts guide card & STRINGS parity
+  casesRun++;
+  const popupHtml44 = fs.readFileSync(path.join(EXTENSION_DIR, 'popup/popup.html'), 'utf8');
+  const popupCss44 = fs.readFileSync(path.join(EXTENSION_DIR, 'popup/popup.css'), 'utf8');
+  const popupJs44 = fs.readFileSync(path.join(EXTENSION_DIR, 'popup/popup.js'), 'utf8');
+  assert(
+    /<details\s+class="card card-collapsible"\s+id="shortcuts-details">/.test(popupHtml44) &&
+    !/<details[^>]*id="shortcuts-details"[^>]*\bopen\b/.test(popupHtml44) &&
+    popupHtml44.includes('id="shortcuts-summary"') &&
+    popupHtml44.includes('id="shortcuts-list"') &&
+    popupHtml44.includes('id="shortcut-hint"'),
+    '44a popup.html must include collapsed-by-default #shortcuts-details, #shortcuts-summary, #shortcuts-list, and clickable #shortcut-hint'
+  );
+  assert(
+    popupHtml44.indexOf('id="shortcuts-details"') > popupHtml44.indexOf('id="identity-details"'),
+    '44a #shortcuts-details must appear below #identity-details'
+  );
+  assert(
+    popupCss44.includes('.shortcut-list') &&
+    popupCss44.includes('.shortcut-row') &&
+    popupCss44.includes('.kbd') &&
+    popupCss44.includes(':root[data-color-scheme="dark"] .kbd'),
+    '44b popup.css must define .shortcut-list, .shortcut-row, .kbd and dark-mode .kbd styles'
+  );
+  const strMatch44 = popupJs44.match(/const STRINGS = (\{[\s\S]*?\n  \});/);
+  assert(Boolean(strMatch44), '44c could not extract STRINGS from popup/popup.js');
+  const stringsObj44 = vm.runInNewContext(`(${strMatch44[1]})`);
+  const enKeys44 = Object.keys(stringsObj44.en || {}).sort();
+  const zhKeys44 = Object.keys(stringsObj44['zh-Hant'] || {}).sort();
+  assert(
+    JSON.stringify(enKeys44) === JSON.stringify(zhKeys44),
+    `44c popup STRINGS key parity mismatch: en=${enKeys44.length}, zh=${zhKeys44.length}`
+  );
+  for (const reqKey of ['shortcutsTitle', 'scToggle', 'scSearch', 'scNav', 'scEsc', 'scSpace', 'scLight', 'scReply', 'scNew']) {
+    assert(
+      enKeys44.includes(reqKey) && typeof stringsObj44.en[reqKey] === 'string' && typeof stringsObj44['zh-Hant'][reqKey] === 'string',
+      `44c popup STRINGS missing shortcut key: ${reqKey}`
+    );
+  }
+
   return casesRun;
 }
 

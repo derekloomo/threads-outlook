@@ -52,6 +52,15 @@
       displayName: 'Display Name',
       tabTitle: 'Custom Tab Title',
       shortcutHint: 'Shortcut: Alt+Shift+O',
+      shortcutsTitle: 'Keyboard Shortcuts',
+      scToggle: 'Toggle workspace overlay',
+      scSearch: 'Focus search box',
+      scNav: 'Previous / Next message (list & reading)',
+      scEsc: 'Clear search / close compose / back to list',
+      scSpace: 'Reveal or hide images & videos',
+      scLight: 'Previous / Next image in lightbox',
+      scReply: 'Reply to selected message',
+      scNew: 'Compose new message',
       statusActive: 'Classic Mail active on Threads',
       statusActiveModern: 'Modern Inbox active on Threads',
       statusPaused: 'Overlay paused on Threads',
@@ -83,6 +92,15 @@
       displayName: '顯示名稱',
       tabTitle: '自訂分頁標題',
       shortcutHint: '快速鍵：Alt+Shift+O',
+      shortcutsTitle: '快捷鍵說明',
+      scToggle: '全站開關工作區介面',
+      scSearch: '聚焦搜尋欄',
+      scNav: '上一篇／下一篇（支援列表與閱讀頁）',
+      scEsc: '清空搜尋／關閉撰寫視窗／返回列表',
+      scSpace: '顯示或隱藏圖片與影片',
+      scLight: '燈箱內切換上下張圖片',
+      scReply: '回覆目前貼文',
+      scNew: '撰寫新貼文',
       statusActive: '經典郵件介面已於 Threads 啟用',
       statusActiveModern: '現代收件匣介面已於 Threads 啟用',
       statusPaused: '已暫停套用信箱介面',
@@ -110,7 +128,10 @@
     langBtns: Array.from(document.querySelectorAll('.seg-btn[data-lang]')),
     themeBtns: Array.from(document.querySelectorAll('.seg-btn[data-theme-opt]')),
     schemeBtns: Array.from(document.querySelectorAll('.seg-btn[data-scheme]')),
-    modernThemeBadge: document.getElementById('modern-theme-badge')
+    modernThemeBadge: document.getElementById('modern-theme-badge'),
+    shortcutsDetails: document.getElementById('shortcuts-details'),
+    shortcutsList: document.getElementById('shortcuts-list'),
+    shortcutHint: document.getElementById('shortcut-hint')
   };
 
   const SEEN_MODERN_THEME_KEY = 'tco_seen_modern_theme';
@@ -175,6 +196,49 @@
     els.modernThemeBadge.hidden = !(activeTheme !== 'modern-inbox' && !seenModernTheme);
   }
 
+  function renderShortcuts() {
+    if (!els.shortcutsList) return;
+    const t = langPack();
+    const rows = [
+      { desc: t.scToggle, keys: ['Alt', 'Shift', 'O'], sep: '+' },
+      { desc: t.scSearch, keys: ['/'], sep: '' },
+      { desc: t.scNav, keys: ['J', 'K', '↓', '↑'], sep: '/' },
+      { desc: t.scEsc, keys: ['Esc'], sep: '' },
+      { desc: t.scSpace, keys: ['Space'], sep: '' },
+      { desc: t.scLight, keys: ['←', '→'], sep: '/' }
+    ];
+    if (state.enableBetaFeatures) {
+      rows.push(
+        { desc: t.scReply, keys: ['R'], sep: '' },
+        { desc: t.scNew, keys: ['N'], sep: '' }
+      );
+    }
+    els.shortcutsList.textContent = '';
+    for (const item of rows) {
+      const row = document.createElement('div');
+      row.className = 'shortcut-row';
+      const desc = document.createElement('span');
+      desc.className = 'shortcut-desc';
+      desc.textContent = item.desc;
+      const keys = document.createElement('span');
+      keys.className = 'shortcut-keys';
+      item.keys.forEach((k, idx) => {
+        if (idx > 0 && item.sep) {
+          const sepEl = document.createElement('span');
+          sepEl.textContent = item.sep;
+          keys.appendChild(sepEl);
+        }
+        const kbd = document.createElement('kbd');
+        kbd.className = 'kbd';
+        kbd.textContent = k;
+        keys.appendChild(kbd);
+      });
+      row.appendChild(desc);
+      row.appendChild(keys);
+      els.shortcutsList.appendChild(row);
+    }
+  }
+
   function applyLocalization() {
     const t = langPack();
     document.documentElement.lang = state.uiLang === 'zh-Hant' ? 'zh-Hant' : 'en';
@@ -195,6 +259,7 @@
     });
 
     syncModernThemeBadge();
+    renderShortcuts();
     applyColorScheme();
     renderStatus();
   }
@@ -307,9 +372,24 @@
     els.blank?.addEventListener('change', () =>
       broadcastPatch({ blankReadingOnStart: els.blank.checked }).catch((err) => console.warn('[TCO popup]', err))
     );
-    els.beta?.addEventListener('change', () =>
-      broadcastPatch({ enableBetaFeatures: els.beta.checked }).catch((err) => console.warn('[TCO popup]', err))
-    );
+    els.beta?.addEventListener('change', () => {
+      broadcastPatch({ enableBetaFeatures: els.beta.checked })
+        .then(() => renderShortcuts())
+        .catch((err) => console.warn('[TCO popup]', err));
+    });
+
+    const openShortcutsCard = () => {
+      if (!els.shortcutsDetails) return;
+      els.shortcutsDetails.open = true;
+      els.shortcutsDetails.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    };
+    els.shortcutHint?.addEventListener('click', openShortcutsCard);
+    els.shortcutHint?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openShortcutsCard();
+      }
+    });
 
     els.langBtns.forEach((btn) => {
       btn.addEventListener('click', () => {

@@ -101,10 +101,18 @@
         </div>
       </div>
     </details>
+
+    <details class="card card-collapsible" id="shortcuts-details">
+      <summary class="card-head card-summary" id="shortcuts-summary">
+        <span class="card-label" data-i18n="shortcutsTitle">Keyboard Shortcuts</span>
+        <span class="summary-chevron" aria-hidden="true"></span>
+      </summary>
+      <div class="collapsible-body shortcut-list" id="shortcuts-list"></div>
+    </details>
   </main>
 
   <footer class="footer">
-    <span class="shortcut-hint" data-i18n="shortcutHint">Shortcut: Alt+Shift+O</span>
+    <span class="shortcut-hint" id="shortcut-hint" role="button" tabindex="0" data-i18n="shortcutHint">Shortcut: Alt+Shift+O</span>
     <span class="version-tag" id="version-tag">v1.4.0</span>
   </footer>
 
