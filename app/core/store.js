@@ -1536,14 +1536,38 @@
       }
     }
 
+    _syncLikedFeedMembership(postId, shouldInclude, insertIndex = 0) {
+      const id = String(postId || '');
+      if (!id) return;
+      if (!Array.isArray(this.collections.feedsByKey.liked)) {
+        this.collections.feedsByKey.liked = [];
+      }
+      const next = this.collections.feedsByKey.liked.filter((itemId) => itemId !== id);
+      if (shouldInclude) {
+        const idx = Math.max(0, Math.min(Number(insertIndex) || 0, next.length));
+        next.splice(idx, 0, id);
+      }
+      this.collections.feedsByKey.liked = next;
+      if (Object.prototype.hasOwnProperty.call(this.feeds, 'liked')) {
+        this.feeds.liked = next.slice();
+      }
+      if (this.getActiveFeedKey() === 'liked') {
+        this.collections.feedIds = next.slice();
+      }
+    }
+
     applyOptimisticLike(postId, liked, likes, ttlMs = 4500, likesLabel = null) {
       if (!postId) return null;
       const id = String(postId);
       const target = this.getPost(id) || this.findPostById(id);
       const existingPending = this.pending.likes[id];
+      const likedList = Array.isArray(this.collections.feedsByKey.liked) ? this.collections.feedsByKey.liked : [];
+      const curIdx = likedList.indexOf(id);
       const prevLiked = existingPending ? existingPending.prevLiked : Boolean(target?.viewerState?.isLiked);
       const prevLikes = existingPending ? existingPending.prevLikes : Number(target?.metrics?.likes || 0);
       const prevLikesLabel = existingPending ? existingPending.prevLikesLabel : String(target?.metrics?.likesLabel || '');
+      const prevInLikedFeed = existingPending ? existingPending.prevInLikedFeed : curIdx !== -1;
+      const prevLikedIndex = existingPending ? existingPending.prevLikedIndex : curIdx;
       const nextLiked = Boolean(liked);
       const nextLikes = Math.max(0, Number(likes) || 0);
       let nextLabel = likesLabel !== null && likesLabel !== undefined ? String(likesLabel) : '';
@@ -1560,6 +1584,8 @@
         prevLiked,
         prevLikes,
         prevLikesLabel,
+        prevInLikedFeed,
+        prevLikedIndex,
         liked: nextLiked,
         likes: nextLikes,
         likesLabel: nextLabel,
@@ -1567,7 +1593,8 @@
       };
 
       this._patchPostEverywhere(id, (p) => this.applyPendingLikeToPost(p));
-      this.notifySlices(['feed', 'reading']);
+      this._syncLikedFeedMembership(id, nextLiked, 0);
+      this.notifySlices(['feed', 'reading', 'chrome']);
       return this.getPost(id) || this.findPostById(id);
     }
 
@@ -1584,7 +1611,8 @@
           viewerState: { ...p.viewerState, isLiked: lock.prevLiked },
           metrics: { ...p.metrics, likes: lock.prevLikes, likesLabel: lock.prevLikesLabel }
         }));
-        this.notifySlices(['feed', 'reading']);
+        this._syncLikedFeedMembership(id, lock.prevInLikedFeed, lock.prevLikedIndex >= 0 ? lock.prevLikedIndex : 0);
+        this.notifySlices(['feed', 'reading', 'chrome']);
         return { rolledBack: true };
       }
 
@@ -1599,8 +1627,11 @@
             metrics: { ...p.metrics, likes: nextLikes, likesLabel: nextLbl }
           };
         });
+        if (liked !== undefined) {
+          this._syncLikedFeedMembership(id, Boolean(liked), 0);
+        }
       }
-      this.notifySlices(['feed', 'reading']);
+      this.notifySlices(['feed', 'reading', 'chrome']);
       return { rolledBack: false };
     }
 

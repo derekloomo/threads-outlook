@@ -2469,9 +2469,10 @@
         const nextLiked = !Boolean(target?.viewerState?.isLiked);
         const opt = computeOptimisticLikes(target, nextLiked);
         store.applyOptimisticLike(id, opt.liked, opt.likes, 4500, opt.likesLabel);
+        const likeParts = store.folder === 'liked' ? ['folders', 'list', 'reading', 'status'] : ['folders', 'reading'];
         patchRowInPlace(ctx, id);
         preserveReadingScroll(ctx, store.selectedId, () => {
-          renderParts(ctx, ['reading']);
+          renderParts(ctx, likeParts);
         });
 
         Promise.resolve(
@@ -2487,7 +2488,7 @@
               store.reconcileLikeMutation?.(id, { ok: false });
               patchRowInPlace(ctx, id);
               preserveReadingScroll(ctx, store.selectedId, () => {
-                renderParts(ctx, ['reading']);
+                renderParts(ctx, likeParts);
               });
               ctx.toast?.(res?.reason === 'session_expired' ? tr.toasts.sessionExpired : tr.toasts.likeFail);
             }
@@ -2496,7 +2497,7 @@
             store.reconcileLikeMutation?.(id, { ok: false });
             patchRowInPlace(ctx, id);
             preserveReadingScroll(ctx, store.selectedId, () => {
-              renderParts(ctx, ['reading']);
+              renderParts(ctx, likeParts);
             });
             ctx.toast?.(tr.toasts.likeFail);
           });

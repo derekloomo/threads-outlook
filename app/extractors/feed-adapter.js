@@ -56,6 +56,33 @@
   const permalinkHydrateTs = new Map();
   const POST_DETAIL_PATH_RE = /^(?:\/@([^/]+))?\/(?:post|t)\/([A-Za-z0-9_-]+)(?:\/(?!(?:activity|likes|reposts|quotes)(?:\/|$)).*)?$/i;
 
+  const DEFAULT_LIKE_QUERY = {
+    friendlyName: 'useTHLikeMutationLikeMutation',
+    docId: '30280654201621603',
+    idKey: 'mediaID',
+    variables: {
+      requestData: {
+        client_position: 0,
+        container_module: 'ig_text_feed_timeline',
+        query_text: null,
+        search_session_id: null,
+        serp_session_id: null,
+        source_of_like: 'button'
+      }
+    }
+  };
+  const DEFAULT_UNLIKE_QUERY = {
+    friendlyName: 'useTHLikeMutationUnlikeMutation',
+    docId: '41866168996315153',
+    idKey: 'mediaID',
+    variables: {
+      requestData: {
+        container_module: 'ig_text_feed_timeline',
+        query_text: null,
+        search_session_id: null
+      }
+    }
+  };
   const DEFAULT_SAVE_QUERY = {
     friendlyName: 'useBarcelonaSaveMutationSaveMutation',
     docId: '29589152237370538',
@@ -1660,14 +1687,16 @@
 
     if (/LikeMutation|UnlikeMutation/i.test(fname)) {
       const vars = meta?.variables || {};
-      let targetId = String(vars.mediaID || vars.mediaId || vars.media_id || vars.postId || vars.post_id || vars.code || '');
+      let targetId = String(vars.mediaID || vars.mediaId || vars.media_id || vars.postId || vars.post_id || vars.code || '')
+        .split('_')[0]
+        .trim();
       if (targetId && apiCodeByMediaPk.has(targetId)) {
         targetId = apiCodeByMediaPk.get(targetId);
       } else if (targetId) {
         const postsMap = TCO.Store?.getActive?.()?.entities?.posts;
         if (postsMap) {
           for (const rec of Object.values(postsMap)) {
-            if (rec && rec.pk === targetId && rec.id) {
+            if (rec && String(rec.pk || '').split('_')[0] === targetId && rec.id) {
               targetId = rec.id;
               break;
             }
@@ -1687,6 +1716,7 @@
           view?.toast?.(view.store?.t?.()?.toasts?.likeFail || 'Like failed');
         }
       }
+      return;
     }
 
     if (/RepostMutation|RemoveRepostMutation|UnrepostMutation/i.test(fname)) {
@@ -1919,24 +1949,47 @@
 
   function toggleLike(postId, shouldLike) {
     if (!postId) return Promise.resolve({ ok: false, reason: 'missing_id' });
-    const q = shouldLike ? relaySessionCache.likeQuery : relaySessionCache.unlikeQuery;
+    ensureRelayTokens();
+    const likeFlag = Boolean(shouldLike);
+    const q = (likeFlag ? relaySessionCache.likeQuery : relaySessionCache.unlikeQuery) ||
+      (likeFlag ? DEFAULT_LIKE_QUERY : DEFAULT_UNLIKE_QUERY);
+    const targetMediaId = String(TCO.Store?.getPost?.(postId)?.pk || apiMediaPkByCode.get(postId) || '')
+      .split('_')[0]
+      .trim();
     const token = relaySessionCache.lsd || relaySessionCache.fbDtsg;
     if (
       q &&
       q.docId &&
+      /^\d+$/.test(targetMediaId) &&
       token &&
       typeof fetch === 'function' &&
       typeof URLSearchParams === 'function'
     ) {
       try {
         const nextVars = JSON.parse(JSON.stringify(q.variables || {}));
-        const targetMediaId = TCO.Store?.getPost?.(postId)?.pk || apiMediaPkByCode.get(postId) || postId;
+        delete nextVars.logging_info_token;
+        delete nextVars.nav_chain;
         nextVars[q.idKey || 'mediaID'] = targetMediaId;
         for (const k of ['media_id', 'post_id', 'mediaID', 'mediaId']) {
           if (Object.prototype.hasOwnProperty.call(nextVars, k)) {
             nextVars[k] = targetMediaId;
           }
         }
+        const rawReqData = nextVars.requestData && typeof nextVars.requestData === 'object'
+          ? nextVars.requestData
+          : {};
+        const cleanReqData = { ...rawReqData };
+        delete cleanReqData.logging_info_token;
+        delete cleanReqData.nav_chain;
+        cleanReqData.container_module = cleanReqData.container_module || 'ig_text_feed_timeline';
+        cleanReqData.query_text = null;
+        cleanReqData.search_session_id = null;
+        if (likeFlag) {
+          cleanReqData.client_position = 0;
+          cleanReqData.serp_session_id = null;
+          cleanReqData.source_of_like = 'button';
+        }
+        nextVars.requestData = cleanReqData;
 
         const body = new URLSearchParams();
         if (relaySessionCache.lsd) body.set('lsd', relaySessionCache.lsd);
@@ -1952,21 +2005,55 @@
           body: body.toString()
         })
           .then((resp) => {
+            const respUrl = String(resp?.url || '');
+            if (respUrl && /\/login(?:\/|\?|$)/i.test(respUrl)) {
+              TCO.Store?.reconcileLikeMutation?.(postId, { ok: false });
+              return { __tcoSessionExpired: true };
+            }
             if (!resp || !resp.ok) throw new Error(`HTTP ${resp?.status || 0}`);
             return resp.text();
           })
           .then((raw) => {
+            if (raw && typeof raw === 'object' && raw.__tcoSessionExpired) {
+              return { ok: false, reason: 'session_expired' };
+            }
             const cleaned = String(raw || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
-            const json = cleaned ? JSON.parse(cleaned) : {};
-            const ok = !Array.isArray(json?.errors) || json.errors.length === 0;
-            TCO.Store?.reconcileLikeMutation?.(postId, { ok });
-            return ok ? { ok: true, via: 'graphql' } : { ok: false, reason: 'graphql_error' };
+            let hasErrors = false;
+            if (cleaned) {
+              try {
+                const json = JSON.parse(cleaned);
+                hasErrors = Array.isArray(json?.errors) && json.errors.length > 0;
+              } catch (_) {
+                const lines = cleaned.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+                let parsedAny = false;
+                for (const line of lines) {
+                  try {
+                    const obj = JSON.parse(line);
+                    parsedAny = true;
+                    if (Array.isArray(obj?.errors) && obj.errors.length > 0) {
+                      hasErrors = true;
+                      break;
+                    }
+                  } catch (_e) {}
+                }
+                if (!parsedAny) hasErrors = true;
+              }
+            }
+            if (!hasErrors) {
+              TCO.Store?.reconcileLikeMutation?.(postId, { ok: true });
+              return { ok: true, via: 'graphql' };
+            }
+            TCO.Store?.reconcileLikeMutation?.(postId, { ok: false });
+            return { ok: false, reason: 'graphql_error' };
           })
           .catch(() => {
             TCO.Store?.reconcileLikeMutation?.(postId, { ok: false });
-            return { ok: false, reason: 'graphql_failed' };
+            return { ok: false, reason: 'graphql_error' };
           });
-      } catch (_) {}
+      } catch (_) {
+        TCO.Store?.reconcileLikeMutation?.(postId, { ok: false });
+        return Promise.resolve({ ok: false, reason: 'graphql_error' });
+      }
     }
 
     const node = findPostNodeById(postId);
@@ -2002,6 +2089,7 @@
 
   function toggleRepost(postId, shouldRepost) {
     if (!postId) return Promise.resolve({ ok: false, reason: 'missing_id' });
+    ensureRelayTokens();
     const q = shouldRepost ? relaySessionCache.repostQuery : relaySessionCache.unrepostQuery;
     const token = relaySessionCache.lsd || relaySessionCache.fbDtsg;
     if (

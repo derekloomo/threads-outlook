@@ -4755,6 +4755,227 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     '40d styles.css must scope single-line alignment rules and allow short-viewport rail scroll'
   );
 
+  // 41. Direct GraphQL Like/Unlike mutations with built-in doc_ids, token hydration, requestData hygiene & liked folder sync/rollback
+  casesRun++;
+  const mkSyncThenable = (val, rejected = false) => ({
+    then(onFulfilled, onRejected) {
+      try {
+        const next = rejected
+          ? (onRejected ? onRejected(val) : val)
+          : (onFulfilled ? onFulfilled(val) : val);
+        if (rejected && !onRejected) return mkSyncThenable(val, true);
+        if (next && typeof next.then === 'function') return next;
+        return mkSyncThenable(next, false);
+      } catch (err) {
+        return mkSyncThenable(err, true);
+      }
+    },
+    catch(onRejected) {
+      return this.then(undefined, onRejected);
+    }
+  });
+  const likeCalls41 = [];
+  let likeFetchImpl41 = () => mkSyncThenable({
+    ok: true,
+    status: 200,
+    url: 'https://www.threads.com/api/graphql',
+    text: () => mkSyncThenable('for (;;);{"data":{"xdt_like_media":{"ok":true}}}')
+  });
+  let domClicked41 = false;
+  const lkSandbox41 = {
+    console,
+    URL,
+    URLSearchParams,
+    RegExp,
+    JSON,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    Object,
+    Array,
+    Number,
+    String,
+    Boolean,
+    Promise,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    requestAnimationFrame: (fn) => fn(),
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+    fetch: (url, init) => {
+      likeCalls41.push({ url, init });
+      return likeFetchImpl41(url, init);
+    },
+    document: {
+      body: { contains: () => true },
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (String(sel).includes('script')) {
+          return [{
+            textContent: '{"LSD":[],"token_unused":1} ["LSD",[],{"token":"lsd_lk_41"}] ["DTSGInitialData",[],{"token":"dtsg_lk_41"}]'
+          }];
+        }
+        return [];
+      },
+      createElement: () => ({ click() { domClicked41 = true; } })
+    },
+    window: null,
+    self: null,
+    globalThis: null
+  };
+  lkSandbox41.window = lkSandbox41;
+  lkSandbox41.self = lkSandbox41;
+  lkSandbox41.globalThis = lkSandbox41;
+  const lkCtx41 = vm.createContext(lkSandbox41);
+  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+    const abs = path.join(EXTENSION_DIR, rel);
+    new vm.Script(fs.readFileSync(abs, 'utf8'), { filename: rel }).runInContext(lkCtx41);
+  }
+  const lkTco41 = lkSandbox41.window.TCO;
+  const lkStore41 = new lkTco41.Store(lkTco41.DEFAULT_CONFIG);
+  const lkPost41 = lkTco41.Schema.createPostRecord({
+    id: 'LK_41',
+    pk: '3751234567890_99',
+    username: 'liker41',
+    text: 'Test like post',
+    likes: 10,
+    likesLabel: '10',
+    isLiked: false
+  });
+  const lkBatch41 = lkTco41.Schema.createStandardBatch('test-41', 'for_you');
+  lkBatch41.entities.posts.LK_41 = lkPost41;
+  lkBatch41.collections.feedsByKey.for_you = ['LK_41'];
+  lkStore41.ingestBatch(lkBatch41, { commitFeed: true, append: false });
+
+  // 41a: built-in Like mutation without prior session cache + eager token hydration + liked folder sync
+  lkStore41.applyOptimisticLike('LK_41', true, 11, 4500, '11');
+  assert(
+    lkStore41.collections.feedsByKey.liked?.[0] === 'LK_41' &&
+    lkStore41.getPost('LK_41')?.viewerState?.isLiked === true,
+    '41a applyOptimisticLike must prepend LK_41 to feedsByKey.liked'
+  );
+  let res41a = null;
+  lkTco41.FeedAdapter.toggleLike('LK_41', true).then((r) => { res41a = r; });
+  const p41a = new URLSearchParams(likeCalls41[0]?.init?.body || '');
+  const v41a = JSON.parse(p41a.get('variables') || '{}');
+  assert(
+    likeCalls41.length === 1 &&
+    p41a.get('doc_id') === '30280654201621603' &&
+    p41a.get('fb_api_req_friendly_name') === 'useTHLikeMutationLikeMutation' &&
+    p41a.get('lsd') === 'lsd_lk_41' &&
+    p41a.get('fb_dtsg') === 'dtsg_lk_41' &&
+    v41a.mediaID === '3751234567890' &&
+    v41a.requestData?.container_module === 'ig_text_feed_timeline' &&
+    v41a.requestData?.source_of_like === 'button' &&
+    v41a.requestData?.client_position === 0 &&
+    v41a.requestData?.query_text === null &&
+    v41a.requestData?.search_session_id === null &&
+    v41a.requestData?.serp_session_id === null &&
+    !Object.prototype.hasOwnProperty.call(v41a.requestData || {}, 'logging_info_token') &&
+    !Object.prototype.hasOwnProperty.call(v41a.requestData || {}, 'nav_chain') &&
+    res41a?.ok === true &&
+    res41a?.via === 'graphql' &&
+    !domClicked41,
+    `41a built-in Like mutation mismatch: res=${JSON.stringify(res41a)} params=${p41a.toString()}`
+  );
+
+  // 41b: polluted Like mutation tap must not pollute feed lists and stale tokens must be stripped
+  const forYouBefore41b = (lkStore41.collections.feedsByKey.for_you || []).slice();
+  lkTco41.FeedAdapter.handleRelayTapMessage({
+    meta: {
+      ok: true,
+      friendlyName: 'useTHLikeMutationLikeMutation',
+      docId: '30280654201621603',
+      variables: {
+        mediaID: '9999999999',
+        requestData: {
+          container_module: 'ig_text_feed_timeline',
+          logging_info_token: 'STALE_LOG_TOKEN',
+          nav_chain: 'BAD_NAV_CHAIN'
+        }
+      }
+    },
+    payload: {
+      data: {
+        mediaData: {
+          edges: [{ node: { code: 'POLLUTED_FEED_ID', pk: '9999999999', user: { username: 'bad' }, caption: { text: 'bad' } } }]
+        }
+      }
+    }
+  });
+  assert(
+    JSON.stringify(lkStore41.collections.feedsByKey.for_you) === JSON.stringify(forYouBefore41b) &&
+    !lkStore41.entities.posts.POLLUTED_FEED_ID,
+    '41b Like mutation tap must not ingest payload into feeds'
+  );
+  likeCalls41.length = 0;
+  lkTco41.FeedAdapter.toggleLike('LK_41', true);
+  const v41b = JSON.parse(new URLSearchParams(likeCalls41[0]?.init?.body || '').get('variables') || '{}');
+  assert(
+    !Object.prototype.hasOwnProperty.call(v41b.requestData || {}, 'logging_info_token') &&
+    !Object.prototype.hasOwnProperty.call(v41b.requestData || {}, 'nav_chain'),
+    '41b toggleLike must strip stale logging_info_token and nav_chain from cached requestData'
+  );
+
+  // 41c: built-in Unlike mutation without prior unlikeQuery cache
+  likeCalls41.length = 0;
+  let res41c = null;
+  lkTco41.FeedAdapter.toggleLike('LK_41', false).then((r) => { res41c = r; });
+  const p41c = new URLSearchParams(likeCalls41[0]?.init?.body || '');
+  const v41c = JSON.parse(p41c.get('variables') || '{}');
+  assert(
+    likeCalls41.length === 1 &&
+    p41c.get('doc_id') === '41866168996315153' &&
+    p41c.get('fb_api_req_friendly_name') === 'useTHLikeMutationUnlikeMutation' &&
+    v41c.mediaID === '3751234567890' &&
+    !Object.prototype.hasOwnProperty.call(v41c.requestData || {}, 'logging_info_token') &&
+    !Object.prototype.hasOwnProperty.call(v41c.requestData || {}, 'nav_chain') &&
+    res41c?.ok === true &&
+    res41c?.via === 'graphql',
+    `41c built-in Unlike mutation mismatch: res=${JSON.stringify(res41c)} params=${p41c.toString()}`
+  );
+
+  // 41d: /login redirect returns session_expired and rolls back isLiked, likes & liked list; HTTP 500 returns graphql_error with no DOM fallback
+  lkStore41.reconcileLikeMutation('LK_41', { ok: true, liked: false, likes: 10, likesLabel: '10' });
+  assert(!lkStore41.collections.feedsByKey.liked.includes('LK_41'), '41d setup must start unliked');
+  lkStore41.applyOptimisticLike('LK_41', true, 11, 4500, '11');
+  likeFetchImpl41 = () => mkSyncThenable({
+    ok: true,
+    status: 200,
+    url: 'https://www.threads.com/login?next=%2F',
+    text: () => mkSyncThenable('')
+  });
+  let res41d = null;
+  lkTco41.FeedAdapter.toggleLike('LK_41', true).then((r) => { res41d = r; });
+  assert(
+    res41d?.ok === false &&
+    res41d?.reason === 'session_expired' &&
+    lkStore41.getPost('LK_41')?.viewerState?.isLiked === false &&
+    lkStore41.getPost('LK_41')?.metrics?.likes === 10 &&
+    !lkStore41.collections.feedsByKey.liked.includes('LK_41'),
+    `41d /login redirect must return session_expired and roll back liked state/list, got ${JSON.stringify(res41d)}`
+  );
+
+  lkStore41.applyOptimisticLike('LK_41', true, 11, 4500, '11');
+  likeFetchImpl41 = () => mkSyncThenable({
+    ok: false,
+    status: 500,
+    url: 'https://www.threads.com/api/graphql',
+    text: () => mkSyncThenable('Internal error')
+  });
+  let res41e = null;
+  lkTco41.FeedAdapter.toggleLike('LK_41', true).then((r) => { res41e = r; });
+  assert(
+    res41e?.ok === false &&
+    res41e?.reason === 'graphql_error' &&
+    lkStore41.getPost('LK_41')?.viewerState?.isLiked === false &&
+    !lkStore41.collections.feedsByKey.liked.includes('LK_41') &&
+    !domClicked41,
+    `41e HTTP 500 must return graphql_error, roll back, and never fall back to DOM click, got ${JSON.stringify(res41e)}`
+  );
+
   return casesRun;
 }
 
