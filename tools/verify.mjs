@@ -4633,6 +4633,128 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     tco.DmView.resetReadingCache();
   }
 
+  // 40. Modern Inbox single-line row alignment, attachment placement, preview deduplication & rail height
+  casesRun++;
+  const dedup40 = tco.FeedView.computeModernListPreview;
+  assert(typeof dedup40 === 'function', '40a computeModernListPreview must be exported on TCO.FeedView');
+  assert(dedup40('湯圓', '湯圓') === '', '40a identical short single-line text must return empty preview');
+  assert(dedup40('HAKONE', 'HAKONE') === '', '40a identical English text must return empty preview');
+  assert(dedup40('暖笠笠🤩', '  暖笠笠🤩  ') === '', '40a whitespace-normalized identical text must return empty preview');
+  assert(dedup40('First line', 'First line   Second line') === 'Second line', '40a prefix overlap must strip subject prefix');
+  const longSubj40 = 'A'.repeat(72) + '…';
+  assert(dedup40(longSubj40, 'A'.repeat(72) + ' tail content') === 'tail content', '40a truncated subject prefix must be stripped cleanly');
+  assert(dedup40('Title', 'Body content here') === 'Body content here', '40a distinct multi-line preview must be preserved');
+  assert(dedup40('— Leading', '— Leading rest') === 'rest', '40a leading em-dash must be stripped cleanly');
+  assert(dedup40('Leading', '— Another line') === 'Another line', '40a standalone leading em-dash must be stripped');
+  assert(dedup40('Shared 2 image attachment(s)', '(This message contains media attachments)') === '', '40a EN pure-media duplicate placeholder must return empty');
+  assert(dedup40('傳送了 3 張圖片附件', '（此郵件包含多媒體附件）') === '', '40a zh-Hant pure-media duplicate placeholder must return empty');
+  assert(dedup40('傳送了 1 段影片附件', '（此郵件包含多媒體附件）') === '', '40a zh-Hant pure-video duplicate placeholder must return empty');
+  assert(dedup40('Shared 1 image attachment(s)', '@alice: quoted reply text') === '@alice: quoted reply text', '40a pure-media subject with quoted preview must preserve quote');
+  assert(dedup40('Shared 1 image attachment(s)', 'FW: bob: shared text') === 'FW: bob: shared text', '40a pure-media subject with FW preview must preserve preview');
+
+  const rowBlocks40 = [];
+  const origPatch40 = tco.Dom.patchKeyedChildren;
+  tco.Dom.patchKeyedChildren = (_el, blocks) => {
+    rowBlocks40.length = 0;
+    for (const b of blocks) rowBlocks40.push(b);
+  };
+  try {
+    const mkScroll40 = () => ({ scrollTop: 0, clientHeight: 400, scrollHeight: 800, isConnected: true, innerHTML: '' });
+    const now40 = Date.now();
+    const pShort40 = tco.Schema.createPostRecord({ id: 'MI_S40', pk: '400001', username: 'short_u', text: '湯圓', timestamp: now40 });
+    const pMulti40 = tco.Schema.createPostRecord({
+      id: 'MI_M40',
+      pk: '400002',
+      username: 'multi_u',
+      text: 'Main Subject\nExtra body preview',
+      hasMedia: true,
+      media: [{ type: 'image', url: 'https://example.com/a.jpg' }],
+      timestamp: now40 - 1000
+    });
+    const pMedia40 = tco.Schema.createPostRecord({
+      id: 'MI_P40',
+      pk: '400003',
+      username: 'media_u',
+      text: '',
+      hasMedia: true,
+      media: [{ type: 'image', url: 'https://example.com/b.jpg' }],
+      timestamp: now40 - 2000
+    });
+
+    const mStore40 = new tco.Store({ ...tco.DEFAULT_CONFIG, theme: 'modern-inbox', uiLang: 'en' });
+    mStore40.folder = 'for_you';
+    mStore40.activeFeedKind = 'for_you';
+    const mBatch40 = tco.Schema.createStandardBatch('test-40', 'for_you');
+    for (const p of [pShort40, pMulti40, pMedia40]) mBatch40.entities.posts[p.id] = p;
+    mBatch40.collections.feedsByKey.for_you = [pShort40.id, pMulti40.id, pMedia40.id];
+    mStore40.ingestBatch(mBatch40, { commitFeed: true, append: false });
+    const mScroll40 = mkScroll40();
+    tco.FeedView.renderPostList({ store: mStore40, root: {} }, mScroll40, [pShort40, pMulti40, pMedia40], { feedKey: 'for_you' });
+
+    const shortHtml40 = rowBlocks40.find((b) => b.key === 'p:MI_S40')?.html || '';
+    const multiHtml40 = rowBlocks40.find((b) => b.key === 'p:MI_M40')?.html || '';
+    const mediaHtml40 = rowBlocks40.find((b) => b.key === 'p:MI_P40')?.html || '';
+    const idxOrder40 = [
+      'tco-row-star',
+      'tco-row-sender',
+      'tco-row-content',
+      'tco-row-subject',
+      'tco-row-preview',
+      'tco-row-right',
+      'tco-row-meta',
+      'tco-row-att',
+      'tco-row-time'
+    ].map((cls) => multiHtml40.indexOf(cls));
+    assert(
+      idxOrder40.every((i) => i >= 0) && idxOrder40.every((v, i) => i === 0 || v > idxOrder40[i - 1]),
+      `40b modern-inbox row DOM order must be star < sender < content < subject < preview < right < meta < att < time, got ${JSON.stringify(idxOrder40)}`
+    );
+    const topMatch40 = multiHtml40.match(/<div class="tco-row-top">([\s\S]*?)<\/div>/);
+    assert(
+      topMatch40 && !topMatch40[1].includes('tco-row-badges') && !topMatch40[1].includes('tco-row-att') && !topMatch40[1].includes('<svg'),
+      '40b modern-inbox .tco-row-top must contain only sender with no clip icon or badges before subject'
+    );
+    assert(shortHtml40.includes('class="tco-row-preview is-empty"></span>'), '40b short duplicate row must mark preview .is-empty');
+    assert(mediaHtml40.includes('class="tco-row-preview is-empty"></span>'), '40b pure-media row must mark generic placeholder preview .is-empty');
+    assert(
+      multiHtml40.includes('class="tco-row-preview">Extra body preview</span>') && !multiHtml40.includes('tco-row-preview is-empty'),
+      '40b multi-line row must keep non-empty preview without .is-empty'
+    );
+
+    const cStore40 = new tco.Store({ ...tco.DEFAULT_CONFIG, theme: 'classic-mail', uiLang: 'en' });
+    cStore40.folder = 'for_you';
+    cStore40.activeFeedKind = 'for_you';
+    const cBatch40 = tco.Schema.createStandardBatch('test-40c', 'for_you');
+    cBatch40.entities.posts[pShort40.id] = pShort40;
+    cBatch40.collections.feedsByKey.for_you = [pShort40.id];
+    cStore40.ingestBatch(cBatch40, { commitFeed: true, append: false });
+    const cScroll40 = mkScroll40();
+    tco.FeedView.renderPostList({ store: cStore40, root: {} }, cScroll40, [pShort40], { feedKey: 'for_you' });
+    const cShortHtml40 = rowBlocks40.find((b) => b.key === 'p:MI_S40')?.html || '';
+    assert(
+      cShortHtml40.includes('tco-row-mid') &&
+      cShortHtml40.includes('tco-row-badges') &&
+      cShortHtml40.includes('<div class="tco-row-preview">湯圓</div>') &&
+      !cShortHtml40.includes('tco-row-star') &&
+      !cShortHtml40.includes('tco-row-content') &&
+      !cShortHtml40.includes('tco-row-meta'),
+      '40c classic-mail row markup and preview must remain unchanged'
+    );
+  } finally {
+    tco.Dom.patchKeyedChildren = origPatch40;
+  }
+
+  const css40 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
+  assert(
+    css40.includes('#tco-app-root[data-theme="modern-inbox"][data-modern-pane="list"] .tco-row-content') &&
+    css40.includes('#tco-app-root[data-theme="modern-inbox"][data-modern-pane="list"] .tco-row-preview.is-empty') &&
+    css40.includes('#tco-app-root[data-theme="modern-inbox"][data-modern-pane="list"] .tco-row-right') &&
+    css40.includes('#tco-app-root[data-theme="modern-inbox"][data-modern-pane="list"] .tco-row:hover .tco-row-meta') &&
+    /#tco-app-root\[data-theme="modern-inbox"\]\s*\.tco-rail\s*\{[^}]*overflow-y:\s*auto/s.test(css40) &&
+    css40.includes('@media (max-height: 680px)'),
+    '40d styles.css must scope single-line alignment rules and allow short-viewport rail scroll'
+  );
+
   return casesRun;
 }
 

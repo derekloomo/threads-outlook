@@ -71,6 +71,29 @@
     return out;
   }
 
+  function computeModernListPreview(subject, preview) {
+    const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+    const normSubj = norm(subject);
+    const subjCmp = normSubj.replace(/^—\s*/, '').trim();
+    let normPrev = norm(preview).replace(/^—\s*/, '').trim();
+    if (!normPrev || normPrev === normSubj || normPrev === subjCmp) return '';
+    if (subjCmp && normPrev.startsWith(subjCmp)) {
+      const rest = normPrev.slice(subjCmp.length).trim().replace(/^—\s*/, '').trim();
+      return rest || '';
+    }
+    if (subjCmp.endsWith('…')) {
+      const subjBase = subjCmp.slice(0, -1).trim();
+      if (subjBase.length >= 10 && normPrev.startsWith(subjBase)) {
+        const rest = normPrev.slice(subjBase.length).trim().replace(/^—\s*/, '').trim();
+        return rest || '';
+      }
+    }
+    const isMediaSubj = /^(Shared \d+ (image|video) attachment\(s\)|傳送了 \d+ (張圖片|段影片)附件)$/i.test(normSubj);
+    const isGenericMediaPrev = /^(\(This message contains media attachments\)|（此郵件包含多媒體附件）)$/i.test(normPrev);
+    if (isMediaSubj && isGenericMediaPrev) return '';
+    return normPrev;
+  }
+
   function patchRowInPlace(ctx, postId) {
     if (!ctx?.root || !postId) return false;
     const store = ctx.store;
@@ -113,11 +136,23 @@
       readQbtn.title = unread ? trRd.markRead : trRd.markUnread;
     }
 
+    const isModern = store.config?.theme === 'modern-inbox';
+    const subj = TCO.deriveSubject(p, store.config);
+    const rawPrev = TCO.derivePreview(p, store.lang());
+    const modernPrev = isModern ? computeModernListPreview(subj, rawPrev) : rawPrev;
+
     const badgesEl = row.querySelector('.tco-row-badges');
     if (badgesEl) {
       badgesEl.innerHTML =
         `${unread ? '' : `<button type="button" class="tco-row-unread-btn" data-act="toggle-unread-row" data-id="${esc(p.id)}" title="${esc(store.t().reading.markUnread)}">${TCO.Icons.get('railMail')}</button>`}` +
         `${p.hasMedia ? TCO.Icons.get('clip') : ''}${flagged ? TCO.Icons.get('flagOn') : ''}`;
+    }
+    const metaEl = row.querySelector('.tco-row-meta');
+    if (metaEl) {
+      const ts = TCO.formatTimestamp(p.timestamp, store.lang(), p.rawTime);
+      metaEl.innerHTML =
+        `${p.hasMedia ? `<span class="tco-row-att" aria-hidden="true">${TCO.Icons.get('clip')}</span>` : ''}` +
+        `<span class="tco-row-time">${esc(ts.short)}</span>`;
     }
     const senderEl = row.querySelector('.tco-row-sender');
     if (senderEl) {
@@ -125,11 +160,17 @@
     }
     const subjEl = row.querySelector('.tco-row-subject');
     if (subjEl) {
-      subjEl.innerHTML = highlightSearchText(TCO.deriveSubject(p, store.config), store.searchQuery);
+      subjEl.innerHTML = highlightSearchText(subj, store.searchQuery);
     }
     const prevEl = row.querySelector('.tco-row-preview');
     if (prevEl) {
-      prevEl.innerHTML = highlightSearchText(TCO.derivePreview(p, store.lang()), store.searchQuery);
+      if (isModern) {
+        prevEl.classList.toggle('is-empty', !modernPrev);
+        prevEl.innerHTML = modernPrev ? highlightSearchText(modernPrev, store.searchQuery) : '';
+      } else {
+        prevEl.classList.remove('is-empty');
+        prevEl.innerHTML = highlightSearchText(rawPrev, store.searchQuery);
+      }
     }
     row.__tcoHtml = null;
     return true;
@@ -1156,19 +1197,51 @@
       });
     }
 
+    const isModern = store.config?.theme === 'modern-inbox';
     const pushPostRow = (p) => {
       const unread = !store.readIds.has(p.id);
       const flagged = store.flaggedIds.has(p.id);
       const subj = TCO.deriveSubject(p, store.config);
-      const prev = TCO.derivePreview(p, store.lang());
+      const rawPrev = TCO.derivePreview(p, store.lang());
       const ts = TCO.formatTimestamp(p.timestamp, store.lang(), p.rawTime);
       const q = store.searchQuery;
+
+      if (isModern) {
+        const modernPrev = computeModernListPreview(subj, rawPrev);
+        blocks.push({
+          key: `p:${p.id}`,
+          html: `
+          <div class="tco-row ${unread ? 'unread' : ''} ${p.id === selId ? 'selected' : ''}" data-act="select-mail" data-id="${esc(p.id)}" data-post-id="${esc(p.id)}">
+            <button type="button" class="tco-modern-only tco-row-star ${flagged ? 'is-starred' : ''}" data-act="flag-row" data-id="${esc(p.id)}" title="${esc(store.t().reading.toggleStar)}">${flagged ? '★' : '☆'}</button>
+            <div class="tco-row-main">
+              <div class="tco-row-top">
+                <span class="tco-row-sender">${highlightSearchText(p.author.username, q)}</span>
+              </div>
+              <div class="tco-row-content">
+                <span class="tco-row-subject">${highlightSearchText(subj, q)}</span>
+                <span class="tco-row-preview${modernPrev ? '' : ' is-empty'}">${modernPrev ? highlightSearchText(modernPrev, q) : ''}</span>
+              </div>
+              <div class="tco-row-right">
+                <div class="tco-row-meta">
+                  ${p.hasMedia ? `<span class="tco-row-att" aria-hidden="true">${TCO.Icons.get('clip')}</span>` : ''}
+                  <span class="tco-row-time">${esc(ts.short)}</span>
+                </div>
+                <div class="tco-modern-only tco-row-quick-actions">
+                  <button type="button" class="tco-row-qbtn" data-act="toggle-read-row" data-id="${esc(p.id)}" title="${esc(unread ? store.t().reading.markRead : store.t().reading.markUnread)}">${TCO.Icons.get('railMail')}</button>
+                  <button type="button" class="tco-row-qbtn" data-act="delete-row" data-id="${esc(p.id)}" title="${esc(store.t().ribbon.delete)}">${TCO.Icons.get('delBig')}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `
+        });
+        return;
+      }
 
       blocks.push({
         key: `p:${p.id}`,
         html: `
           <div class="tco-row ${unread ? 'unread' : ''} ${p.id === selId ? 'selected' : ''}" data-act="select-mail" data-id="${esc(p.id)}" data-post-id="${esc(p.id)}">
-            <button type="button" class="tco-modern-only tco-row-star ${flagged ? 'is-starred' : ''}" data-act="flag-row" data-id="${esc(p.id)}" title="${esc(store.t().reading.toggleStar)}">${flagged ? '★' : '☆'}</button>
             <div class="tco-row-main">
               <div class="tco-row-top">
                 <span class="tco-row-sender">${highlightSearchText(p.author.username, q)}</span>
@@ -1181,11 +1254,7 @@
                 <span class="tco-row-subject">${highlightSearchText(subj, q)}</span>
                 <span class="tco-row-time">${esc(ts.short)}</span>
               </div>
-              <div class="tco-row-preview">${highlightSearchText(prev, q)}</div>
-              <div class="tco-modern-only tco-row-quick-actions">
-                <button type="button" class="tco-row-qbtn" data-act="toggle-read-row" data-id="${esc(p.id)}" title="${esc(unread ? store.t().reading.markRead : store.t().reading.markUnread)}">${TCO.Icons.get('railMail')}</button>
-                <button type="button" class="tco-row-qbtn" data-act="delete-row" data-id="${esc(p.id)}" title="${esc(store.t().ribbon.delete)}">${TCO.Icons.get('delBig')}</button>
-              </div>
+              <div class="tco-row-preview">${highlightSearchText(rawPrev, q)}</div>
             </div>
           </div>
         `
@@ -2835,6 +2904,7 @@
     saveFolderScroll,
     getFolderScrollTop,
     highlightSearchText,
+    computeModernListPreview,
     submitCompose,
     clearComposeFiles,
     removeComposeFile,
