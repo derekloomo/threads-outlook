@@ -127,6 +127,8 @@
       this.readIds = new Set(loadPersistedReadIds());
       this.readPostIds = this.readIds;
       this.unlockedMediaKeys = new Set();
+      this.unlikedPostIds = new Set();
+      this.unsavedPostIds = new Set();
 
       this.entities = {
         users: Object.create(null),
@@ -703,12 +705,25 @@
           prev.viewerState?.isSaved === true &&
           !merged.viewerState?.isSaved &&
           !this.pending.saves[id] &&
+          !this.unsavedPostIds.has(id) &&
           Array.isArray(this.collections.feedsByKey.saved) &&
           this.collections.feedsByKey.saved.includes(id)
         ) {
           merged = {
             ...merged,
             viewerState: { ...merged.viewerState, isSaved: true }
+          };
+        }
+        if (this.unlikedPostIds.has(id) && !this.pending.likes[id]) {
+          merged = {
+            ...merged,
+            viewerState: { ...merged.viewerState, isLiked: false }
+          };
+        }
+        if (this.unsavedPostIds.has(id) && !this.pending.saves[id]) {
+          merged = {
+            ...merged,
+            viewerState: { ...merged.viewerState, isSaved: false }
           };
         }
         merged = this.applyPendingSaveToPost(this.applyPendingRepostToPost(this.applyPendingLikeToPost(merged)));
@@ -1266,6 +1281,8 @@
       for (const rawId of orderedIds || []) {
         const id = rawId ? String(rawId) : '';
         if (!id || seenIncoming.has(id) || this.knownReplyIds.has(id)) continue;
+        if (normKey === 'liked' && this.unlikedPostIds.has(id)) continue;
+        if (normKey === 'saved' && this.unsavedPostIds.has(id)) continue;
         seenIncoming.add(id);
         cleanIds.push(id);
       }
@@ -1536,13 +1553,29 @@
       }
     }
 
+    _matchesPostKey(candidateId, targetId, targetPk = '') {
+      const cid = String(candidateId || '');
+      const tid = String(targetId || '');
+      if (!cid || !tid) return false;
+      if (cid === tid) return true;
+      const normPk = (val) => String(val || '').split('_')[0].trim();
+      const tPk = normPk(targetPk);
+      if (tPk && normPk(cid) === tPk) return true;
+      const cEnt = this.entities.posts[cid] || this.postsById.get(cid);
+      const cPk = normPk(cEnt?.pk);
+      if (cPk && (cPk === tPk || cPk === normPk(tid))) return true;
+      return false;
+    }
+
     _syncLikedFeedMembership(postId, shouldInclude, insertIndex = 0) {
       const id = String(postId || '');
       if (!id) return;
       if (!Array.isArray(this.collections.feedsByKey.liked)) {
         this.collections.feedsByKey.liked = [];
       }
-      const next = this.collections.feedsByKey.liked.filter((itemId) => itemId !== id);
+      const target = this.entities.posts[id] || this.postsById.get(id) || this.findPostById(id);
+      const targetPk = target?.pk || '';
+      const next = this.collections.feedsByKey.liked.filter((itemId) => !this._matchesPostKey(itemId, id, targetPk));
       if (shouldInclude) {
         const idx = Math.max(0, Math.min(Number(insertIndex) || 0, next.length));
         next.splice(idx, 0, id);
@@ -1562,14 +1595,17 @@
       const target = this.getPost(id) || this.findPostById(id);
       const existingPending = this.pending.likes[id];
       const likedList = Array.isArray(this.collections.feedsByKey.liked) ? this.collections.feedsByKey.liked : [];
-      const curIdx = likedList.indexOf(id);
+      const curIdx = likedList.findIndex((itemId) => this._matchesPostKey(itemId, id, target?.pk));
       const prevLiked = existingPending ? existingPending.prevLiked : Boolean(target?.viewerState?.isLiked);
       const prevLikes = existingPending ? existingPending.prevLikes : Number(target?.metrics?.likes || 0);
       const prevLikesLabel = existingPending ? existingPending.prevLikesLabel : String(target?.metrics?.likesLabel || '');
       const prevInLikedFeed = existingPending ? existingPending.prevInLikedFeed : curIdx !== -1;
       const prevLikedIndex = existingPending ? existingPending.prevLikedIndex : curIdx;
+      const prevWasUnliked = existingPending ? existingPending.prevWasUnliked : this.unlikedPostIds.has(id);
       const nextLiked = Boolean(liked);
-      const nextLikes = Math.max(0, Number(likes) || 0);
+      const nextLikes = likes !== undefined && likes !== null
+        ? Math.max(0, Number(likes) || 0)
+        : Math.max(0, prevLikes + (nextLiked ? 1 : -1));
       let nextLabel = likesLabel !== null && likesLabel !== undefined ? String(likesLabel) : '';
       if (likesLabel === null || likesLabel === undefined) {
         const prevLabel = String(target?.metrics?.likesLabel || '').trim();
@@ -1586,11 +1622,18 @@
         prevLikesLabel,
         prevInLikedFeed,
         prevLikedIndex,
+        prevWasUnliked,
         liked: nextLiked,
         likes: nextLikes,
         likesLabel: nextLabel,
         expiresAt: Date.now() + ttlMs
       };
+
+      if (nextLiked) {
+        this.unlikedPostIds.delete(id);
+      } else {
+        this.unlikedPostIds.add(id);
+      }
 
       this._patchPostEverywhere(id, (p) => this.applyPendingLikeToPost(p));
       this._syncLikedFeedMembership(id, nextLiked, 0);
@@ -1598,14 +1641,20 @@
       return this.getPost(id) || this.findPostById(id);
     }
 
-    reconcileLikeMutation(postId, { ok, liked, likes, likesLabel } = {}) {
+    reconcileLikeMutation(postId, { ok, liked, isLiked, likes, likesLabel } = {}) {
       if (!postId) return { rolledBack: false };
       const id = String(postId);
       const lock = this.pending.likes[id];
       delete this.pending.likes[id];
+      const resolvedLiked = isLiked !== undefined ? isLiked : liked;
 
       if (!ok) {
         if (!lock) return { rolledBack: false };
+        if (lock.prevWasUnliked) {
+          this.unlikedPostIds.add(id);
+        } else {
+          this.unlikedPostIds.delete(id);
+        }
         this._patchPostEverywhere(id, (p) => ({
           ...p,
           viewerState: { ...p.viewerState, isLiked: lock.prevLiked },
@@ -1616,9 +1665,9 @@
         return { rolledBack: true };
       }
 
-      if (liked !== undefined || likes !== undefined || likesLabel !== undefined) {
+      if (resolvedLiked !== undefined || likes !== undefined || likesLabel !== undefined) {
         this._patchPostEverywhere(id, (p) => {
-          const nextLiked = liked !== undefined ? Boolean(liked) : Boolean(p.viewerState?.isLiked);
+          const nextLiked = resolvedLiked !== undefined ? Boolean(resolvedLiked) : Boolean(p.viewerState?.isLiked);
           const nextLikes = likes !== undefined ? Math.max(0, Number(likes) || 0) : Number(p.metrics?.likes || 0);
           const nextLbl = likesLabel !== undefined ? String(likesLabel) : String(p.metrics?.likesLabel || '');
           return {
@@ -1627,9 +1676,17 @@
             metrics: { ...p.metrics, likes: nextLikes, likesLabel: nextLbl }
           };
         });
-        if (liked !== undefined) {
-          this._syncLikedFeedMembership(id, Boolean(liked), 0);
-        }
+      }
+      const curEnt = this.entities.posts[id] || this.postsById.get(id);
+      const finalLiked = resolvedLiked !== undefined
+        ? Boolean(resolvedLiked)
+        : (lock ? Boolean(lock.liked) : curEnt?.viewerState?.isLiked);
+      if (finalLiked === false) {
+        this.unlikedPostIds.add(id);
+        this._syncLikedFeedMembership(id, false);
+      } else if (resolvedLiked === true) {
+        this.unlikedPostIds.delete(id);
+        this._syncLikedFeedMembership(id, true, 0);
       }
       this.notifySlices(['feed', 'reading', 'chrome']);
       return { rolledBack: false };
@@ -1709,7 +1766,9 @@
       if (!Array.isArray(this.collections.feedsByKey.saved)) {
         this.collections.feedsByKey.saved = [];
       }
-      const next = this.collections.feedsByKey.saved.filter((itemId) => itemId !== id);
+      const target = this.entities.posts[id] || this.postsById.get(id) || this.findPostById(id);
+      const targetPk = target?.pk || '';
+      const next = this.collections.feedsByKey.saved.filter((itemId) => !this._matchesPostKey(itemId, id, targetPk));
       if (shouldInclude) {
         const idx = Math.max(0, Math.min(Number(insertIndex) || 0, next.length));
         next.splice(idx, 0, id);
@@ -1729,19 +1788,27 @@
       const target = this.getPost(id) || this.findPostById(id);
       const existingPending = this.pending.saves[id];
       const savedList = Array.isArray(this.collections.feedsByKey.saved) ? this.collections.feedsByKey.saved : [];
-      const curIdx = savedList.indexOf(id);
+      const curIdx = savedList.findIndex((itemId) => this._matchesPostKey(itemId, id, target?.pk));
       const prevSaved = existingPending ? existingPending.prevSaved : Boolean(target?.viewerState?.isSaved);
       const prevInSavedFeed = existingPending ? existingPending.prevInSavedFeed : curIdx !== -1;
       const prevSavedIndex = existingPending ? existingPending.prevSavedIndex : curIdx;
+      const prevWasUnsaved = existingPending ? existingPending.prevWasUnsaved : this.unsavedPostIds.has(id);
       const nextSaved = Boolean(isSaved);
 
       this.pending.saves[id] = {
         prevSaved,
         prevInSavedFeed,
         prevSavedIndex,
+        prevWasUnsaved,
         isSaved: nextSaved,
         expiresAt: Date.now() + ttlMs
       };
+
+      if (nextSaved) {
+        this.unsavedPostIds.delete(id);
+      } else {
+        this.unsavedPostIds.add(id);
+      }
 
       this._patchPostEverywhere(id, (p) => this.applyPendingSaveToPost(p));
       this._syncSavedFeedMembership(id, nextSaved, 0);
@@ -1757,6 +1824,11 @@
 
       if (!ok) {
         if (!lock) return { rolledBack: false };
+        if (lock.prevWasUnsaved) {
+          this.unsavedPostIds.add(id);
+        } else {
+          this.unsavedPostIds.delete(id);
+        }
         this._patchPostEverywhere(id, (p) => ({
           ...p,
           viewerState: { ...p.viewerState, isSaved: lock.prevSaved }
@@ -1768,11 +1840,20 @@
 
       if (isSaved !== undefined) {
         const finalSaved = Boolean(isSaved);
+        if (finalSaved) {
+          this.unsavedPostIds.delete(id);
+        } else {
+          this.unsavedPostIds.add(id);
+        }
         this._patchPostEverywhere(id, (p) => ({
           ...p,
           viewerState: { ...p.viewerState, isSaved: finalSaved }
         }));
         this._syncSavedFeedMembership(id, finalSaved, 0);
+        this.notifySlices(['feed', 'reading', 'chrome']);
+      } else if (lock && lock.isSaved === false) {
+        this.unsavedPostIds.add(id);
+        this._syncSavedFeedMembership(id, false);
         this.notifySlices(['feed', 'reading', 'chrome']);
       }
       return { rolledBack: false };
@@ -2106,9 +2187,19 @@
         ? this.collections.feedsByKey[normKey]
         : [];
       return ids
-        .filter((id) => !this.knownReplyIds.has(id))
+        .filter((id) => {
+          if (this.knownReplyIds.has(id)) return false;
+          if (normKey === 'liked' && this.unlikedPostIds.has(id)) return false;
+          if (normKey === 'saved' && this.unsavedPostIds.has(id)) return false;
+          return true;
+        })
         .map((id) => this.getPost(id))
-        .filter(Boolean);
+        .filter((p) => {
+          if (!p) return false;
+          if (normKey === 'liked' && p.viewerState?.isLiked === false) return false;
+          if (normKey === 'saved' && p.viewerState?.isSaved === false) return false;
+          return true;
+        });
     }
 
     getReplies(parentId) {
@@ -2178,7 +2269,19 @@
         (rawFolder === 'home' || rawFolder === 'foryou' || CANONICAL_FEED_KEYS.has(rawFolder))
       ) {
         const bucket = Array.isArray(this.collections.feedsByKey[normKey]) ? this.collections.feedsByKey[normKey] : [];
-        return bucket.filter((id) => !this.knownReplyIds.has(id) && Boolean(this.entities.posts[id] || this.postsById.has(id)));
+        return bucket.filter((id) => {
+          if (this.knownReplyIds.has(id)) return false;
+          if (!this.entities.posts[id] && !this.postsById.has(id)) return false;
+          if (normKey === 'liked') {
+            if (this.unlikedPostIds.has(id)) return false;
+            if (this.getPost(id)?.viewerState?.isLiked === false) return false;
+          }
+          if (normKey === 'saved') {
+            if (this.unsavedPostIds.has(id)) return false;
+            if (this.getPost(id)?.viewerState?.isSaved === false) return false;
+          }
+          return true;
+        });
       }
       const seen = new Set();
       const combined = [];

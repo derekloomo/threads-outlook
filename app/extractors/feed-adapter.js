@@ -1710,7 +1710,8 @@
         if (keys.length === 1) targetId = keys[0];
       }
       if (targetId) {
-        const recRes = TCO.Store?.reconcileLikeMutation?.(targetId, { ok });
+        const isUnlike = /UnlikeMutation/i.test(fname);
+        const recRes = TCO.Store?.reconcileLikeMutation?.(targetId, { ok, isLiked: ok ? !isUnlike : undefined });
         if (recRes?.rolledBack) {
           const view = TCO.Runtime?.getView?.();
           view?.toast?.(view.store?.t?.()?.toasts?.likeFail || 'Like failed');
@@ -2040,7 +2041,7 @@
               }
             }
             if (!hasErrors) {
-              TCO.Store?.reconcileLikeMutation?.(postId, { ok: true });
+              TCO.Store?.reconcileLikeMutation?.(postId, { ok: true, isLiked: likeFlag });
               return { ok: true, via: 'graphql' };
             }
             TCO.Store?.reconcileLikeMutation?.(postId, { ok: false });

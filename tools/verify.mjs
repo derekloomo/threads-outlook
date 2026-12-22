@@ -4976,6 +4976,135 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     `41e HTTP 500 must return graphql_error, roll back, and never fall back to DOM click, got ${JSON.stringify(res41e)}`
   );
 
+  // 42. Unlike removes post from Liked list immediately, blocks stale cache resurrection (Liked & Saved), and supports re-like/rollback
+  casesRun++;
+  const lkBatch42 = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      xdt_text_app_viewer: {
+        liked_media: {
+          edges: [
+            { node: { code: 'LK_IMP_42', pk: '420001', taken_at: 1730001001, user: { username: 'alice42' }, caption: { text: 'Implicit liked post' } } },
+            { node: { code: 'LK_EXP_F_42', pk: '420002', taken_at: 1730001002, user: { username: 'bob42' }, caption: { text: 'Explicit unliked post' }, has_liked: false } }
+          ]
+        }
+      }
+    }
+  }, null, { feedKey: 'liked', source: 'relay' });
+  assert(
+    lkBatch42.entities.posts.LK_IMP_42?.viewerState?.isLiked === true &&
+    lkBatch42.entities.posts.LK_EXP_F_42?.viewerState?.isLiked === false,
+    '42a /liked feed should auto-mark posts without explicit has_liked:false as isLiked:true'
+  );
+
+  // 42b: Unlike via actions.like removes row immediately, updates badge & keeps reading post visible
+  const lkStore42 = new tco.Store({ ...tco.DEFAULT_CONFIG });
+  lkStore42.ingestBatch(lkBatch42, { commitFeed: true, append: false });
+  lkStore42.folder = 'liked';
+  lkStore42.setActiveFeedKey('liked', { silent: true });
+  lkStore42.selectedId = 'LK_IMP_42';
+  const renderedParts42 = [];
+  const origToggleLike42 = tco.Extractor.toggleLike;
+  tco.Extractor.toggleLike = () => mkSyncThenable({ ok: true, via: 'graphql' });
+  try {
+    const lkCtx42 = {
+      store: lkStore42,
+      root: { querySelector: () => null },
+      toast() {},
+      render(parts) { renderedParts42.push(Array.isArray(parts) ? parts.slice() : parts); }
+    };
+    assert(
+      lkStore42.getFeedPosts('liked').some((p) => p.id === 'LK_IMP_42'),
+      '42b setup: LK_IMP_42 must be in liked feed'
+    );
+    tco.FeedView.module.actions.like(lkCtx42, { dataset: { id: 'LK_IMP_42' } });
+    assert(
+      !lkStore42.getFeedPosts('liked').some((p) => p.id === 'LK_IMP_42') &&
+      !lkStore42.getFolderFeedIds('liked').includes('LK_IMP_42') &&
+      !tco.Nav.getVisiblePosts(lkStore42, 'liked').some((p) => p.id === 'LK_IMP_42') &&
+      lkStore42.unlikedPostIds.has('LK_IMP_42') &&
+      lkStore42.getPost('LK_IMP_42')?.viewerState?.isLiked === false &&
+      renderedParts42.some((p) => Array.isArray(p) && p.includes('folders') && p.includes('list') && p.includes('reading') && p.includes('status')),
+      '42b actions.like unlike must immediately drop post from liked getters, trigger folders/list/reading/status render, and keep post readable with isLiked:false'
+    );
+    const likedFolder42 = tco.Nav.getFolder('liked');
+    assert(
+      !likedFolder42.getBadge(lkStore42),
+      `42b Liked badge must clear after unliking last post, got ${JSON.stringify(likedFolder42.getBadge(lkStore42))}`
+    );
+
+    // 42c: Re-ingesting stale /liked batch must NOT resurrect LK_IMP_42
+    lkStore42.reconcileLikeMutation('LK_IMP_42', { ok: true, isLiked: false });
+    const staleLiked42 = tco.RelayParser.normalizeRelayPayload({
+      data: {
+        xdt_text_app_viewer: {
+          liked_media: {
+            edges: [
+              { node: { code: 'LK_IMP_42', pk: '420001', taken_at: 1730001001, user: { username: 'alice42' }, caption: { text: 'Implicit liked post' }, has_liked: true } }
+            ]
+          }
+        }
+      }
+    }, null, { feedKey: 'liked', source: 'relay' });
+    lkStore42.ingestBatch(staleLiked42, { commitFeed: true, append: false });
+    assert(
+      !lkStore42.collections.feedsByKey.liked.includes('LK_IMP_42') &&
+      !lkStore42.getFeedPosts('liked').some((p) => p.id === 'LK_IMP_42') &&
+      lkStore42.getPost('LK_IMP_42')?.viewerState?.isLiked === false,
+      '42c stale /liked batch must not resurrect unliked post or flip isLiked back to true'
+    );
+
+    // 42d: Re-liking clears unlikedPostIds and prepends back to liked list
+    lkStore42.applyOptimisticLike('LK_IMP_42', true);
+    assert(
+      !lkStore42.unlikedPostIds.has('LK_IMP_42') &&
+      lkStore42.collections.feedsByKey.liked[0] === 'LK_IMP_42' &&
+      lkStore42.getFeedPosts('liked').some((p) => p.id === 'LK_IMP_42'),
+      '42d re-liking must clear unlikedPostIds and prepend back to liked feed'
+    );
+    lkStore42.reconcileLikeMutation('LK_IMP_42', { ok: true, isLiked: true });
+
+    // 42e: Failed unlike rollback clears unlikedPostIds and restores post in liked list
+    lkStore42.applyOptimisticLike('LK_IMP_42', false);
+    assert(lkStore42.unlikedPostIds.has('LK_IMP_42') && !lkStore42.getFeedPosts('liked').some((p) => p.id === 'LK_IMP_42'), '42e setup unliked');
+    const rb42e = lkStore42.reconcileLikeMutation('LK_IMP_42', { ok: false });
+    assert(
+      rb42e?.rolledBack === true &&
+      !lkStore42.unlikedPostIds.has('LK_IMP_42') &&
+      lkStore42.getPost('LK_IMP_42')?.viewerState?.isLiked === true &&
+      lkStore42.getFeedPosts('liked').some((p) => p.id === 'LK_IMP_42'),
+      '42e failed unlike rollback must restore unlikedPostIds, isLiked:true, and liked list membership'
+    );
+  } finally {
+    tco.Extractor.toggleLike = origToggleLike42;
+  }
+
+  // 42f: Symmetric saved anti-resurrection guard (unsavedPostIds)
+  const svStore42 = new tco.Store({ ...tco.DEFAULT_CONFIG });
+  const svBatch42 = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      saved_posts: [
+        { code: 'SV_42', pk: '420099', taken_at: 1730001099, user: { username: 'carol42' }, caption: { text: 'Saved item 42' } }
+      ]
+    }
+  }, null, { feedKey: 'saved', source: 'relay' });
+  svStore42.ingestBatch(svBatch42, { commitFeed: true, append: false });
+  svStore42.applyOptimisticSave('SV_42', false);
+  svStore42.reconcileSaveMutation('SV_42', { ok: true, isSaved: false });
+  svStore42.ingestBatch(svBatch42, { commitFeed: true, append: false });
+  assert(
+    svStore42.unsavedPostIds.has('SV_42') &&
+    !svStore42.collections.feedsByKey.saved.includes('SV_42') &&
+    !svStore42.getFeedPosts('saved').some((p) => p.id === 'SV_42') &&
+    svStore42.getPost('SV_42')?.viewerState?.isSaved === false,
+    '42f stale /saved batch must not resurrect unsaved post or flip isSaved back to true'
+  );
+  svStore42.applyOptimisticSave('SV_42', true);
+  assert(
+    !svStore42.unsavedPostIds.has('SV_42') &&
+    svStore42.getFeedPosts('saved').some((p) => p.id === 'SV_42'),
+    '42f re-saving must clear unsavedPostIds and restore saved list membership'
+  );
+
   return casesRun;
 }
 

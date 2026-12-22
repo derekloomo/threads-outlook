@@ -378,6 +378,7 @@
     const orderedFeedIds = [];
     const embeddedIds = new Set();
     const explicitUnsavedIds = new Set();
+    const explicitUnlikedIds = new Set();
     let containingChain = null;
     let replyPageInfo = null;
     let replyPageInfoPriority = 0;
@@ -502,6 +503,9 @@
         rawPost.is_saved === false
       )) {
         explicitUnsavedIds.add(rec.id);
+      }
+      if (rawPost && rawPost.has_liked === false) {
+        explicitUnlikedIds.add(rec.id);
       }
       batch.entities.posts[rec.id] = rec;
       return rec;
@@ -849,6 +853,17 @@
               batch.entities.posts[fid] = {
                 ...rec,
                 viewerState: { ...rec.viewerState, isSaved: true }
+              };
+            }
+          }
+        }
+        if (feedKey === 'liked') {
+          for (const fid of feedIds) {
+            const rec = batch.entities.posts[fid];
+            if (rec && !explicitUnlikedIds.has(fid) && !rec.viewerState?.isLiked) {
+              batch.entities.posts[fid] = {
+                ...rec,
+                viewerState: { ...rec.viewerState, isLiked: true }
               };
             }
           }

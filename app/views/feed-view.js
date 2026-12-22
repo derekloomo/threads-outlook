@@ -289,6 +289,23 @@
     return result;
   }
 
+  function preserveListAndReadingScroll(ctx, postId, fn) {
+    const prevList = ctx.root?.querySelector('#tco-list-scroll');
+    const savedListTop = prevList ? prevList.scrollTop : 0;
+    const result = preserveReadingScroll(ctx, postId, fn);
+    const restoreList = () => {
+      const curList = ctx.root?.querySelector('#tco-list-scroll') || prevList;
+      if (curList && curList.isConnected) {
+        curList.scrollTop = savedListTop;
+      }
+    };
+    restoreList();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(restoreList);
+    }
+    return result;
+  }
+
   function ensureMediaImageFallback(container) {
     if (!container || container.__tcoMediaFallbackBound || typeof container.addEventListener !== 'function') return;
     container.__tcoMediaFallbackBound = true;
@@ -2469,10 +2486,8 @@
         const nextLiked = !Boolean(target?.viewerState?.isLiked);
         const opt = computeOptimisticLikes(target, nextLiked);
         store.applyOptimisticLike(id, opt.liked, opt.likes, 4500, opt.likesLabel);
-        const likeParts = store.folder === 'liked' ? ['folders', 'list', 'reading', 'status'] : ['folders', 'reading'];
-        patchRowInPlace(ctx, id);
-        preserveReadingScroll(ctx, store.selectedId, () => {
-          renderParts(ctx, likeParts);
+        preserveListAndReadingScroll(ctx, store.selectedId, () => {
+          renderParts(ctx, ['folders', 'list', 'reading', 'status']);
         });
 
         Promise.resolve(
@@ -2486,18 +2501,16 @@
               setTimeout(() => TCO.Runtime?.resync?.(), 500);
             } else {
               store.reconcileLikeMutation?.(id, { ok: false });
-              patchRowInPlace(ctx, id);
-              preserveReadingScroll(ctx, store.selectedId, () => {
-                renderParts(ctx, likeParts);
+              preserveListAndReadingScroll(ctx, store.selectedId, () => {
+                renderParts(ctx, ['folders', 'list', 'reading', 'status']);
               });
               ctx.toast?.(res?.reason === 'session_expired' ? tr.toasts.sessionExpired : tr.toasts.likeFail);
             }
           })
           .catch(() => {
             store.reconcileLikeMutation?.(id, { ok: false });
-            patchRowInPlace(ctx, id);
-            preserveReadingScroll(ctx, store.selectedId, () => {
-              renderParts(ctx, likeParts);
+            preserveListAndReadingScroll(ctx, store.selectedId, () => {
+              renderParts(ctx, ['folders', 'list', 'reading', 'status']);
             });
             ctx.toast?.(tr.toasts.likeFail);
           });
