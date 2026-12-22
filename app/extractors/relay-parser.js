@@ -34,7 +34,7 @@
   const SAVED_COLLECTION_KEY_RE = /^(saved_posts|saved_media|saved_posts_connection|saved_media_connection|xdt_api__v1__feed__saved)$/i;
   const LIKED_COLLECTION_KEY_RE = /^(liked_posts|liked_media|liked_posts_connection|liked_media_connection|xdt_api__v1__feed__liked)$/i;
 
-  function hasPayloadCollectionMatch(payload, keyRe, tokenRe) {
+  function hasPayloadCollectionKey(payload, keyRe) {
     if (!payload || typeof payload !== 'object') return false;
     const stack = [payload];
     const visited = new WeakSet();
@@ -50,9 +50,7 @@
       if (Array.isArray(cur)) {
         for (let i = cur.length - 1; i >= 0; i--) {
           const item = cur[i];
-          if (typeof item === 'string') {
-            if (tokenRe.test(item)) return true;
-          } else if (item && typeof item === 'object' && !visited.has(item)) {
+          if (item && typeof item === 'object' && !visited.has(item)) {
             stack.push(item);
           }
         }
@@ -60,12 +58,10 @@
       }
 
       for (const [key, val] of Object.entries(cur)) {
-        if (keyRe.test(key) || tokenRe.test(key)) {
+        if (keyRe.test(key)) {
           return true;
         }
-        if (typeof val === 'string') {
-          if (tokenRe.test(val)) return true;
-        } else if (val && typeof val === 'object' && !visited.has(val)) {
+        if (val && typeof val === 'object' && !visited.has(val)) {
           stack.push(val);
         }
       }
@@ -73,24 +69,67 @@
     return false;
   }
 
+  function findCollectionSubtrees(payload, keyRe) {
+    const out = [];
+    if (!payload || typeof payload !== 'object') return out;
+    const stack = [payload];
+    const visited = new WeakSet();
+    let steps = 0;
+    const MAX_SCAN_NODES = 12000;
+
+    while (stack.length && steps < MAX_SCAN_NODES) {
+      steps++;
+      const cur = stack.pop();
+      if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
+      visited.add(cur);
+
+      if (Array.isArray(cur)) {
+        for (let i = cur.length - 1; i >= 0; i--) {
+          const item = cur[i];
+          if (item && typeof item === 'object' && !visited.has(item)) {
+            stack.push(item);
+          }
+        }
+        continue;
+      }
+
+      const entries = Object.entries(cur);
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const [key, val] = entries[i];
+        if (!val || typeof val !== 'object') continue;
+        if (keyRe.test(key)) {
+          out.push(val);
+        } else if (!visited.has(val)) {
+          stack.push(val);
+        }
+      }
+    }
+    return out;
+  }
+
   function hasSavedPayloadKeys(payload) {
-    return hasPayloadCollectionMatch(payload, SAVED_COLLECTION_KEY_RE, /BarcelonaSaved/i);
+    return hasPayloadCollectionKey(payload, SAVED_COLLECTION_KEY_RE);
   }
 
   function hasLikedPayloadKeys(payload) {
-    return hasPayloadCollectionMatch(payload, LIKED_COLLECTION_KEY_RE, /BarcelonaLiked/i);
+    return hasPayloadCollectionKey(payload, LIKED_COLLECTION_KEY_RE);
   }
 
   function inferFeedKey(meta = null, pathname = '', rawPayload = null) {
     const fname = String(meta?.friendlyName || '');
-    if (/BarcelonaLiked|LikedPageViewer|LikedPageRefetch|LikedPosts|liked_posts|liked_media|xdt_api__v1__feed__liked|Liked/i.test(fname)) return 'liked';
-    if (/BarcelonaSavedPageViewerQuery|BarcelonaSaved|SavedPageViewer|SavedPosts|saved_posts|saved_media|xdt_api__v1__feed__saved|Saved/i.test(fname)) return 'saved';
-    if (/Following/i.test(fname)) return 'following';
-    if (/Search/i.test(fname)) return 'search';
-    if (/ForYou/i.test(fname)) return 'for_you';
-    if (/Profile|UserPosts/i.test(fname)) return 'profile';
-    if (hasLikedPayloadKeys(rawPayload)) return 'liked';
-    if (hasSavedPayloadKeys(rawPayload)) return 'saved';
+    const isMutation = /Mutation/i.test(fname);
+    if (!isMutation) {
+      if (/BarcelonaLikedPageViewer|BarcelonaLikedPageRefetch|LikedPageViewer|LikedPageRefetch|LikedTimeline|LikedPosts|liked_posts|liked_media|xdt_api__v1__feed__liked/i.test(fname)) return 'liked';
+      if (/BarcelonaSavedPageViewer|BarcelonaSavedPageRefetch|SavedPageViewer|SavedPageRefetch|SavedTimeline|SavedPosts|saved_posts|saved_media|xdt_api__v1__feed__saved/i.test(fname)) return 'saved';
+      if (/Following/i.test(fname)) return 'following';
+      if (/Search/i.test(fname)) return 'search';
+      if (/ForYou/i.test(fname)) return 'for_you';
+      if (/Profile|UserPosts/i.test(fname)) return 'profile';
+    }
+    const hasLiked = hasLikedPayloadKeys(rawPayload);
+    const hasSaved = hasSavedPayloadKeys(rawPayload);
+    if (hasLiked && !hasSaved) return 'liked';
+    if (hasSaved && !hasLiked) return 'saved';
 
     const rawPath = String(
       pathname || (typeof location !== 'undefined' && location.pathname) || '/'
@@ -354,13 +393,44 @@
         feedPageCandidates[targetKey] = { pi, priority };
         return;
       }
+      if (priority < prev.priority) return;
       const prevHasCursor = Boolean(prev.pi?.end_cursor);
       if (priority > prev.priority) {
         feedPageCandidates[targetKey] = { pi, priority };
-      } else if (priority === prev.priority && (!prevHasCursor && (incomingHasCursor || pi.has_next_page === false))) {
+      } else if (!prevHasCursor && (incomingHasCursor || pi.has_next_page === false)) {
         feedPageCandidates[targetKey] = { pi, priority };
       }
     };
+
+    const isRootLevelCollection = (node) => {
+      if (!node || typeof node !== 'object') return false;
+      if (node === rawPayload) return true;
+      if (rawPayload.data && typeof rawPayload.data === 'object') {
+        if (node === rawPayload.data) return true;
+        for (const v of Object.values(rawPayload.data)) {
+          if (v === node) return true;
+        }
+      }
+      return false;
+    };
+
+    const isStrictFeedTarget = !isPermalink && !isUpward && !targetPostId && (feedKey === 'saved' || feedKey === 'liked');
+    if (isStrictFeedTarget) {
+      const keyRe = feedKey === 'saved' ? SAVED_COLLECTION_KEY_RE : LIKED_COLLECTION_KEY_RE;
+      const matchedCollections = findCollectionSubtrees(rawPayload, keyRe);
+      if (matchedCollections.length > 0) {
+        stack.length = 0;
+        for (let i = matchedCollections.length - 1; i >= 0; i--) {
+          const col = matchedCollections[i];
+          if (col && typeof col === 'object' && !Array.isArray(col) && col.page_info) {
+            considerFeedPageInfo(feedKey, col.page_info, 3);
+          }
+          stack.push(col);
+        }
+      } else if (opts.strictCollection === true) {
+        return batch;
+      }
+    }
 
     const recordAncestors = (postId, ancestorRecs) => {
       if (!postId || !Array.isArray(ancestorRecs) || !ancestorRecs.length) return;
@@ -546,7 +616,7 @@
         typeof cur.page_info.has_next_page === 'boolean' &&
         (Array.isArray(cur.edges) || Array.isArray(cur.items))
       ) {
-        considerFeedPageInfo(feedKey, cur.page_info, 1);
+        considerFeedPageInfo(feedKey, cur.page_info, isRootLevelCollection(cur) ? 2 : 1);
       }
 
       if (Array.isArray(cur.thread_items) && cur.thread_items.length) {
@@ -1264,9 +1334,15 @@
           url: imgUrl,
           alt: defaultAlt
         };
-        if (previewCdn && /^https?:/i.test(previewCdn)) {
-          item.thumbUrl = previewCdn;
-        }
+        const fallbackThumb = [
+          previewCdn,
+          a.preview_url,
+          a.attachment_cdn_fallback_url,
+          a.image_uri,
+          a.image_url,
+          a.image_versions2?.candidates?.[0]?.url
+        ].find((u) => typeof u === 'string' && /^https?:/i.test(u.trim()) && u.trim() !== imgUrl);
+        item.thumbUrl = fallbackThumb ? fallbackThumb.trim() : imgUrl;
         pushMediaItem(item);
       }
     };

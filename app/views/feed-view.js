@@ -171,12 +171,12 @@
   }
 
   function preserveReadingScroll(ctx, postId, fn) {
-    const prevScroller = ctx.root?.querySelector('.tco-reading-scroll');
+    const prevScroller = ctx.root?.querySelector('.tco-reading-scroll, .tco-dm-scroll');
     const savedTop = prevScroller ? prevScroller.scrollTop : 0;
     const result = typeof fn === 'function' ? fn() : undefined;
     const restore = () => {
       if (postId && ctx.store?.selectedId !== postId) return;
-      const curScroller = ctx.root?.querySelector('.tco-reading-scroll') || prevScroller;
+      const curScroller = ctx.root?.querySelector('.tco-reading-scroll, .tco-dm-scroll') || prevScroller;
       if (curScroller && curScroller.isConnected) {
         curScroller.scrollTop = savedTop;
       }
@@ -186,6 +186,22 @@
       requestAnimationFrame(restore);
     }
     return result;
+  }
+
+  function ensureMediaImageFallback(container) {
+    if (!container || container.__tcoMediaFallbackBound || typeof container.addEventListener !== 'function') return;
+    container.__tcoMediaFallbackBound = true;
+    container.addEventListener('error', (e) => {
+      const img = e?.target;
+      if (!img || img.tagName !== 'IMG') return;
+      if (img.dataset?.tcoFallbackApplied === '1') return;
+      const thumbSrc = img.dataset?.thumbSrc || '';
+      const curSrc = img.getAttribute?.('src') || img.src || '';
+      if (thumbSrc && thumbSrc !== curSrc) {
+        img.dataset.tcoFallbackApplied = '1';
+        img.setAttribute('src', thumbSrc);
+      }
+    }, true);
   }
 
   function captureMediaBoxHeights(container) {
@@ -1027,6 +1043,7 @@
 
   function renderPostReading(ctx, pane) {
     if (!pane) return;
+    ensureMediaImageFallback(pane);
     const store = ctx.store;
 
     if (store.readingOverlay === 'compose') {
@@ -1423,7 +1440,7 @@
       if (TCO.Nav.getActiveViewId(store) !== 'feed') return;
       const nearEnd = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 260;
       const now = Date.now();
-      if (nearEnd && now - lastScrollPull > 1600) {
+      if (nearEnd && now - lastScrollPull > 1000) {
         lastScrollPull = now;
         pullMoreFeed(ctx);
       }
@@ -1937,11 +1954,16 @@
         const store = ctx.store;
         const id = el.dataset.id;
         const idx = Number(el.dataset.idx || 0);
+        const dmThreadMsgs = (store.dmActiveThreadId && typeof store.getDmMessages === 'function')
+          ? (store.getDmMessages(store.dmActiveThreadId) || [])
+          : [];
         const src =
           store.getPost?.(id) ||
           store.postsById.get(id) ||
           Array.from(store.repliesById.values()).flat().find((r) => r.id === id) ||
-          (store.dmChat?.messages || []).find((m) => m.id === id);
+          (store.dmChat?.messages || []).find((m) => m.id === id) ||
+          dmThreadMsgs.find((m) => m.id === id) ||
+          store.entities?.dmMessages?.[id];
         const imgs = (src?.content?.media || src?.media || []).filter((m) => m.type === 'image');
         if (imgs.length) {
           ctx.openLightbox?.(imgs, idx);
@@ -2432,6 +2454,7 @@
   TCO.FeedView = {
     module: FeedViewModule,
     renderMediaHtml,
+    ensureMediaImageFallback,
     renderQuotedHtml,
     renderLinkCardsHtml,
     renderRepliesHtml,

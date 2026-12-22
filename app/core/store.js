@@ -2334,6 +2334,9 @@
   Store.setReplyPageLoading = (postId, loadingMore) => (
     activeStore ? activeStore.setReplyPageLoading(postId, loadingMore) : undefined
   );
+  Store.commitFeedPageInfo = (feedKey, pageInfo, opts) => (
+    activeStore ? activeStore.commitFeedPageInfo(feedKey, pageInfo, opts) : { changed: false }
+  );
   Store.getFeedPageInfo = (feedKey) => (
     activeStore ? activeStore.getFeedPageInfo(feedKey) : null
   );

@@ -3843,6 +3843,317 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     tco.Dom.patchKeyedChildren = origPatch36;
   }
 
+  // 36e: Cross-folder anti-pollution (string values must NOT trigger hasSaved/hasLikedPayloadKeys)
+  const savedWithLikedStr = {
+    data: {
+      nav_chain: 'BarcelonaLikedColumnPage',
+      xdt_text_app_viewer: {
+        saved_media: {
+          edges: [{ node: { code: 'ONLY_SV', pk: '901', taken_at: 1700003000, user: { username: 's' }, caption: { text: 'Saved only' } } }],
+          page_info: { end_cursor: 'CUR_SV_ONLY', has_next_page: true }
+        }
+      }
+    }
+  };
+  assert(
+    tco.RelayParser.hasSavedPayloadKeys(savedWithLikedStr) === true &&
+    tco.RelayParser.hasLikedPayloadKeys(savedWithLikedStr) === false &&
+    tco.RelayParser.inferFeedKey({ friendlyName: '' }, '/', savedWithLikedStr) === 'saved',
+    '36e saved_media with BarcelonaLiked string must classify strictly as saved'
+  );
+  const likedWithSavedStr = {
+    data: {
+      nav_chain: 'BarcelonaSavedColumnPage',
+      xdt_text_app_viewer: {
+        liked_media: {
+          edges: [{ node: { code: 'ONLY_LK', pk: '902', taken_at: 1700003100, user: { username: 'l' }, caption: { text: 'Liked only' } } }],
+          page_info: { end_cursor: 'CUR_LK_ONLY', has_next_page: true }
+        }
+      }
+    }
+  };
+  assert(
+    tco.RelayParser.hasLikedPayloadKeys(likedWithSavedStr) === true &&
+    tco.RelayParser.hasSavedPayloadKeys(likedWithSavedStr) === false &&
+    tco.RelayParser.inferFeedKey({ friendlyName: '' }, '/', likedWithSavedStr) === 'liked',
+    '36e liked_media with BarcelonaSaved string must classify strictly as liked'
+  );
+
+  // 36f: strictCollection isolates matching subtree and rejects missing collection
+  const mixedBatch36f = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      unrelated_feed: {
+        edges: [{ node: { code: 'UNREL_1', pk: '903', taken_at: 1700003200, user: { username: 'x' }, caption: { text: 'Ignore me' } } }]
+      },
+      xdt_text_app_viewer: {
+        liked_media: {
+          edges: [{ node: { code: 'ONLY_LK_2', pk: '904', taken_at: 1700003300, user: { username: 'l' }, caption: { text: 'Keep me' } } }],
+          page_info: { end_cursor: 'CUR_LK_STRICT', has_next_page: true }
+        }
+      }
+    }
+  }, { source: 'relay' }, { feedKey: 'liked', strictCollection: true, source: 'relay' });
+  assert(
+    JSON.stringify(mixedBatch36f.collections.feedsByKey.liked) === JSON.stringify(['ONLY_LK_2']) &&
+    !mixedBatch36f.entities.posts.UNREL_1,
+    `36f strictCollection must isolate liked_media subtree, got liked=${JSON.stringify(mixedBatch36f.collections.feedsByKey.liked)}`
+  );
+  const emptyStrict36f = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      unrelated_feed: {
+        edges: [{ node: { code: 'UNREL_2', pk: '905', taken_at: 1700003400, user: { username: 'x' }, caption: { text: 'Ignore me too' } } }]
+      }
+    }
+  }, { source: 'relay' }, { feedKey: 'saved', strictCollection: true, source: 'relay' });
+  assert(
+    Object.keys(emptyStrict36f.entities.posts).length === 0 &&
+    !(emptyStrict36f.collections.feedsByKey.saved || []).length,
+    '36f strictCollection without matching key must return empty batch'
+  );
+
+  // 36g: Nested child page_info (has_next_page: false) must NOT overwrite main collection page_info
+  const nestedPiBatch36g = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      xdt_text_app_viewer: {
+        saved_media: {
+          edges: [{
+            node: {
+              code: 'NEST_PI_1',
+              pk: '906',
+              taken_at: 1700003500,
+              user: { username: 'n' },
+              caption: { text: 'Parent' },
+              reply_connection: {
+                edges: [],
+                page_info: { end_cursor: null, has_next_page: false }
+              }
+            }
+          }],
+          page_info: { end_cursor: 'CUR_2', has_next_page: true }
+        }
+      }
+    }
+  }, { source: 'relay', friendlyName: 'BarcelonaSavedPageRefetchableQuery' }, { feedKey: 'saved', strictCollection: true, source: 'relay' });
+  assert(
+    nestedPiBatch36g.collections.feedPageInfoByKey.saved?.endCursor === 'CUR_2' &&
+    nestedPiBatch36g.collections.feedPageInfoByKey.saved?.hasNextPage === true,
+    `36g nested page_info must not overwrite main cursor, got ${JSON.stringify(nestedPiBatch36g.collections.feedPageInfoByKey.saved)}`
+  );
+
+  // 36h: Multi-page fetchMoreFeed (Page 1 -> Page 2 -> Page 3) with stale DOM script holding CUR_1
+  const mpCalls36h = [];
+  const staleDomScript = JSON.stringify({
+    require: [[
+      ['LSD', [], { token: 'lsd_mp_1' }],
+      ['DTSGInitialData', [], { token: 'dtsg_mp_1' }]
+    ]],
+    data: {
+      xdt_text_app_viewer: {
+        saved_media: {
+          edges: [{ node: { code: 'SP_STALE', pk: '910', taken_at: 1700004000, user: { username: 'a' }, caption: { text: 'Stale' } } }],
+          page_info: { end_cursor: 'CUR_1', has_next_page: true }
+        },
+        liked_media: {
+          edges: [{ node: { code: 'LP_STALE', pk: '920', taken_at: 1700004000, user: { username: 'a' }, caption: { text: 'Stale' } } }],
+          page_info: { end_cursor: 'CUR_L1', has_next_page: true }
+        }
+      }
+    }
+  });
+  const mpSandbox36h = {
+    console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+    Map, Set, WeakMap, WeakSet, Date, Math, RegExp, JSON, Promise, Array, Object, Number, String, Boolean, Error, TypeError, URLSearchParams,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/saved', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/saved' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    document: {
+      body: { contains() { return false; } },
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        if (String(sel).includes('script')) return [{ textContent: staleDomScript }];
+        return [];
+      },
+      addEventListener() {}, removeEventListener() {}
+    },
+    setTimeout: () => 0, clearTimeout: () => {},
+    fetch(url, init) {
+      mpCalls36h.push({ url, body: init?.body || '' });
+      return Promise.resolve({ ok: true, url: 'https://www.threads.com/api/graphql', text: () => Promise.resolve('{}') });
+    }
+  };
+  mpSandbox36h.window = mpSandbox36h;
+  mpSandbox36h.self = mpSandbox36h;
+  mpSandbox36h.globalThis = mpSandbox36h;
+  const mpCtx36h = vm.createContext(mpSandbox36h);
+  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+    new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(mpCtx36h);
+  }
+  const mpTco = mpSandbox36h.window.TCO;
+  const mpStore = new mpTco.Store(mpTco.DEFAULT_CONFIG);
+  // Saved: Page 1 -> Page 2 -> Page 3 (note: stale DOM still holds CUR_1!)
+  mpStore.ingestBatch(mpTco.RelayParser.normalizeRelayPayload({
+    data: { xdt_text_app_viewer: { saved_media: { edges: [{ node: { code: 'MP_S1', pk: '951', taken_at: 1700005000, user: { username: 'u' }, caption: { text: 'S1' } } }], page_info: { end_cursor: 'CUR_1', has_next_page: true } } } }
+  }, null, { feedKey: 'saved', strictCollection: true }), { commitFeed: true, append: false });
+  mpTco.FeedAdapter.fetchMoreFeed('saved');
+  const sCall1 = new URLSearchParams(mpCalls36h[0]?.body || '');
+  // Simulate Page 2 response ingested with CUR_2, then clear loading flag so 2nd call proceeds
+  mpStore.ingestBatch(mpTco.RelayParser.normalizeRelayPayload({
+    data: { xdt_text_app_viewer: { saved_media: { edges: [{ node: { code: 'MP_S2', pk: '952', taken_at: 1700004900, user: { username: 'u' }, caption: { text: 'S2' } } }], page_info: { end_cursor: 'CUR_2', has_next_page: true } } } }
+  }, null, { feedKey: 'saved', strictCollection: true }), { commitFeed: true, append: true });
+  // Also ensure in-flight doesn't block synchronous second test by using liked for clean second test or checking doc_id/cursor
+  mpTco.FeedAdapter.fetchMoreFeed('liked'); // first hydrates CUR_L1 from DOM? No, let's seed CUR_L1 explicitly:
+  assert(
+    sCall1.get('doc_id') === '29558240287163192' &&
+    JSON.parse(sCall1.get('variables') || '{}').after === 'CUR_1' &&
+    !mpStore.collections.feedsByKey.saved.includes('SP_STALE'),
+    `36h saved page 1->2 call mismatch: ${sCall1.toString()}`
+  );
+  // Seed liked Page 1 & verify DEFAULT_LIKED_PAGE_QUERY docId 30005957508997251 + append
+  const mpCalls36h2 = [];
+  mpSandbox36h.fetch = (url, init) => {
+    mpCalls36h2.push({ url, body: init?.body || '' });
+    return Promise.resolve({ ok: true, url: 'https://www.threads.com/api/graphql', text: () => Promise.resolve('{}') });
+  };
+  const mpSandbox36hB = { ...mpSandbox36h, window: null, self: null, globalThis: null };
+  mpSandbox36hB.window = mpSandbox36hB;
+  mpSandbox36hB.self = mpSandbox36hB;
+  mpSandbox36hB.globalThis = mpSandbox36hB;
+  const mpCtx36hB = vm.createContext(mpSandbox36hB);
+  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+    new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(mpCtx36hB);
+  }
+  const mpTcoB = mpSandbox36hB.window.TCO;
+  const mpStoreB = new mpTcoB.Store(mpTcoB.DEFAULT_CONFIG);
+  mpStoreB.ingestBatch(mpTcoB.RelayParser.normalizeRelayPayload({
+    data: { xdt_text_app_viewer: { saved_media: { edges: [{ node: { code: 'MP_S1', pk: '961', taken_at: 1700005000, user: { username: 'u' }, caption: { text: 'S1' } } }, { node: { code: 'MP_S2', pk: '962', taken_at: 1700004900, user: { username: 'u' }, caption: { text: 'S2' } } }], page_info: { end_cursor: 'CUR_2', has_next_page: true } } } }
+  }, null, { feedKey: 'saved', strictCollection: true }), { commitFeed: true, append: true });
+  mpTcoB.FeedAdapter.fetchMoreFeed('saved');
+  const sCall2 = new URLSearchParams(mpCalls36h2[0]?.body || '');
+  assert(
+    sCall2.get('doc_id') === '29558240287163192' &&
+    JSON.parse(sCall2.get('variables') || '{}').after === 'CUR_2',
+    `36h saved page 2->3 MUST send CUR_2 (not stale DOM CUR_1), got ${sCall2.toString()}`
+  );
+  mpStoreB.ingestBatch(mpTcoB.RelayParser.normalizeRelayPayload({
+    data: { xdt_text_app_viewer: { liked_media: { edges: [{ node: { code: 'MP_L1', pk: '971', taken_at: 1700005100, user: { username: 'u' }, caption: { text: 'L1' } } }], page_info: { end_cursor: 'CUR_L2', has_next_page: true } } } }
+  }, null, { feedKey: 'liked', strictCollection: true }), { commitFeed: true, append: false });
+  mpTcoB.FeedAdapter.fetchMoreFeed('liked');
+  const lCall2 = new URLSearchParams(mpCalls36h2[1]?.body || '');
+  assert(
+    lCall2.get('doc_id') === '30005957508997251' &&
+    JSON.parse(lCall2.get('variables') || '{}').after === 'CUR_L2',
+    `36h liked page 2->3 MUST send doc_id 30005957508997251 and CUR_L2, got ${lCall2.toString()}`
+  );
+
+  // 37. DM media temporary unlock re-render, re-blur & Lightbox lookup
+  casesRun++;
+  const dmStore37 = new tco.Store({ ...tco.DEFAULT_CONFIG, blurMedia: true, enableBetaFeatures: true });
+  const dmMsg37 = tco.Schema.createDmMessageRecord({
+    id: 'DM_IMG_37',
+    kind: 'message',
+    isSelf: false,
+    text: '',
+    timestamp: 1700006000000,
+    hasMedia: true,
+    media: [{
+      type: 'image',
+      url: 'https://cdn.example.com/full.jpg',
+      thumbUrl: 'https://cdn.example.com/thumb.jpg',
+      alt: 'Photo'
+    }]
+  });
+  dmStore37.upsertDmData({
+    threads: [tco.Schema.createDmThreadRecord({ id: 'TID_37', name: 'Alex', lastActivityAt: 1700006000000 })],
+    messagesByThreadId: { TID_37: [dmMsg37] },
+    activeThreadId: 'TID_37'
+  });
+  dmStore37.dmActiveThreadId = 'TID_37';
+  dmStore37.dmChat = { threadId: 'TID_37', partnerName: 'Alex', canReply: true, messages: [dmMsg37] };
+
+  const dmListEl37 = {
+    _html: '',
+    get innerHTML() { return this._html; },
+    set innerHTML(v) { this._html = v; if (!v) this.children = []; },
+    children: [],
+    childNodes: [],
+    appendChild() {},
+    insertBefore(n) { this.children.push(n); return n; },
+    querySelectorAll() { return []; },
+    querySelector() { return null; }
+  };
+  const dmScrollEl37 = { scrollTop: 120, scrollHeight: 400, clientHeight: 200, isConnected: true, querySelectorAll() { return []; }, querySelector() { return null; } };
+  const dmBannerEl37 = { innerHTML: '' };
+  const dmOlderEl37 = { innerHTML: '' };
+  const dmSubjEl37 = { textContent: '' };
+  const dmViewEl37 = {
+    dataset: { tid: 'TID_37' },
+    querySelector(sel) {
+      if (sel === '.tco-dm-scroll') return dmScrollEl37;
+      if (sel === '.tco-dm-list') return dmListEl37;
+      if (sel === '.tco-dm-banner') return dmBannerEl37;
+      if (sel === '.tco-dm-older-slot') return dmOlderEl37;
+      if (sel === '.tco-subject-text') return dmSubjEl37;
+      return null;
+    },
+    querySelectorAll() { return []; }
+  };
+  const dmPane37 = {
+    innerHTML: '',
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    addEventListener() {},
+    querySelector(sel) { return sel === '.tco-dm-view' ? dmViewEl37 : null; }
+  };
+  const dmLightboxCalls37 = [];
+  let dmListHtml37 = '';
+  const origPatchDm37 = tco.Dom.patchKeyedChildren;
+  const dmCtx37 = {
+    store: dmStore37,
+    root: { querySelector: () => null },
+    videoMirror: { stop() {}, isActive() { return false; } },
+    toast() {},
+    openLightbox(imgs, idx) { dmLightboxCalls37.push({ imgs, idx }); },
+    render() { tco.DmView.module.renderReading(dmCtx37, dmPane37); }
+  };
+  tco.Dom.patchKeyedChildren = (_el, items) => { dmListHtml37 = (items || []).map((it) => it.html).join(''); };
+  try {
+    tco.DmView.resetReadingCache();
+    tco.DmView.module.renderReading(dmCtx37, dmPane37);
+    assert(
+      dmListHtml37.includes('tco-media-box blurred') &&
+      dmListHtml37.includes('data-act="unlock-media"') &&
+      dmListHtml37.includes('tco-media-mask'),
+      `37a initial DM image must be blurred with unlock-media mask, got ${dmListHtml37}`
+    );
+
+    tco.DmView.module.actions['unlock-media'](dmCtx37, { dataset: { mkey: 'DM_IMG_37:0' } }, null);
+    assert(
+      !dmListHtml37.includes('tco-media-box blurred') &&
+      !dmListHtml37.includes('tco-media-mask') &&
+      dmListHtml37.includes('data-act="lightbox"') &&
+      dmListHtml37.includes('tco-media-reblur-btn'),
+      `37b unlock-media must re-render DM image unblurred with lightbox + reblur button, got ${dmListHtml37}`
+    );
+
+    tco.DmView.module.actions.lightbox(dmCtx37, { dataset: { id: 'DM_IMG_37', idx: '0' } });
+    tco.FeedView.module.actions.lightbox(dmCtx37, { dataset: { id: 'DM_IMG_37', idx: '0' } });
+    assert(
+      dmLightboxCalls37.length === 2 &&
+      dmLightboxCalls37[0].imgs[0].url === 'https://cdn.example.com/full.jpg' &&
+      dmLightboxCalls37[1].imgs[0].url === 'https://cdn.example.com/full.jpg',
+      `37c clicking unlocked DM image must open lightbox from both dm-view and feed-view, got ${dmLightboxCalls37.length}`
+    );
+
+    tco.DmView.module.actions['unlock-media'](dmCtx37, { dataset: { mkey: 'DM_IMG_37:0' } }, null);
+    assert(
+      dmListHtml37.includes('tco-media-box blurred') &&
+      dmListHtml37.includes('data-act="unlock-media"'),
+      '37d second unlock-media click must re-blur DM image'
+    );
+  } finally {
+    tco.Dom.patchKeyedChildren = origPatchDm37;
+    tco.DmView.resetReadingCache();
+  }
+
   return casesRun;
 }
 
