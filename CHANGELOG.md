@@ -6,6 +6,22 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-22
+
+- **全新現代收件匣（Modern Inbox）主題**：支援淺色／深色雙外觀，帶來清爽淺藍灰配色、原創現代信封圖示與動態分頁 Favicon、側欄頂部撰寫鈕、左細欄文字標籤、`主要／其他` 分頁、單行列表 ↔ 整頁閱讀切換，並維持私訊 DM 左右雙欄體驗。
+- **六項核心 UX 升級**：現代主題專屬右下角浮動撰寫／回覆視窗（支援最小化）、閱讀頁 `‹ / ›` 與 `J / K` 上下篇切換、各資料夾獨立捲動位置記憶、`/` 快速聚焦搜尋與關鍵字安全高亮、一鍵「未讀」過濾膠囊、動態分頁標題與舊版預設標題自動遷移。
+- **精簡版 Popup 與快捷鍵說明卡**：合併語言與外觀設定卡、將「信箱身分設定」改為預設收合摺疊區、新增預設收合的「快捷鍵說明」摺疊卡與現代主題一次性 `NEW` 標記。
+- **讚好直連 GraphQL 與清單防復活保護**：升級讚好／取消讚好為內置預設 GraphQL 直連與即時 Token 補捉，修正誤彈登入提示問題，並確保取消讚好後立即從「已讚好」清單移除且防止舊快取回灌（同步保護「已儲存」清單）。
+- **正式版打磨與文件更新**：將正式版多餘偵錯 Console 日誌全面加上開發版保護、補齊快捷鍵說明彈窗並更新 `README.md`。
+
+---
+
+- **New Modern Inbox Theme (Light & Dark)**: Introduces a clean blue-neutral palette, original modern envelope icon and dynamic tab favicon, sidebar Compose button, labeled navigation rail, Primary/Other tabs, single-line list to full-page reading layout, and split-pane DM preservation.
+- **Six Major UX Upgrades**: Adds a bottom-right floating compose/reply dock with minimize support, in-reading `‹ / ›` and `J / K` post navigation, per-folder scroll memory, `/` quick search with keyword highlighting, one-click Unread filter pill, dynamic tab titles, and automatic migration of legacy default tab titles.
+- **Compact Popup & Shortcuts Guide**: Unifies Language/Appearance into a compact card, adds collapsible Mailbox Identity and Keyboard Shortcuts cards, and introduces a one-time `NEW` theme badge.
+- **Direct GraphQL Likes & Anti-Resurrection**: Upgrades Like/Unlike to direct GraphQL mutations with built-in fallback IDs and instant token hydration to eliminate false sign-in prompts, immediately removing unliked posts from the Liked folder with stale-cache protection (mirrored for Saved).
+- **Production Polish & Docs**: Gates debug console logs for release builds, completes the shortcut help modal, and refreshes `README.md`.
+
 ## [1.7.4] - 2026-12-22
 
 - **修復「已儲存」與「已讚好」連續載入更多**：支援 GraphQL 游標連續多頁翻頁與內層捲動容器相容，點擊 Load More 可順暢載入後續貼文。
