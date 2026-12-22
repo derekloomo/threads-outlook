@@ -536,6 +536,9 @@
       return;
     }
     if (!tid) return;
+    if (store.dmActiveThreadId !== tid) {
+      store.clearUnlockedMedia?.();
+    }
     store.rail = 'mail';
     store.folder = 'dm';
     store.readingOverlay = null;
@@ -871,6 +874,7 @@
 
     renderReading(ctx, pane) {
       if (!pane) return;
+      TCO.FeedView?.ensureMediaImageFallback?.(pane);
       ensureDmSliceSubscription(ctx);
       const store = ctx.store;
       const tr = store.t();
@@ -940,13 +944,16 @@
       const isOlderLoading = Boolean(pageInfo?.loadingOlder || store.dmLoadingOlder);
       const olderBarHtml = buildOlderBarHtml(rd, pageInfo, isOlderLoading);
 
+      const unlockedKeySig = Array.from(store.unlockedMediaKeys || []).sort().join(',');
       const fp = [
         lang, tid, partner, partnerHandle, selfLabel, canReply, revealed, store.config.hoverPeek,
+        unlockedKeySig,
         store.dmBusy, isOlderLoading, String(pageInfo?.hasMore), Boolean(pageInfo?.exhausted), store.dmUnsendingId || '',
         msgs.map((m) => {
           const replyKey = m.replyTo ? `${m.replyTo.id || ''}:${(m.replyTo.text || '').length}` : '';
           const reactKey = (m.reactions || []).map((r) => `${r.emoji}${r.count}${r.viewerReacted ? '*' : ''}`).join(',');
-          return `${m.id}:${m.isSelf}:${m.text.length}:${m.media.length}:${m.sharedPosts.length}:${m.isUnavailable ? 1 : 0}:${replyKey}:${reactKey}`;
+          const msgUnlocked = (m.media || []).map((_x, i) => (store.unlockedMediaKeys?.has(`${m.id}:${i}`) ? '1' : '0')).join('');
+          return `${m.id}:${m.isSelf}:${m.text.length}:${m.media.length}:${m.sharedPosts.length}:${m.isUnavailable ? 1 : 0}:${replyKey}:${reactKey}:${msgUnlocked}`;
         }).join('|')
       ].join('§');
       const existing = pane.querySelector('.tco-dm-view');
@@ -1345,6 +1352,7 @@
       dmSuppressScrollPull = false;
       dmMediaToggleLock = false;
       ctx.store.dmUnsendingId = null;
+      ctx.store.clearUnlockedMedia?.();
       clearAllReplyTargets();
       clearAllPendingFiles();
       lastReadingFp = '';
@@ -1482,11 +1490,35 @@
         store.dmMessages = [];
         store.dmPartner = null;
         store.dmUnsendingId = null;
+        store.clearUnlockedMedia?.();
         clearTimeout(unsendTimer);
         unsendTimer = null;
         lastReadingFp = '';
         ctx.videoMirror?.stop?.();
         renderParts(ctx, ['list', 'reading', 'status']);
+      },
+
+      'unlock-media'(ctx, el, e) {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        const store = ctx.store;
+        const mkey = el.dataset.mkey;
+        if (!mkey || !store.unlockedMediaKeys) return;
+        let unlocked = false;
+        if (store.unlockedMediaKeys.has(mkey)) {
+          store.unlockedMediaKeys.delete(mkey);
+        } else {
+          store.unlockedMediaKeys.add(mkey);
+          unlocked = true;
+        }
+        dmPinToBottomUntil = 0;
+        dmMediaToggleLock = true;
+        try {
+          renderParts(ctx, ['reading']);
+        } finally {
+          dmMediaToggleLock = false;
+        }
+        ctx.toast?.(unlocked ? store.t().status.mediaUnlocked : store.t().status.mediaReblurred);
       },
 
       reveal(ctx, el, e) {
@@ -1510,7 +1542,9 @@
         const idx = Number(el.dataset.idx || 0);
         const tid = ctx.store.dmActiveThreadId || ctx.store.dmChat?.threadId || '';
         const msgs = getStoreMessages(ctx.store, tid);
-        const msg = (msgs.length ? msgs : (ctx.store.dmChat?.messages || [])).find((m) => m.id === id);
+        const msg =
+          (msgs.length ? msgs : (ctx.store.dmChat?.messages || [])).find((m) => m.id === id) ||
+          ctx.store.entities?.dmMessages?.[id];
         const imgs = (msg?.media || []).filter((m) => m.type === 'image');
         if (imgs.length) ctx.openLightbox?.(imgs, idx);
       }

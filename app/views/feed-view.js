@@ -231,12 +231,12 @@
   }
 
   function preserveReadingScroll(ctx, postId, fn) {
-    const prevScroller = ctx.root?.querySelector('.tco-reading-scroll');
+    const prevScroller = ctx.root?.querySelector('.tco-reading-scroll, .tco-dm-scroll');
     const savedTop = prevScroller ? prevScroller.scrollTop : 0;
     const result = typeof fn === 'function' ? fn() : undefined;
     const restore = () => {
       if (postId && ctx.store?.selectedId !== postId) return;
-      const curScroller = ctx.root?.querySelector('.tco-reading-scroll') || prevScroller;
+      const curScroller = ctx.root?.querySelector('.tco-reading-scroll, .tco-dm-scroll') || prevScroller;
       if (curScroller && curScroller.isConnected) {
         curScroller.scrollTop = savedTop;
       }
@@ -246,6 +246,22 @@
       requestAnimationFrame(restore);
     }
     return result;
+  }
+
+  function ensureMediaImageFallback(container) {
+    if (!container || container.__tcoMediaFallbackBound || typeof container.addEventListener !== 'function') return;
+    container.__tcoMediaFallbackBound = true;
+    container.addEventListener('error', (e) => {
+      const img = e?.target;
+      if (!img || img.tagName !== 'IMG') return;
+      if (img.dataset?.tcoFallbackApplied === '1') return;
+      const thumbSrc = img.dataset?.thumbSrc || '';
+      const curSrc = img.getAttribute?.('src') || img.src || '';
+      if (thumbSrc && thumbSrc !== curSrc) {
+        img.dataset.tcoFallbackApplied = '1';
+        img.setAttribute('src', thumbSrc);
+      }
+    }, true);
   }
 
   function captureMediaBoxHeights(container) {
@@ -309,6 +325,41 @@
 
   function pullMoreFeed(ctx) {
     const store = ctx.store;
+    const activeKey = resolveFeedRenderKey(store);
+    if (activeKey === 'saved' || activeKey === 'liked') {
+      const pageInfo = store.getFeedPageInfo?.(activeKey);
+      if (pageInfo && pageInfo.hasNextPage === false) {
+        return;
+      }
+      if (store.loadingMore) return;
+      const hasDirectCursor = Boolean(pageInfo?.hasNextPage && pageInfo?.endCursor);
+      if (typeof TCO.Extractor?.fetchMoreFeed === 'function' && (hasDirectCursor || !isOffActiveFeed(store))) {
+        store.loadingMore = true;
+        renderParts(ctx, ['list', 'status']);
+        Promise.resolve(TCO.Extractor.fetchMoreFeed(activeKey))
+          .then((res) => {
+            if (res?.via === 'scroll') {
+              setTimeout(() => {
+                if (store.loadingMore) {
+                  store.loadingMore = false;
+                  renderParts(ctx, ['list', 'status']);
+                }
+              }, 3200);
+              return;
+            }
+            store.loadingMore = false;
+            if (res?.reason === 'session_expired') {
+              ctx.toast?.(store.t().toasts.sessionExpired);
+            }
+            renderParts(ctx, ['folders', 'list', 'status']);
+          })
+          .catch(() => {
+            store.loadingMore = false;
+            renderParts(ctx, ['list', 'status']);
+          });
+        return;
+      }
+    }
     if (isOffActiveFeed(store)) {
       returnToActiveFeed(ctx);
       return;
@@ -1167,13 +1218,18 @@
       }
     }
 
-    if (allowLoadMore) {
+    const isSavedOrLiked = activeKey === 'saved' || activeKey === 'liked';
+    const feedPageInfo = isSavedOrLiked ? store.getFeedPageInfo?.(activeKey) : null;
+    const feedExhausted = Boolean(feedPageInfo && feedPageInfo.hasNextPage === false);
+    const canDirectCursorMore = Boolean(isSavedOrLiked && feedPageInfo?.hasNextPage && feedPageInfo?.endCursor);
+    const footerOffFeed = offFeed && !canDirectCursorMore;
+    if (allowLoadMore && !feedExhausted) {
       blocks.push({
         key: 'footer',
         html: `
           <div class="tco-list-footer">
-            <button type="button" class="tco-btn" data-act="${offFeed ? 'go-home' : 'load-more'}">
-              ${store.loadingMore ? ls.syncingMore : offFeed ? ls.returnInboxMore : ls.loadMore}
+            <button type="button" class="tco-btn" data-act="${footerOffFeed ? 'go-home' : 'load-more'}">
+              ${store.loadingMore ? ls.syncingMore : footerOffFeed ? ls.returnInboxMore : ls.loadMore}
             </button>
           </div>
         `
@@ -1212,6 +1268,7 @@
 
   function renderPostReading(ctx, pane) {
     if (!pane) return;
+    ensureMediaImageFallback(pane);
     const store = ctx.store;
 
     if (store.config?.theme !== 'modern-inbox' && store.readingOverlay === 'compose') {
@@ -1647,7 +1704,7 @@
       saveFolderScroll(ctx, lastRenderedFeedKey || resolveFeedRenderKey(store));
       const nearEnd = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 260;
       const now = Date.now();
-      if (nearEnd && now - lastScrollPull > 1600) {
+      if (nearEnd && now - lastScrollPull > 1000) {
         lastScrollPull = now;
         pullMoreFeed(ctx);
       }
@@ -2252,11 +2309,16 @@
         const store = ctx.store;
         const id = el.dataset.id;
         const idx = Number(el.dataset.idx || 0);
+        const dmThreadMsgs = (store.dmActiveThreadId && typeof store.getDmMessages === 'function')
+          ? (store.getDmMessages(store.dmActiveThreadId) || [])
+          : [];
         const src =
           store.getPost?.(id) ||
           store.postsById.get(id) ||
           Array.from(store.repliesById.values()).flat().find((r) => r.id === id) ||
-          (store.dmChat?.messages || []).find((m) => m.id === id);
+          (store.dmChat?.messages || []).find((m) => m.id === id) ||
+          dmThreadMsgs.find((m) => m.id === id) ||
+          store.entities?.dmMessages?.[id];
         const imgs = (src?.content?.media || src?.media || []).filter((m) => m.type === 'image');
         if (imgs.length) {
           ctx.openLightbox?.(imgs, idx);
@@ -2762,6 +2824,7 @@
   TCO.FeedView = {
     module: FeedViewModule,
     renderMediaHtml,
+    ensureMediaImageFallback,
     renderQuotedHtml,
     renderLinkCardsHtml,
     renderRepliesHtml,

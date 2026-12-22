@@ -68,12 +68,59 @@
     variables: { module: 'ig_text_feed_timeline' },
     idKey: 'media_id'
   };
+  const DEFAULT_BARCELONA_PV_FLAGS = {
+    __relay_internal__pv__BarcelonaIsLoggedInrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasProfileSelfReplyContextrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasInlineReplyComposerrelayprovider: false,
+    __relay_internal__pv__BarcelonaIsReplyApprovalEnabledrelayprovider: false,
+    __relay_internal__pv__BarcelonaIsReplyApprovalsConsumptionEnabledrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasEventBadgerelayprovider: false,
+    __relay_internal__pv__BarcelonaIsSearchDiscoveryEnabledrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasPodcastBadgerelayprovider: false,
+    __relay_internal__pv__BarcelonaHasCommunityBadgerelayprovider: false,
+    __relay_internal__pv__BarcelonaHasSelfThreadCountrelayprovider: false,
+    __relay_internal__pv__HasTagBadgeWebrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasDeepDiverelayprovider: false,
+    __relay_internal__pv__BarcelonaHasGhostPostConsumptionrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasSpoilerStylingInforelayprovider: true,
+    __relay_internal__pv__BarcelonaHasGhostPostRepliesCreationrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasDearAlgoConsumptionrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasGameScoreSharerelayprovider: false,
+    __relay_internal__pv__BarcelonaHasTopicTagsrelayprovider: true,
+    __relay_internal__pv__BarcelonaIsMemberOfCommunitiesrelayprovider: false,
+    __relay_internal__pv__BarcelonaShouldShowFediverseM1Featuresrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasInlineReplyBadgesrelayprovider: false,
+    __relay_internal__pv__BarcelonaIsInternalUserrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasPermalinkInlineExpansionrelayprovider: true
+  };
+  const DEFAULT_SAVED_PAGE_QUERY = {
+    friendlyName: 'BarcelonaSavedPageRefetchableQuery',
+    docId: '29558240287163192',
+    cursorKey: 'after',
+    variables: {
+      first: 8,
+      ...DEFAULT_BARCELONA_PV_FLAGS
+    }
+  };
+  const DEFAULT_LIKED_PAGE_QUERY = {
+    friendlyName: 'BarcelonaLikedPageRefetchableQuery',
+    docId: '30005957508997251',
+    cursorKey: 'after',
+    variables: {
+      first: 8,
+      ...DEFAULT_BARCELONA_PV_FLAGS
+    }
+  };
+  const feedMoreInFlight = new Map();
 
   const relaySessionCache = {
     lsd: null,
     fbDtsg: null,
+    pvFlags: Object.create(null),
     postDetailQuery: null,
     replyPageQuery: null,
+    savedPageQuery: null,
+    likedPageQuery: null,
     likeQuery: null,
     unlikeQuery: null,
     repostQuery: null,
@@ -138,6 +185,35 @@
     if (!meta || typeof meta !== 'object') return;
     if (meta.lsd) relaySessionCache.lsd = String(meta.lsd);
     if (meta.fbDtsg) relaySessionCache.fbDtsg = String(meta.fbDtsg);
+    if (meta.ok !== false && meta.variables && typeof meta.variables === 'object') {
+      for (const [vk, vv] of Object.entries(meta.variables)) {
+        if (vk.startsWith('__relay_internal__pv__')) {
+          relaySessionCache.pvFlags[vk] = vv;
+        }
+      }
+    }
+    if (
+      meta.friendlyName &&
+      meta.docId &&
+      meta.variables &&
+      typeof meta.variables === 'object'
+    ) {
+      if (/BarcelonaSavedPageRefetch|SavedPage.*Refetch|Saved.*Pagination/i.test(meta.friendlyName)) {
+        relaySessionCache.savedPageQuery = {
+          friendlyName: String(meta.friendlyName),
+          docId: String(meta.docId),
+          variables: meta.variables,
+          cursorKey: findCursorKey(meta.variables) || 'after'
+        };
+      } else if (/BarcelonaLikedPageRefetch|LikedPage.*Refetch|Liked.*Pagination/i.test(meta.friendlyName)) {
+        relaySessionCache.likedPageQuery = {
+          friendlyName: String(meta.friendlyName),
+          docId: String(meta.docId),
+          variables: meta.variables,
+          cursorKey: findCursorKey(meta.variables) || 'after'
+        };
+      }
+    }
     if (
       meta.friendlyName &&
       /BarcelonaPostPageDirectRepliesRefetchQuery|BarcelonaPostPageDownwardQuery|PostPage|Replies|Thread/i.test(meta.friendlyName) &&
@@ -445,7 +521,9 @@
     const count =
       Object.keys(batch.entities.posts || {}).length +
       Object.keys(batch.entities.users || {}).length;
-    const hasPageInfo = Object.keys(batch.collections?.replyPageInfoByPostId || {}).length > 0;
+    const hasPageInfo =
+      Object.keys(batch.collections?.replyPageInfoByPostId || {}).length > 0 ||
+      Object.keys(batch.collections?.feedPageInfoByKey || {}).length > 0;
     if (!count && !hasPageInfo) return 0;
 
     indexBatchPostPks(batch);
@@ -471,6 +549,39 @@
 
   let likedHtmlInFlight = null;
 
+  const SAVED_SCRIPT_INCLUDE_RE = /(BarcelonaSaved|SavedPageViewer|SavedPageRefetch|SavedPosts|saved_posts|saved_media|xdt_api__v1__feed__saved|saved_posts_connection|saved_media_connection)/i;
+  const SAVED_SCRIPT_STRONG_RE = /(saved_posts|saved_media|xdt_api__v1__feed__saved)/i;
+  const SAVED_SCRIPT_EXCLUDE_RE = /(BarcelonaRightPanel|BarcelonaLoggedOutRelatedPosts|SuggestedUsers|BarcelonaFeedQuery|BarcelonaForYou|FollowingFeed|BarcelonaLiked|liked_media|liked_posts|xdt_api__v1__feed__liked)/i;
+
+  const LIKED_SCRIPT_INCLUDE_RE = /(liked_media|liked_posts|xdt_api__v1__feed__liked|BarcelonaLikedPageViewer|BarcelonaLikedPageRefetch)/i;
+  const LIKED_SCRIPT_STRONG_RE = /(liked_media|liked_posts|xdt_api__v1__feed__liked)/i;
+  const LIKED_SCRIPT_EXCLUDE_RE = /(BarcelonaSaved|saved_media|saved_posts|xdt_api__v1__feed__saved|BarcelonaFeedQuery|BarcelonaForYou|FollowingFeed|BarcelonaRightPanel|BarcelonaLoggedOutRelatedPosts|SuggestedUsers)/i;
+
+  function isSavedScriptBlock(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    if (!SAVED_SCRIPT_INCLUDE_RE.test(raw)) return false;
+    if (SAVED_SCRIPT_EXCLUDE_RE.test(raw) && !SAVED_SCRIPT_STRONG_RE.test(raw)) {
+      return false;
+    }
+    return true;
+  }
+
+  function isLikedScriptBlock(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    if (!LIKED_SCRIPT_INCLUDE_RE.test(raw)) return false;
+    if (LIKED_SCRIPT_EXCLUDE_RE.test(raw) && !LIKED_SCRIPT_STRONG_RE.test(raw)) {
+      return false;
+    }
+    return true;
+  }
+
+  function stripPageInfoIfCursorPresent(batch, canonicalKey) {
+    if (!batch?.collections?.feedPageInfoByKey) return;
+    if (TCO.Store?.getFeedPageInfo?.(canonicalKey)?.endCursor) {
+      delete batch.collections.feedPageInfoByKey[canonicalKey];
+    }
+  }
+
   function fetchLikedFeedFromHtml() {
     if (likedHtmlInFlight) return likedHtmlInFlight;
     if (typeof fetch !== 'function') return Promise.resolve({ ok: false });
@@ -487,27 +598,23 @@
         }
         return resp.text().then((html) => {
           const blocks = extractSjsScriptsFromHtml(html);
+          extractFeedPageQueryFromBlocks('liked', html, blocks);
+          const alreadyHasPosts = (TCO.Store?.getFeedPosts?.('liked')?.length || 0) > 0;
           let firstCommit = true;
           let totalLiked = 0;
           for (const raw of blocks) {
-            if (!raw) continue;
-            if (
-              raw.includes('BarcelonaRightPanel') ||
-              raw.includes('BarcelonaLoggedOutRelatedPosts') ||
-              raw.includes('SuggestedUsers')
-            ) {
-              continue;
-            }
+            if (!isLikedScriptBlock(raw)) continue;
             try {
               const json = JSON.parse(raw);
               const batch = TCO.RelayParser?.normalizeRelayPayload?.(
                 json,
                 { source: 'liked_sjs', friendlyName: 'BarcelonaLikedPageViewerQuery' },
-                { feedKey: 'liked', pathname: '/liked', source: 'liked_sjs' }
+                { feedKey: 'liked', pathname: '/liked', source: 'liked_sjs', strictCollection: true }
               );
               const likedLen = batch?.collections?.feedsByKey?.liked?.length || 0;
               if (likedLen > 0) {
-                ingestParsedBatch(batch, { commitFeed: true, append: !firstCommit });
+                stripPageInfoIfCursorPresent(batch, 'liked');
+                ingestParsedBatch(batch, { commitFeed: true, append: alreadyHasPosts || !firstCommit });
                 firstCommit = false;
                 totalLiked += likedLen;
               }
@@ -532,19 +639,6 @@
   let savedHtmlInFlight = null;
   let savedFallbackTimer = null;
 
-  const SAVED_SCRIPT_INCLUDE_RE = /(BarcelonaSaved|SavedPageViewer|SavedPosts|saved_posts|saved_media|xdt_api__v1__feed__saved|saved_posts_connection|saved_media_connection)/i;
-  const SAVED_SCRIPT_STRONG_RE = /(saved_posts|saved_media|xdt_api__v1__feed__saved)/i;
-  const SAVED_SCRIPT_EXCLUDE_RE = /(BarcelonaRightPanel|BarcelonaLoggedOutRelatedPosts|SuggestedUsers|BarcelonaFeedQuery|BarcelonaForYou|FollowingFeed|BarcelonaLiked)/i;
-
-  function isSavedScriptBlock(raw) {
-    if (!raw || typeof raw !== 'string') return false;
-    if (!SAVED_SCRIPT_INCLUDE_RE.test(raw)) return false;
-    if (SAVED_SCRIPT_EXCLUDE_RE.test(raw) && !SAVED_SCRIPT_STRONG_RE.test(raw)) {
-      return false;
-    }
-    return true;
-  }
-
   function fetchSavedFeedFromHtml() {
     if (savedHtmlInFlight) return savedHtmlInFlight;
     if (typeof fetch !== 'function') return Promise.resolve({ ok: false });
@@ -562,6 +656,8 @@
         }
         return resp.text().then((html) => {
           const blocks = extractSjsScriptsFromHtml(html);
+          extractFeedPageQueryFromBlocks('saved', html, blocks);
+          const alreadyHasPosts = (TCO.Store?.getFeedPosts?.('saved')?.length || 0) > 0;
           let firstCommit = true;
           let totalSaved = 0;
           for (const raw of blocks) {
@@ -571,11 +667,12 @@
               const batch = TCO.RelayParser?.normalizeRelayPayload?.(
                 json,
                 { source: 'saved_sjs', friendlyName: 'BarcelonaSavedPageViewerQuery' },
-                { feedKey: 'saved', pathname: '/saved', source: 'saved_sjs' }
+                { feedKey: 'saved', pathname: '/saved', source: 'saved_sjs', strictCollection: true }
               );
               const savedLen = batch?.collections?.feedsByKey?.saved?.length || 0;
               if (savedLen > 0) {
-                ingestParsedBatch(batch, { commitFeed: true, append: !firstCommit });
+                stripPageInfoIfCursorPresent(batch, 'saved');
+                ingestParsedBatch(batch, { commitFeed: true, append: alreadyHasPosts || !firstCommit });
                 firstCommit = false;
                 totalSaved += savedLen;
               }
@@ -600,32 +697,305 @@
   function scanCurrentPageSavedScripts() {
     if (!/^\/saved(\/|$)/i.test(location.pathname || '')) return 0;
     if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return 0;
+    const alreadyHasPosts = (TCO.Store?.getFeedPosts?.('saved')?.length || 0) > 0;
     let firstCommit = true;
     let totalSaved = 0;
     const scripts = document.querySelectorAll('script[type="application/json"]');
+    const scriptTexts = [];
     for (const el of scripts) {
       const raw = el?.textContent || '';
       if (!raw || raw.length < 40) continue;
+      scriptTexts.push(raw);
       if (!isSavedScriptBlock(raw)) continue;
       try {
         const json = JSON.parse(raw);
         const batch = TCO.RelayParser?.normalizeRelayPayload?.(
           json,
           { source: 'saved_sjs', friendlyName: 'BarcelonaSavedPageViewerQuery' },
-          { feedKey: 'saved', pathname: '/saved', source: 'saved_sjs' }
+          { feedKey: 'saved', pathname: '/saved', source: 'saved_sjs', strictCollection: true }
         );
         const savedLen = batch?.collections?.feedsByKey?.saved?.length || 0;
-        if (savedLen > 0) {
-          ingestParsedBatch(batch, { commitFeed: true, append: !firstCommit });
-          firstCommit = false;
-          totalSaved += savedLen;
+        const hasPi = Boolean(batch?.collections?.feedPageInfoByKey?.saved);
+        if (savedLen > 0 || hasPi) {
+          stripPageInfoIfCursorPresent(batch, 'saved');
+          ingestParsedBatch(batch, { commitFeed: savedLen > 0, append: alreadyHasPosts || !firstCommit });
+          if (savedLen > 0) {
+            firstCommit = false;
+            totalSaved += savedLen;
+          }
         }
       } catch (_) {}
     }
+    extractFeedPageQueryFromBlocks('saved', '', scriptTexts);
     if (totalSaved > 0) {
       TCO.Runtime?.resync?.();
     }
     return totalSaved;
+  }
+
+  function scanCurrentPageLikedScripts() {
+    if (!/^\/liked(\/|$)/i.test(location.pathname || '')) return 0;
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return 0;
+    const alreadyHasPosts = (TCO.Store?.getFeedPosts?.('liked')?.length || 0) > 0;
+    let firstCommit = true;
+    let totalLiked = 0;
+    const scripts = document.querySelectorAll('script[type="application/json"]');
+    const scriptTexts = [];
+    for (const el of scripts) {
+      const raw = el?.textContent || '';
+      if (!raw || raw.length < 40) continue;
+      scriptTexts.push(raw);
+      if (!isLikedScriptBlock(raw)) continue;
+      try {
+        const json = JSON.parse(raw);
+        const batch = TCO.RelayParser?.normalizeRelayPayload?.(
+          json,
+          { source: 'liked_sjs', friendlyName: 'BarcelonaLikedPageViewerQuery' },
+          { feedKey: 'liked', pathname: '/liked', source: 'liked_sjs', strictCollection: true }
+        );
+        const likedLen = batch?.collections?.feedsByKey?.liked?.length || 0;
+        const hasPi = Boolean(batch?.collections?.feedPageInfoByKey?.liked);
+        if (likedLen > 0 || hasPi) {
+          stripPageInfoIfCursorPresent(batch, 'liked');
+          ingestParsedBatch(batch, { commitFeed: likedLen > 0, append: alreadyHasPosts || !firstCommit });
+          if (likedLen > 0) {
+            firstCommit = false;
+            totalLiked += likedLen;
+          }
+        }
+      } catch (_) {}
+    }
+    extractFeedPageQueryFromBlocks('liked', '', scriptTexts);
+    if (totalLiked > 0) {
+      TCO.Runtime?.resync?.();
+    }
+    return totalLiked;
+  }
+
+  function extractFeedPageQueryFromBlocks(feedKey, html, blocks) {
+    const canonicalKey = normalizeFeedKey(feedKey);
+    if (canonicalKey !== 'saved' && canonicalKey !== 'liked') return null;
+    const targetName = canonicalKey === 'saved'
+      ? 'BarcelonaSavedPageRefetchableQuery'
+      : 'BarcelonaLikedPageRefetchableQuery';
+    const cacheField = canonicalKey === 'saved' ? 'savedPageQuery' : 'likedPageQuery';
+
+    const scanTokenSource = (src) => {
+      if (!src || typeof src !== 'string') return;
+      if (!relaySessionCache.lsd) {
+        const lsdMatch =
+          src.match(/\["LSD"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
+          src.match(/"LSD"[^}]{0,120}"token"\s*:\s*"([^"]+)"/);
+        if (lsdMatch?.[1]) relaySessionCache.lsd = String(lsdMatch[1]);
+      }
+      if (!relaySessionCache.fbDtsg) {
+        const dtsgMatch =
+          src.match(/\["DTSGInitialData"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
+          src.match(/"DTSGInitialData"[^}]{0,120}"token"\s*:\s*"([^"]+)"/);
+        if (dtsgMatch?.[1]) relaySessionCache.fbDtsg = String(dtsgMatch[1]);
+      }
+    };
+    if (typeof html === 'string' && html) scanTokenSource(html);
+
+    const scriptBlocks = Array.isArray(blocks) ? blocks : extractSjsScriptsFromHtml(html);
+    let found = null;
+    for (const raw of scriptBlocks) {
+      if (!raw || typeof raw !== 'string') continue;
+      scanTokenSource(raw);
+      if (found || !raw.includes(targetName)) continue;
+      if (!raw.includes('queryID') && !raw.includes('doc_id') && !raw.includes('docId') && !raw.includes('variables')) {
+        continue;
+      }
+      let json;
+      try {
+        json = JSON.parse(raw);
+      } catch (_) {
+        continue;
+      }
+      const visited = new WeakSet();
+      const stack = [{ node: json, hintName: '' }];
+      let steps = 0;
+      const MAX_STEPS = 20000;
+      while (stack.length && steps < MAX_STEPS && !found) {
+        steps++;
+        const { node, hintName } = stack.pop();
+        if (!node || typeof node !== 'object' || visited.has(node)) continue;
+        visited.add(node);
+        let localHint = hintName;
+        if (Array.isArray(node)) {
+          let tupleName = '';
+          let tupleDocId = '';
+          for (const item of node) {
+            if (typeof item === 'string') {
+              if (item.includes(targetName)) tupleName = targetName;
+              else if (!tupleDocId && /^\d{6,}$/.test(item)) tupleDocId = item;
+            } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+              const objName = String(item.queryName || item.friendlyName || item.name || item.preloadID || '');
+              const objDoc = String(item.queryID || item.doc_id || item.docId || '').trim();
+              const objVars = item.variables && typeof item.variables === 'object' && !Array.isArray(item.variables) ? item.variables : null;
+              if ((objName.includes(targetName) || tupleName || localHint) && objDoc && objVars) {
+                found = { friendlyName: targetName, docId: objDoc, variables: objVars };
+                break;
+              }
+              stack.push({ node: item, hintName: tupleName || localHint });
+            }
+          }
+          if (!found && tupleName) localHint = tupleName;
+          continue;
+        }
+        const objName = String(node.queryName || node.friendlyName || node.name || node.preloadID || '');
+        if (objName.includes(targetName)) localHint = targetName;
+        const objDoc = String(node.queryID || node.doc_id || node.docId || '').trim();
+        const objVars = node.variables && typeof node.variables === 'object' && !Array.isArray(node.variables) ? node.variables : null;
+        if ((objName.includes(targetName) || localHint) && objDoc && objVars) {
+          found = { friendlyName: targetName, docId: objDoc, variables: objVars };
+          break;
+        }
+        const vals = Object.values(node);
+        for (let i = vals.length - 1; i >= 0; i--) {
+          const child = vals[i];
+          if (child && typeof child === 'object' && !visited.has(child)) {
+            stack.push({ node: child, hintName: localHint });
+          }
+        }
+      }
+    }
+    if (found) {
+      relaySessionCache[cacheField] = {
+        friendlyName: found.friendlyName,
+        docId: found.docId,
+        variables: found.variables,
+        cursorKey: findCursorKey(found.variables) || 'after'
+      };
+    }
+    return relaySessionCache[cacheField];
+  }
+
+  function scanCurrentPageTokensAndQuery(canonicalKey) {
+    if (canonicalKey !== 'saved' && canonicalKey !== 'liked') return;
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+    const scripts = document.querySelectorAll('script[type="application/json"]');
+    const blocks = [];
+    for (const el of scripts) {
+      const raw = el?.textContent || '';
+      if (raw && raw.length >= 40) blocks.push(raw);
+    }
+    if (blocks.length) {
+      extractFeedPageQueryFromBlocks(canonicalKey, '', blocks);
+    }
+  }
+
+  function fetchMoreFeed(feedKey) {
+    const canonicalKey = normalizeFeedKey(feedKey);
+    if (canonicalKey !== 'saved' && canonicalKey !== 'liked') {
+      scrollFeedDown();
+      return Promise.resolve({ ok: true, via: 'scroll' });
+    }
+    if (feedMoreInFlight.has(canonicalKey)) {
+      return feedMoreInFlight.get(canonicalKey);
+    }
+    scanCurrentPageTokensAndQuery(canonicalKey);
+    ensureRelayTokens();
+
+    let pageInfo = TCO.Store?.getFeedPageInfo?.(canonicalKey) || null;
+    if (pageInfo && pageInfo.hasNextPage === false) {
+      return Promise.resolve({ ok: true, exhausted: true, addedCount: 0, hasNextPage: false });
+    }
+
+    if (!pageInfo?.endCursor) {
+      if (canonicalKey === 'saved') scanCurrentPageSavedScripts();
+      else scanCurrentPageLikedScripts();
+      pageInfo = TCO.Store?.getFeedPageInfo?.(canonicalKey) || null;
+    }
+
+    const q = canonicalKey === 'saved'
+      ? (relaySessionCache.savedPageQuery || DEFAULT_SAVED_PAGE_QUERY)
+      : (relaySessionCache.likedPageQuery || DEFAULT_LIKED_PAGE_QUERY);
+    const hasTokens = Boolean(relaySessionCache.lsd || relaySessionCache.fbDtsg);
+    if (!(pageInfo?.hasNextPage && pageInfo?.endCursor && q?.docId && hasTokens && typeof fetch === 'function')) {
+      scrollFeedDown();
+      return Promise.resolve({ ok: true, via: 'scroll' });
+    }
+
+    const prevCursor = String(pageInfo.endCursor);
+    let nextVars = {};
+    try {
+      nextVars = {
+        ...DEFAULT_BARCELONA_PV_FLAGS,
+        ...(relaySessionCache.pvFlags || {}),
+        ...JSON.parse(JSON.stringify(q.variables || {}))
+      };
+    } catch (_) {
+      nextVars = {
+        ...DEFAULT_BARCELONA_PV_FLAGS,
+        ...(relaySessionCache.pvFlags || {}),
+        ...(q.variables || {})
+      };
+    }
+    nextVars[q.cursorKey || 'after'] = prevCursor;
+    nextVars.first = Math.max(Number(nextVars.first) || 0, 8);
+
+    const body = new URLSearchParams();
+    body.set('doc_id', String(q.docId));
+    body.set('variables', JSON.stringify(nextVars));
+    body.set('fb_api_req_friendly_name', String(q.friendlyName));
+    body.set('fb_api_caller_class', 'RelayModern');
+    if (relaySessionCache.lsd) body.set('lsd', String(relaySessionCache.lsd));
+    if (relaySessionCache.fbDtsg) body.set('fb_dtsg', String(relaySessionCache.fbDtsg));
+
+    const prevCount = (TCO.Store?.getFeedPosts?.(canonicalKey) || []).length;
+    TCO.Store?.setFeedPageLoading?.(canonicalKey, true);
+
+    const task = fetch(`${getBaseOrigin()}/api/graphql`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString()
+    })
+      .then((resp) => {
+        const finalUrl = String(resp?.url || '');
+        if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
+          return { ok: false, reason: 'session_expired' };
+        }
+        if (!resp || !resp.ok) {
+          return { ok: false, reason: `http_${resp?.status || 0}` };
+        }
+        return resp.text().then((raw) => {
+          const payloads = parseFallbackTapPayloads({ rawText: raw });
+          for (const json of payloads) {
+            const batch = TCO.RelayParser?.normalizeRelayPayload?.(
+              json,
+              { source: 'relay', friendlyName: q.friendlyName },
+              { feedKey: canonicalKey, pathname: `/${canonicalKey}`, source: 'relay', strictCollection: true }
+            );
+            if (batch) {
+              ingestParsedBatch(batch, { commitFeed: true, append: true });
+            }
+          }
+          const nextCount = (TCO.Store?.getFeedPosts?.(canonicalKey) || []).length;
+          const addedCount = Math.max(0, nextCount - prevCount);
+          let nextPi = TCO.Store?.getFeedPageInfo?.(canonicalKey) || null;
+          if (addedCount === 0 && nextPi?.endCursor === prevCursor && nextPi?.hasNextPage !== false) {
+            TCO.Store?.commitFeedPageInfo?.(canonicalKey, { endCursor: prevCursor, hasNextPage: false });
+            nextPi = TCO.Store?.getFeedPageInfo?.(canonicalKey) || nextPi;
+          }
+          TCO.Runtime?.resync?.();
+          return {
+            ok: true,
+            via: 'graphql',
+            addedCount,
+            hasNextPage: Boolean(nextPi?.hasNextPage)
+          };
+        });
+      })
+      .catch(() => ({ ok: false, reason: 'network_error' }))
+      .finally(() => {
+        TCO.Store?.setFeedPageLoading?.(canonicalKey, false);
+        feedMoreInFlight.delete(canonicalKey);
+      });
+
+    feedMoreInFlight.set(canonicalKey, task);
+    return task;
   }
 
   function ensureSavedFeedHydrated({ delayMs = 0 } = {}) {
@@ -1421,23 +1791,27 @@
     if (payload && typeof payload === 'object' && TCO.RelayParser?.normalizeRelayPayload) {
       const detailId = getPostDetailId() || '';
       const isSearchPage = /^\/search(\/|$)/i.test(location.pathname);
-      const isLikedQuery = /BarcelonaLikedPageViewerQuery|LikedPageViewer/i.test(fname);
-      const isSavedQuery = /BarcelonaSavedPageViewerQuery|BarcelonaSaved|SavedPageViewer|SavedPosts|saved_posts|saved_media|xdt_api__v1__feed__saved|Saved/i.test(fname);
+      const isMutation = /Mutation/i.test(fname);
+      const isLikedQuery = !isMutation && /BarcelonaLikedPageViewer|BarcelonaLikedPageRefetch|LikedPageViewer|LikedPageRefetch|LikedTimeline|LikedPosts|liked_posts|liked_media|xdt_api__v1__feed__liked/i.test(fname);
+      const isSavedQuery = !isMutation && /BarcelonaSavedPageViewer|BarcelonaSavedPageRefetch|SavedPageViewer|SavedPageRefetch|SavedTimeline|SavedPosts|saved_posts|saved_media|xdt_api__v1__feed__saved/i.test(fname);
       const isSidebarNoise = /RightPanel|Suggested|LoggedOutRelated/i.test(fname);
       const isLikedRoute = /^\/liked(\/|$)/i.test(location.pathname || '');
       const isSavedRoute = /^\/saved(\/|$)/i.test(location.pathname || '');
       const freshPendingKey = pendingFeedTarget && (Date.now() - pendingFeedTarget.ts <= PENDING_FEED_TTL_MS)
         ? pendingFeedTarget.key
         : '';
-      const hasExplicitTabName = /Liked|BarcelonaLikedPageViewerQuery|LikedPageViewer|BarcelonaSaved|SavedPageViewer|SavedPosts|xdt_api__v1__feed__saved|Saved|Following|Search|ForYou|Profile|UserPosts|RightPanel|Suggested|LoggedOutRelated/i.test(fname);
+      const hasExplicitTabName = !isMutation && /BarcelonaLikedPageViewer|BarcelonaLikedPageRefetch|LikedPageViewer|LikedPageRefetch|LikedTimeline|LikedPosts|BarcelonaSavedPageViewer|BarcelonaSavedPageRefetch|SavedPageViewer|SavedPageRefetch|SavedTimeline|SavedPosts|xdt_api__v1__feed__saved|xdt_api__v1__feed__liked|Following|Search|ForYou|Profile|UserPosts|RightPanel|Suggested|LoggedOutRelated/i.test(fname);
       const hasSavedKeys = Boolean(TCO.RelayParser?.hasSavedPayloadKeys?.(payload));
-      const allowSaved = isSavedQuery || hasSavedKeys;
+      const hasLikedKeys = Boolean(TCO.RelayParser?.hasLikedPayloadKeys?.(payload));
+      const allowSaved = (isSavedQuery || hasSavedKeys) && !isLikedQuery && !(hasLikedKeys && !hasSavedKeys);
+      const allowLiked = (isLikedQuery || hasLikedKeys) && !allowSaved;
       if (TCO.isDevBuild?.() && isSavedRoute && (fname || payload?.data)) {
         console.debug('[TCO-SAVED-TAP]', {
           friendlyName: fname,
           dataKeys: Object.keys(payload?.data || {}),
           isSavedQuery,
-          hasSavedKeys
+          hasSavedKeys,
+          allowSaved
         });
       }
       const opts = {
@@ -1447,19 +1821,22 @@
         source: 'relay',
         pathname: location.pathname
       };
-      if (isLikedQuery) {
+      if (allowLiked) {
         opts.feedKey = 'liked';
+        opts.strictCollection = true;
       } else if (allowSaved) {
         opts.feedKey = 'saved';
-      } else if (freshPendingKey && freshPendingKey !== 'saved' && !hasExplicitTabName) {
+        opts.strictCollection = true;
+      } else if (freshPendingKey && freshPendingKey !== 'saved' && freshPendingKey !== 'liked' && !hasExplicitTabName) {
         opts.feedKey = freshPendingKey;
       }
       const batch = TCO.RelayParser.normalizeRelayPayload(payload, meta, opts);
       const blockedOnSaved = (isSavedRoute || freshPendingKey === 'saved') && !allowSaved;
+      const blockedOnLiked = (isLikedRoute || freshPendingKey === 'liked') && !allowLiked;
       const shouldCommit = !isSidebarNoise &&
-        !(isLikedRoute && !isLikedQuery && hasExplicitTabName) &&
         !blockedOnSaved &&
-        (isOnHomeFeed() || isSearchPage || Boolean(freshPendingKey) || isLikedQuery || allowSaved);
+        !blockedOnLiked &&
+        (isOnHomeFeed() || isSearchPage || Boolean(freshPendingKey) || allowLiked || allowSaved);
       ingestParsedBatch(batch, {
         commitFeed: shouldCommit,
         detailId
@@ -1997,7 +2374,23 @@
   }
 
   function scrollFeedDown() {
-    window.scrollBy({ top: Math.max(window.innerHeight * 1.4, 900), behavior: 'auto' });
+    const winStep = Math.max((typeof window !== 'undefined' ? window.innerHeight : 700) * 1.4, 900);
+    if (typeof window !== 'undefined' && typeof window.scrollBy === 'function') {
+      window.scrollBy({ top: winStep, behavior: 'auto' });
+    }
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function' && typeof getComputedStyle === 'function') {
+      try {
+        const candidates = document.querySelectorAll('main, section, div');
+        for (const el of candidates) {
+          if (!el || isForeign(el)) continue;
+          if (!(el.scrollHeight > el.clientHeight + 80)) continue;
+          const style = getComputedStyle(el);
+          if (style && /(auto|scroll)/i.test(String(style.overflowY || ''))) {
+            el.scrollTop += Math.max(el.clientHeight * 1.4, 900);
+          }
+        }
+      } catch (_) {}
+    }
   }
 
   function openNativeComposer() {
@@ -2440,8 +2833,11 @@
     normalizeRelayPayload: (payload, focalPostId = '') => TCO.RelayParser?.normalizeRelayPayload?.(payload, null, { focalPostId }),
     fetchPostDetailReplies,
     fetchMorePostReplies,
+    fetchMoreFeed,
     hydratePostContext,
     fetchSavedFeedFromHtml,
+    scanCurrentPageSavedScripts,
+    scanCurrentPageLikedScripts,
     ensureSavedFeedHydrated,
     openPostDetail,
     navigateFeed,

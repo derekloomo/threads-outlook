@@ -454,6 +454,7 @@
       },
       collections: {
         feedsByKey: Object.create(null),
+        feedPageInfoByKey: Object.create(null),
         repliesByPostId: Object.create(null),
         ancestorsByPostId: Object.create(null),
         replyPageInfoByPostId: Object.create(null),

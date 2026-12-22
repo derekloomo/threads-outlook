@@ -6,6 +6,18 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.7.4] - 2026-12-22
+
+- **修復「已儲存」與「已讚好」連續載入更多**：支援 GraphQL 游標連續多頁翻頁與內層捲動容器相容，點擊 Load More 可順暢載入後續貼文。
+- **嚴格隔離資料夾解析與分頁保護**：將「已儲存」與「已讚好」資料解析完全分離，防止貼文跨資料夾混亂污染，並避免巢狀分頁資料覆蓋主清單游標。
+- **修復私訊圖片點擊暫時解鎖與 Lightbox**：在私訊內點擊模糊圖片暫時解鎖後會即時顯示圖片、保留對話捲動位置，並補齊圖片載入失敗後備與大圖 Lightbox 檢視。
+
+---
+
+- **Fixed Multi-Page Load More in Saved & Liked**: Added GraphQL cursor-based multi-page pagination with inner scroll container fallback so Load More continuously loads older posts.
+- **Strict Saved & Liked Isolation**: Isolated Saved and Liked payload parsing to prevent cross-folder post mixing and protected main list pagination cursors from nested overrides.
+- **Fixed DM Temporary Media Unlock & Lightbox**: Clicking blurred images in Direct Messages now immediately reveals them while preserving chat scroll position, with image error fallback and Lightbox support.
+
 ## [1.7.3] - 2026-12-21
 
 - **深色模式**：新增經典郵件深色主題，支援淺色／深色即時切換、設定視窗深色同步、重新整理零閃白與圖示深色相容。

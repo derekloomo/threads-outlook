@@ -144,6 +144,7 @@
           search: [],
           profile: []
         },
+        feedPageInfoByKey: Object.create(null),
         repliesByPostId: Object.create(null),
         ancestorsByPostId: Object.create(null),
         replyPageInfoByPostId: Object.create(null),
@@ -151,6 +152,7 @@
         dmMessageIdsByThreadId: Object.create(null),
         dmPageInfoByThreadId: Object.create(null)
       };
+      this.feedPageInfoByKey = new Map();
       this._postOrder = new Set();
       this._dmMsgOrder = new Set();
       this.pending = {
@@ -1383,6 +1385,63 @@
       return { changed: Boolean(changed || pageInfoChanged), replies: nextResolved };
     }
 
+    commitFeedPageInfo(feedKey, pageInfo, { silent = false } = {}) {
+      const normKey = normalizeFeedKey(feedKey);
+      if (!normKey || !pageInfo || typeof pageInfo !== 'object') {
+        return { changed: false };
+      }
+      const prev = this.feedPageInfoByKey.get(normKey) || this.collections.feedPageInfoByKey[normKey] || null;
+      const incomingCursor = pageInfo.endCursor ? String(pageInfo.endCursor) : '';
+      const explicitFalse = pageInfo.hasNextPage === false;
+      if (!incomingCursor && !explicitFalse && prev?.endCursor) {
+        if (prev.loadingMore !== false) {
+          const nextKept = { ...prev, loadingMore: false };
+          this.feedPageInfoByKey.set(normKey, nextKept);
+          this.collections.feedPageInfoByKey[normKey] = nextKept;
+          if (!silent) this.notifySlices(['feed']);
+          return { changed: true };
+        }
+        return { changed: false };
+      }
+      const nextPage = {
+        endCursor: incomingCursor,
+        hasNextPage: explicitFalse ? false : Boolean(pageInfo.hasNextPage && incomingCursor),
+        loadingMore: false
+      };
+      const changed =
+        !prev ||
+        prev.endCursor !== nextPage.endCursor ||
+        prev.hasNextPage !== nextPage.hasNextPage ||
+        prev.loadingMore !== nextPage.loadingMore;
+      this.feedPageInfoByKey.set(normKey, nextPage);
+      this.collections.feedPageInfoByKey[normKey] = nextPage;
+      if (!silent && changed) {
+        this.notifySlices(['feed']);
+      }
+      return { changed };
+    }
+
+    getFeedPageInfo(feedKey) {
+      const normKey = normalizeFeedKey(feedKey);
+      return this.feedPageInfoByKey.get(normKey) || this.collections.feedPageInfoByKey[normKey] || null;
+    }
+
+    setFeedPageLoading(feedKey, loadingMore) {
+      const normKey = normalizeFeedKey(feedKey);
+      if (!normKey) return;
+      const prev = this.feedPageInfoByKey.get(normKey) || this.collections.feedPageInfoByKey[normKey] || {
+        endCursor: '',
+        hasNextPage: false,
+        loadingMore: false
+      };
+      const flag = Boolean(loadingMore);
+      if (prev.loadingMore === flag) return;
+      const next = { ...prev, loadingMore: flag };
+      this.feedPageInfoByKey.set(normKey, next);
+      this.collections.feedPageInfoByKey[normKey] = next;
+      this.notifySlices(['feed']);
+    }
+
     getReplyPageInfo(postId) {
       if (!postId) return null;
       return this.collections.replyPageInfoByPostId[String(postId)] || null;
@@ -1929,6 +1988,15 @@
         }
       }
 
+      const feedPageInfoMap = collections.feedPageInfoByKey || {};
+      for (const [rawKey, info] of Object.entries(feedPageInfoMap)) {
+        if (!rawKey || !info || typeof info !== 'object') continue;
+        const fpRes = this.commitFeedPageInfo(rawKey, info, { silent: true });
+        if (fpRes.changed) {
+          dirtySlices.add('feed');
+        }
+      }
+
       const hasDmThreads = Boolean(entities.dmThreads && Object.keys(entities.dmThreads).length);
       const hasDmMsgs = Boolean(collections.dmMessageIdsByThreadId && Object.keys(collections.dmMessageIdsByThreadId).length);
       const dmPageInfoMap = collections.dmPageInfoByThreadId || {};
@@ -1976,7 +2044,7 @@
             feedKey: normalizeFeedKey(this.activeFeedKind),
             capturedAt: Date.now(),
             entities: { users: {}, posts: {}, dmThreads: {}, dmMessages: {} },
-            collections: { feedsByKey: {}, repliesByPostId: {}, ancestorsByPostId: {}, replyPageInfoByPostId: {}, dmMessageIdsByThreadId: {}, dmPageInfoByThreadId: {} }
+            collections: { feedsByKey: {}, feedPageInfoByKey: {}, repliesByPostId: {}, ancestorsByPostId: {}, replyPageInfoByPostId: {}, dmMessageIdsByThreadId: {}, dmPageInfoByThreadId: {} }
           };
 
       const cloneJson = (obj) => JSON.parse(JSON.stringify(obj));
@@ -1985,6 +2053,7 @@
       base.entities.dmThreads = cloneJson(this.entities.dmThreads || {});
       base.entities.dmMessages = cloneJson(this.entities.dmMessages || {});
       base.collections.feedsByKey = cloneJson(this.collections.feedsByKey || {});
+      base.collections.feedPageInfoByKey = cloneJson(this.collections.feedPageInfoByKey || {});
       base.collections.repliesByPostId = cloneJson(this.collections.repliesByPostId || {});
       base.collections.ancestorsByPostId = cloneJson(this.collections.ancestorsByPostId || {});
       base.collections.replyPageInfoByPostId = cloneJson(this.collections.replyPageInfoByPostId || {});
@@ -2264,6 +2333,15 @@
   );
   Store.setReplyPageLoading = (postId, loadingMore) => (
     activeStore ? activeStore.setReplyPageLoading(postId, loadingMore) : undefined
+  );
+  Store.commitFeedPageInfo = (feedKey, pageInfo, opts) => (
+    activeStore ? activeStore.commitFeedPageInfo(feedKey, pageInfo, opts) : { changed: false }
+  );
+  Store.getFeedPageInfo = (feedKey) => (
+    activeStore ? activeStore.getFeedPageInfo(feedKey) : null
+  );
+  Store.setFeedPageLoading = (feedKey, loadingMore) => (
+    activeStore ? activeStore.setFeedPageLoading(feedKey, loadingMore) : undefined
   );
   Store.subscribe = (sliceOrFn, listener) => (
     activeStore ? activeStore.subscribe(sliceOrFn, listener) : () => {}
