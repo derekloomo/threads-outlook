@@ -4316,7 +4316,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     pgFetchPromise && typeof pgFetchPromise.then === 'function' &&
     pgFetchCalls36.length === 1 &&
     pgFetchCalls36[0].url.endsWith('/api/graphql') &&
-    pgParams.get('doc_id') === '29558240287163192' &&
+    pgParams.get('doc_id') === '42109323065333184' &&
     pgParams.get('fb_api_req_friendly_name') === 'BarcelonaSavedPageRefetchableQuery' &&
     pgParams.get('lsd') === 'lsd_pg_1' &&
     pgParams.get('fb_dtsg') === 'dtsg_pg_1' &&
@@ -4537,12 +4537,12 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   // Also ensure in-flight doesn't block synchronous second test by using liked for clean second test or checking doc_id/cursor
   mpTco.FeedAdapter.fetchMoreFeed('liked'); // first hydrates CUR_L1 from DOM? No, let's seed CUR_L1 explicitly:
   assert(
-    sCall1.get('doc_id') === '29558240287163192' &&
+    sCall1.get('doc_id') === '42109323065333184' &&
     JSON.parse(sCall1.get('variables') || '{}').after === 'CUR_1' &&
     !mpStore.collections.feedsByKey.saved.includes('SP_STALE'),
     `36h saved page 1->2 call mismatch: ${sCall1.toString()}`
   );
-  // Seed liked Page 1 & verify DEFAULT_LIKED_PAGE_QUERY docId 30005957508997251 + append
+  // Seed liked Page 1 & verify DEFAULT_LIKED_PAGE_QUERY docId 29251222114573202 + append
   const mpCalls36h2 = [];
   mpSandbox36h.fetch = (url, init) => {
     mpCalls36h2.push({ url, body: init?.body || '' });
@@ -4564,7 +4564,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   mpTcoB.FeedAdapter.fetchMoreFeed('saved');
   const sCall2 = new URLSearchParams(mpCalls36h2[0]?.body || '');
   assert(
-    sCall2.get('doc_id') === '29558240287163192' &&
+    sCall2.get('doc_id') === '42109323065333184' &&
     JSON.parse(sCall2.get('variables') || '{}').after === 'CUR_2',
     `36h saved page 2->3 MUST send CUR_2 (not stale DOM CUR_1), got ${sCall2.toString()}`
   );
@@ -4574,9 +4574,9 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   mpTcoB.FeedAdapter.fetchMoreFeed('liked');
   const lCall2 = new URLSearchParams(mpCalls36h2[1]?.body || '');
   assert(
-    lCall2.get('doc_id') === '30005957508997251' &&
+    lCall2.get('doc_id') === '29251222114573202' &&
     JSON.parse(lCall2.get('variables') || '{}').after === 'CUR_L2',
-    `36h liked page 2->3 MUST send doc_id 30005957508997251 and CUR_L2, got ${lCall2.toString()}`
+    `36h liked page 2->3 MUST send doc_id 29251222114573202 and CUR_L2, got ${lCall2.toString()}`
   );
 
   // 39. DM media temporary unlock re-render, re-blur & Lightbox lookup
@@ -5487,7 +5487,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   const svParams46 = new URLSearchParams(rfCalls46[0]?.init?.body || '');
   const svVars46 = JSON.parse(svParams46.get('variables') || '{}');
   assert(
-    svParams46.get('doc_id') === '29558240287163192' &&
+    svParams46.get('doc_id') === '42109323065333184' &&
     svVars46.after === null &&
     svRes46?.ok === true &&
     svRes46?.addedCount === 1 &&
@@ -5519,7 +5519,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   const lkParams46 = new URLSearchParams(rfCalls46[0]?.init?.body || '');
   const lkVars46 = JSON.parse(lkParams46.get('variables') || '{}');
   assert(
-    lkParams46.get('doc_id') === '30005957508997251' &&
+    lkParams46.get('doc_id') === '29251222114573202' &&
     lkVars46.after === null &&
     lkRes46?.ok === true &&
     lkRes46?.addedCount === 1 &&
@@ -8266,6 +8266,442 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     assert(
       JSON.stringify(enPopKeys59) === JSON.stringify(zhPopKeys59),
       `59e popup STRINGS key parity mismatch: en=${enPopKeys59.length} zh=${zhPopKeys59.length}`
+    );
+  }
+
+  // 60. Native feed & TOP reply pagination contract alignment (synthetic fixtures only)
+  {
+    casesRun++;
+    const FEED_ONLY_PV_60 = [
+      '__relay_internal__pv__BarcelonaHasLocalPopularInLabelrelayprovider',
+      '__relay_internal__pv__BarcelonaHasLocalTrendLabelInFeedrelayprovider',
+      '__relay_internal__pv__BarcelonaHasInlineReplyComposerrelayprovider'
+    ];
+    const PERMALINK_ONLY_PV_60 = [
+      '__relay_internal__pv__BarcelonaHasActivityFeedTaskViewrelayprovider',
+      '__relay_internal__pv__BarcelonaHasPermalinkReplyToReplyComposerrelayprovider',
+      '__relay_internal__pv__BarcelonaHasPermalinkIndentationrelayprovider'
+    ];
+    const makeSynPost60 = (code, pk, text, user = 'syn_user') => ({
+      code,
+      pk: String(pk),
+      taken_at: 1731000000 + Number(String(pk).slice(-3)),
+      user: { pk: String(Number(pk) + 10000), username: user },
+      caption: { text }
+    });
+    const makeFeedVm60 = (pathname = '/', opts60 = {}) => {
+      const calls = [];
+      let scrollCalls = 0;
+      let fetchHandler = () => mkSyncThenable({ ok: false, status: 500, url: '', text: () => mkSyncThenable('') });
+      const sbPromise = opts60.syncResolve
+        ? { resolve: (v) => (v && typeof v.then === 'function' ? v : mkSyncThenable(v)), reject: (e) => mkSyncThenable(e, true) }
+        : Promise;
+      const sb = {
+        console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+        URL,
+        URLSearchParams,
+        RegExp,
+        JSON,
+        Map,
+        Set,
+        WeakMap,
+        WeakSet,
+        Date,
+        Math,
+        Object,
+        Array,
+        Number,
+        String,
+        Boolean,
+        Error,
+        TypeError,
+        Promise: sbPromise,
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        requestAnimationFrame: (fn) => fn(),
+        scrollBy: () => { scrollCalls++; },
+        scrollTo: () => {},
+        location: { href: `https://www.threads.com${pathname}`, origin: 'https://www.threads.com', protocol: 'https:', pathname },
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        window: null,
+        self: null,
+        globalThis: null,
+        fetch: (url, init) => {
+          calls.push({ url, init });
+          return fetchHandler(url, init);
+        },
+        document: {
+          body: { contains: () => true, scrollHeight: 4000 },
+          documentElement: { scrollHeight: 4000 },
+          querySelector: () => null,
+          querySelectorAll: (sel) => {
+            if (String(sel).includes('script')) {
+              return [{ textContent: '["LSD",[],{"token":"syn_lsd_60"}] ["DTSGInitialData",[],{"token":"syn_dtsg_60"}]' }];
+            }
+            return [];
+          },
+          addEventListener() {},
+          removeEventListener() {}
+        }
+      };
+      sb.window = sb;
+      sb.self = sb;
+      sb.globalThis = sb;
+      const ctx = vm.createContext(sb);
+      for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+        new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(ctx);
+      }
+      const vmTco = sb.window.TCO;
+      const vmStore = new vmTco.Store(vmTco.DEFAULT_CONFIG);
+      return {
+        vmTco,
+        vmStore,
+        calls,
+        getScrollCalls: () => scrollCalls,
+        setHandler: (fn) => { fetchHandler = fn; }
+      };
+    };
+    const countPvKeys60 = (vars) => Object.keys(vars || {}).filter((k) => k.startsWith('__relay_internal__pv__'));
+    const mkGqlResp60 = (payload) => mkSyncThenable({
+      ok: true,
+      status: 200,
+      url: 'https://www.threads.com/api/graphql',
+      text: () => mkSyncThenable(JSON.stringify(payload))
+    });
+
+    // 60a: for_you continuous 1 -> 2 -> 3 pagination (first: 10, page 2 = 7 items, page 3 = 6 items, all has_next_page: true)
+    const fy60 = makeFeedVm60('/');
+    const fySeed60 = fy60.vmTco.RelayParser.normalizeRelayPayload({
+      data: {
+        feedData: {
+          edges: [{ node: { thread_items: [{ post: makeSynPost60('SYN_FY_P1_1', '880000101', 'syn p1', 'syn_alpha') }] } }],
+          page_info: { end_cursor: 'SYN_CUR_1', has_next_page: true }
+        }
+      }
+    }, { friendlyName: 'BarcelonaForYouFeedQuery' }, { feedKey: 'for_you', pathname: '/' });
+    fy60.vmStore.ingestBatch(fySeed60, { commitFeed: true, append: false });
+    assert(
+      fy60.vmStore.getFeedPageInfo('for_you')?.endCursor === 'SYN_CUR_1' &&
+      fy60.vmStore.getFeedPageInfo('for_you')?.hasNextPage === true,
+      '60a initial for_you seed must store SYN_CUR_1'
+    );
+
+    fy60.setHandler(() => mkGqlResp60({
+      data: {
+        feedData: {
+          edges: Array.from({ length: 7 }, (_, i) => ({
+            node: { thread_items: [{ post: makeSynPost60(`SYN_FY_P2_${i + 1}`, 880000201 + i, `syn p2 ${i + 1}`, 'syn_beta') }] }
+          })),
+          page_info: { end_cursor: 'SYN_CUR_2', has_next_page: true }
+        }
+      }
+    }));
+    let fyRes2 = null;
+    fy60.vmTco.FeedAdapter.fetchMoreFeed('for_you').then((r) => { fyRes2 = r; });
+    const fyParams2 = new URLSearchParams(fy60.calls[0]?.init?.body || '');
+    const fyVars2 = JSON.parse(fyParams2.get('variables') || '{}');
+    const fyPv2 = countPvKeys60(fyVars2);
+    const fyViewInfo2 = JSON.parse(fyVars2.data?.feed_view_info || '[]');
+    assert(
+      fyParams2.get('doc_id') === '41928121083453437' &&
+      fyParams2.get('fb_api_req_friendly_name') === 'BarcelonaFeedPaginationDirectQuery' &&
+      fyVars2.after === 'SYN_CUR_1' &&
+      fyVars2.before === null &&
+      fyVars2.last === null &&
+      fyVars2.first === 10 &&
+      fyVars2.variant === 'for_you' &&
+      fyVars2.data?.pagination_source === 'text_post_feed_threads' &&
+      fyVars2.data?.reason === 'pagination' &&
+      Array.isArray(fyViewInfo2) && fyViewInfo2.some((x) => x.media_id === '880000101' && x.version === 24) &&
+      fyPv2.length === 63 &&
+      FEED_ONLY_PV_60.every((k) => Object.prototype.hasOwnProperty.call(fyVars2, k)) &&
+      PERMALINK_ONLY_PV_60.every((k) => !Object.prototype.hasOwnProperty.call(fyVars2, k)) &&
+      fyRes2?.ok === true && fyRes2?.via === 'graphql' && fyRes2?.addedCount === 7 && fyRes2?.hasNextPage === true &&
+      fy60.vmStore.getFeedPageInfo('for_you')?.endCursor === 'SYN_CUR_2',
+      `60a for_you page 2 mismatch: doc=${fyParams2.get('doc_id')} pv=${fyPv2.length} res=${JSON.stringify(fyRes2)} pi=${JSON.stringify(fy60.vmStore.getFeedPageInfo('for_you'))}`
+    );
+
+    fy60.calls.length = 0;
+    fy60.setHandler(() => mkGqlResp60({
+      data: {
+        feedData: {
+          edges: Array.from({ length: 6 }, (_, i) => ({
+            node: { thread_items: [{ post: makeSynPost60(`SYN_FY_P3_${i + 1}`, 880000301 + i, `syn p3 ${i + 1}`, 'syn_gamma') }] }
+          })),
+          page_info: { end_cursor: 'SYN_CUR_3', has_next_page: true }
+        }
+      }
+    }));
+    let fyRes3 = null;
+    fy60.vmTco.FeedAdapter.fetchMoreFeed('for_you').then((r) => { fyRes3 = r; });
+    const fyVars3 = JSON.parse(new URLSearchParams(fy60.calls[0]?.init?.body || '').get('variables') || '{}');
+    assert(
+      fyVars3.after === 'SYN_CUR_2' &&
+      fyRes3?.ok === true && fyRes3?.addedCount === 6 && fyRes3?.hasNextPage === true &&
+      fy60.vmStore.getFeedIds('for_you').length === 14 &&
+      fy60.vmStore.getFeedPageInfo('for_you')?.endCursor === 'SYN_CUR_3',
+      `60a for_you page 3 mismatch: after=${fyVars3.after} res=${JSON.stringify(fyRes3)} len=${fy60.vmStore.getFeedIds('for_you').length}`
+    );
+
+    // Ensure FeedView footer keeps load-more on for_you even off-route when cursor is present
+    const origGetKind60 = tco.Extractor.getPageFeedKind;
+    const origPatch60 = tco.Dom.patchKeyedChildren;
+    const blocks60 = [];
+    tco.Extractor.getPageFeedKind = () => 'other';
+    tco.Dom.patchKeyedChildren = (_el, items) => { blocks60.length = 0; blocks60.push(...(items || [])); };
+    try {
+      const fvStore60 = new tco.Store({ ...tco.DEFAULT_CONFIG });
+      fvStore60.folder = 'for_you';
+      fvStore60.setActiveFeedKey('for_you', { silent: true });
+      fvStore60.ingestBatch(fySeed60, { commitFeed: true, append: false });
+      const fvScroll60 = { _html: '', get innerHTML() { return this._html; }, set innerHTML(v) { this._html = v; }, scrollTop: 0, children: [], appendChild() {}, insertBefore() {}, querySelectorAll() { return []; } };
+      tco.FeedView.renderPostList({ store: fvStore60 }, fvScroll60, fvStore60.getFeedPosts('for_you'), { feedKey: 'for_you', allowLoadMore: true });
+      const ft60 = blocks60.find((b) => b.key === 'footer');
+      assert(ft60 && ft60.html.includes('data-act="load-more"'), '60a for_you with valid cursor must render load-more button');
+    } finally {
+      tco.Extractor.getPageFeedKind = origGetKind60;
+      tco.Dom.patchKeyedChildren = origPatch60;
+    }
+
+    // 60b: saved & liked updated doc_ids, first: 4, 63 feed PV flags, liked returns 15 items (> first: 4)
+    const sl60 = makeFeedVm60('/saved');
+    sl60.vmStore.ingestBatch(sl60.vmTco.RelayParser.normalizeRelayPayload({
+      data: { xdt_text_app_viewer: { saved_media: { edges: [{ node: makeSynPost60('SYN_SV_1', '880000401', 'syn saved 1') }], page_info: { end_cursor: 'SYN_SV_CUR_1', has_next_page: true } } } }
+    }, null, { feedKey: 'saved', strictCollection: true }), { commitFeed: true, append: false });
+    sl60.setHandler(() => mkGqlResp60({
+      data: { xdt_text_app_viewer: { saved_media: { edges: [{ node: makeSynPost60('SYN_SV_2', '880000402', 'syn saved 2') }], page_info: { end_cursor: 'SYN_SV_CUR_2', has_next_page: true } } } }
+    }));
+    sl60.vmTco.FeedAdapter.fetchMoreFeed('saved');
+    const svP60 = new URLSearchParams(sl60.calls[0]?.init?.body || '');
+    const svV60 = JSON.parse(svP60.get('variables') || '{}');
+    assert(
+      svP60.get('doc_id') === '42109323065333184' &&
+      svV60.first === 4 &&
+      svV60.after === 'SYN_SV_CUR_1' &&
+      countPvKeys60(svV60).length === 63 &&
+      FEED_ONLY_PV_60.every((k) => Object.prototype.hasOwnProperty.call(svV60, k)) &&
+      PERMALINK_ONLY_PV_60.every((k) => !Object.prototype.hasOwnProperty.call(svV60, k)),
+      `60b saved contract mismatch: doc=${svP60.get('doc_id')} first=${svV60.first} pv=${countPvKeys60(svV60).length}`
+    );
+
+    sl60.calls.length = 0;
+    sl60.vmStore.ingestBatch(sl60.vmTco.RelayParser.normalizeRelayPayload({
+      data: { xdt_text_app_viewer: { liked_media: { edges: [{ node: makeSynPost60('SYN_LK_0', '880000500', 'syn liked 0') }], page_info: { end_cursor: 'SYN_LK_CUR_1', has_next_page: true } } } }
+    }, null, { feedKey: 'liked', strictCollection: true }), { commitFeed: true, append: false });
+    sl60.setHandler(() => mkGqlResp60({
+      data: {
+        xdt_text_app_viewer: {
+          liked_media: {
+            edges: Array.from({ length: 15 }, (_, i) => ({
+              node: makeSynPost60(`SYN_LK_${i + 1}`, 880000501 + i, `syn liked ${i + 1}`)
+            })),
+            page_info: { end_cursor: 'SYN_LK_CUR_2', has_next_page: true }
+          }
+        }
+      }
+    }));
+    let lkRes60 = null;
+    sl60.vmTco.FeedAdapter.fetchMoreFeed('liked').then((r) => { lkRes60 = r; });
+    const lkP60 = new URLSearchParams(sl60.calls[0]?.init?.body || '');
+    const lkV60 = JSON.parse(lkP60.get('variables') || '{}');
+    assert(
+      lkP60.get('doc_id') === '29251222114573202' &&
+      lkV60.first === 4 &&
+      lkV60.after === 'SYN_LK_CUR_1' &&
+      countPvKeys60(lkV60).length === 63 &&
+      PERMALINK_ONLY_PV_60.every((k) => !Object.prototype.hasOwnProperty.call(lkV60, k)) &&
+      lkRes60?.ok === true && lkRes60?.addedCount === 15 &&
+      sl60.vmStore.getFeedPageInfo('liked')?.endCursor === 'SYN_LK_CUR_2',
+      `60b liked contract mismatch: doc=${lkP60.get('doc_id')} first=${lkV60.first} res=${JSON.stringify(lkRes60)}`
+    );
+
+    // 60c: following variant routing isolation & cold-start scroll fallback
+    const fl60 = makeFeedVm60('/following', { syncResolve: true });
+    fl60.vmStore.ingestBatch(fl60.vmTco.RelayParser.normalizeRelayPayload({
+      data: {
+        feedData: {
+          edges: [{ node: { thread_items: [{ post: makeSynPost60('SYN_FL_1', '880000601', 'syn fl 1') }] } }],
+          page_info: { end_cursor: 'SYN_FL_CUR_1', has_next_page: true }
+        }
+      }
+    }, { variables: { variant: 'following' } }, { pathname: '/following' }), { commitFeed: true, append: false });
+    let flColdRes = null;
+    fl60.vmTco.FeedAdapter.fetchMoreFeed('following').then((r) => { flColdRes = r; });
+    assert(
+      flColdRes?.ok === true && flColdRes?.via === 'scroll' && fl60.calls.length === 0 && fl60.getScrollCalls() === 1,
+      `60c cold-start following must fall back to scroll, got ${JSON.stringify(flColdRes)} calls=${fl60.calls.length} scrolls=${fl60.getScrollCalls()}`
+    );
+
+    // Learn following variant query and verify unrecognized variant does not overwrite either slot
+    fl60.vmTco.FeedAdapter.handleRelayTapMessage({
+      meta: { ok: true, friendlyName: 'BarcelonaFeedPaginationDirectQuery', docId: '77000000000000001', variables: { variant: 'for_you', after: 'SYN_X1', first: 10 } },
+      payload: { data: {} }
+    });
+    fl60.vmTco.FeedAdapter.handleRelayTapMessage({
+      meta: { ok: true, friendlyName: 'BarcelonaFeedPaginationDirectQuery', docId: '77000000000000002', variables: { variant: 'following', after: 'SYN_X2', first: 10 } },
+      payload: { data: {} }
+    });
+    fl60.vmTco.FeedAdapter.handleRelayTapMessage({
+      meta: { ok: true, friendlyName: 'BarcelonaFeedPaginationDirectQuery', docId: '77000000000000099', variables: { variant: 'custom_unknown', after: 'SYN_X3', first: 10 } },
+      payload: { data: {} }
+    });
+    fl60.setHandler(() => mkGqlResp60({
+      data: {
+        feedData: {
+          edges: [{ node: { thread_items: [{ post: makeSynPost60('SYN_FL_2', '880000602', 'syn fl 2') }] } }],
+          page_info: { end_cursor: 'SYN_FL_CUR_2', has_next_page: true }
+        }
+      }
+    }));
+    fl60.vmTco.FeedAdapter.fetchMoreFeed('following');
+    const flP60 = new URLSearchParams(fl60.calls[0]?.init?.body || '');
+    const flV60 = JSON.parse(flP60.get('variables') || '{}');
+    fl60.calls.length = 0;
+    fl60.vmStore.ingestBatch(fl60.vmTco.RelayParser.normalizeRelayPayload({
+      data: { feedData: { edges: [{ node: { thread_items: [{ post: makeSynPost60('SYN_FY_ISO', '880000610', 'syn fy iso') }] } }], page_info: { end_cursor: 'SYN_FY_ISO_C1', has_next_page: true } } }
+    }, { variables: { variant: 'for_you' } }, { pathname: '/' }), { commitFeed: true, append: false });
+    fl60.vmTco.FeedAdapter.fetchMoreFeed('for_you');
+    const fyIsoP60 = new URLSearchParams(fl60.calls[0]?.init?.body || '');
+    assert(
+      flP60.get('doc_id') === '77000000000000002' &&
+      flV60.variant === 'following' &&
+      fyIsoP60.get('doc_id') === '77000000000000001' &&
+      fl60.vmTco.RelayParser.inferFeedKey({ variables: { variant: 'following' } }, '/', {}) === 'following' &&
+      fl60.vmTco.RelayParser.inferFeedKey({ variables: { variant: 'for_you' } }, '/following', {}) === 'for_you',
+      `60c variant routing isolation mismatch: followingDoc=${flP60.get('doc_id')} forYouDoc=${fyIsoP60.get('doc_id')}`
+    );
+
+    // 60d: GraphQL errors response must NOT mark feed exhausted
+    const err60 = makeFeedVm60('/');
+    err60.vmStore.ingestBatch(err60.vmTco.RelayParser.normalizeRelayPayload({
+      data: { feedData: { edges: [{ node: { thread_items: [{ post: makeSynPost60('SYN_ER_1', '880000701', 'syn err seed') }] } }], page_info: { end_cursor: 'SYN_ER_CUR_1', has_next_page: true } } }
+    }, { friendlyName: 'BarcelonaForYouFeedQuery' }, { feedKey: 'for_you', pathname: '/' }), { commitFeed: true, append: false });
+    err60.setHandler(() => mkGqlResp60({ errors: [{ message: 'Synthetic transient failure' }], data: null }));
+    let errRes60 = null;
+    err60.vmTco.FeedAdapter.fetchMoreFeed('for_you').then((r) => { errRes60 = r; });
+    assert(
+      errRes60?.ok === false &&
+      errRes60?.reason === 'graphql_error' &&
+      errRes60?.addedCount === 0 &&
+      errRes60?.hasNextPage === true &&
+      err60.vmStore.getFeedPageInfo('for_you')?.hasNextPage === true &&
+      err60.vmStore.getFeedPageInfo('for_you')?.endCursor === 'SYN_ER_CUR_1',
+      `60d graphql errors anti-exhaustion mismatch: res=${JSON.stringify(errRes60)} pi=${JSON.stringify(err60.vmStore.getFeedPageInfo('for_you'))}`
+    );
+
+    // 60e: refreshFeed('for_you') must NOT hit pagination-only BarcelonaFeedPaginationDirectQuery with after:null
+    const rf60 = makeFeedVm60('/');
+    rf60.vmTco.FeedAdapter.handleRelayTapMessage({
+      meta: { ok: true, friendlyName: 'BarcelonaFeedPaginationDirectQuery', docId: '41928121083453437', variables: { variant: 'for_you', after: 'SYN_CUR_OLD', first: 10, data: { reason: 'pagination' } } },
+      payload: { data: {} }
+    });
+    const htmlSyn60 = `<script type="application/json">${JSON.stringify({
+      data: { feedData: { edges: [{ node: { thread_items: [{ post: makeSynPost60('SYN_RF_HTML_1', '880000801', 'syn html refresh') }] } }] } }
+    })}</script>`;
+    rf60.setHandler(() => mkSyncThenable({ ok: true, status: 200, url: 'https://www.threads.com/', text: () => mkSyncThenable(htmlSyn60) }));
+    let rfRes60 = null;
+    rf60.vmTco.FeedAdapter.refreshFeed('for_you').then((r) => { rfRes60 = r; });
+    assert(
+      rf60.calls.length === 1 &&
+      !String(rf60.calls[0]?.url || '').includes('/api/graphql') &&
+      rf60.calls[0]?.init?.cache === 'no-store' &&
+      rfRes60?.ok === true && rfRes60?.via === 'html' && rfRes60?.addedCount === 1,
+      `60e refreshFeed(for_you) must skip pagination-only query and use HTML fallback, got url=${rf60.calls[0]?.url} res=${JSON.stringify(rfRes60)}`
+    );
+
+    // 60f: isDetailPayload guardrail for feedData envelope containing inline direct_replies
+    const envBatch60 = tco.RelayParser.normalizeRelayPayload({
+      data: {
+        feedData: {
+          edges: [{
+            node: {
+              thread_items: [{
+                post: {
+                  ...makeSynPost60('SYN_ENV_TOP', '880000901', 'top feed post', 'syn_top'),
+                  text_post_app_info: {
+                    direct_replies: {
+                      edges: [{ node: { post: makeSynPost60('SYN_ENV_INLINE_REP', '880000902', 'inline reply', 'syn_rep') } }],
+                      page_info: { end_cursor: 'SYN_SUB_CUR', has_next_page: false }
+                    }
+                  }
+                }
+              }]
+            }
+          }],
+          page_info: { end_cursor: 'SYN_FEED_CUR', has_next_page: true }
+        }
+      }
+    }, { friendlyName: 'BarcelonaFeedPaginationDirectQuery', variables: { variant: 'for_you' } }, { feedKey: 'for_you', pathname: '/' });
+    assert(
+      JSON.stringify(envBatch60.collections.feedsByKey.for_you) === JSON.stringify(['SYN_ENV_TOP']) &&
+      !envBatch60.entities.posts.SYN_ENV_INLINE_REP &&
+      envBatch60.collections.feedPageInfoByKey.for_you?.endCursor === 'SYN_FEED_CUR' &&
+      envBatch60.collections.feedPageInfoByKey.for_you?.hasNextPage === true,
+      `60f feed envelope with inline direct_replies mismatch: feeds=${JSON.stringify(envBatch60.collections.feedsByKey)} pi=${JSON.stringify(envBatch60.collections.feedPageInfoByKey)}`
+    );
+
+    // 60g: Sub-reply cursor anti-hijack in BarcelonaPostPageDownwardQuery
+    const subHijackBatch60 = tco.RelayParser.normalizeRelayPayload({
+      data: {
+        media: {
+          ...makeSynPost60('SYN_ROOT_60', '880001001', 'root post', 'syn_op'),
+          text_post_app_info: {
+            direct_replies: {
+              edges: [{
+                node: {
+                  posts: {
+                    edges: [{ node: { post: makeSynPost60('SYN_REP_60', '880001002', 'reply 1', 'syn_r1') } }],
+                    page_info: { end_cursor: 'SYN_NESTED_CUR', has_next_page: true }
+                  }
+                }
+              }],
+              page_info: { end_cursor: null, has_next_page: false }
+            }
+          }
+        }
+      }
+    }, { friendlyName: 'BarcelonaPostPageDownwardQuery', targetPostId: 'SYN_ROOT_60', targetPostPk: '880001001' }, { targetPostId: 'SYN_ROOT_60', detailOnly: true });
+    assert(
+      subHijackBatch60.collections.replyPageInfoByPostId.SYN_ROOT_60?.hasNextPage === false,
+      `60g nested sub-reply cursor must NOT hijack top-level direct_replies.page_info, got ${JSON.stringify(subHijackBatch60.collections.replyPageInfoByPostId.SYN_ROOT_60)}`
+    );
+
+    // 60h: Cold-start TOP reply pagination uses DEFAULT_DIRECT_REPLIES_REFETCH_QUERY (29969942695965331)
+    const rep60 = makeFeedVm60('/@syn_op/post/SYN_COLD_ROOT');
+    rep60.vmStore.upsertEntities({ posts: [rep60.vmTco.Schema.createPostRecord({ id: 'SYN_COLD_ROOT', pk: '880001101', username: 'syn_op', text: 'root' })] });
+    rep60.vmStore.commitReplies('SYN_COLD_ROOT', [], { merge: false, pageInfo: { endCursor: 'SYN_REP_CUR_1', hasNextPage: true } });
+    rep60.vmStore.setReplySort('SYN_COLD_ROOT', 'TOP');
+    rep60.setHandler(() => mkGqlResp60({
+      data: {
+        media: {
+          ...makeSynPost60('SYN_COLD_ROOT', '880001101', 'root', 'syn_op'),
+          text_post_app_info: {
+            direct_replies: {
+              edges: [{ node: { post: makeSynPost60('SYN_COLD_R2', '880001102', 'reply 2', 'syn_r2') } }],
+              page_info: { end_cursor: 'SYN_REP_CUR_2', has_next_page: false }
+            }
+          }
+        }
+      }
+    }));
+    let repRes60 = null;
+    rep60.vmTco.FeedAdapter.fetchMorePostReplies('SYN_COLD_ROOT').then((r) => { repRes60 = r; });
+    const repP60 = new URLSearchParams(rep60.calls[0]?.init?.body || '');
+    const repV60 = JSON.parse(repP60.get('variables') || '{}');
+    assert(
+      repP60.get('doc_id') === '29969942695965331' &&
+      repP60.get('fb_api_req_friendly_name') === 'BarcelonaPostPageDirectRepliesRefetchQuery' &&
+      repV60.after === 'SYN_REP_CUR_1' &&
+      repV60.postID === '880001101' &&
+      repV60.filterType === null &&
+      repV60.prioritizedReplyID === null &&
+      repV60.first === 4 &&
+      repV60.sortOrder === 'TOP' &&
+      countPvKeys60(repV60).length === 63 &&
+      PERMALINK_ONLY_PV_60.every((k) => Object.prototype.hasOwnProperty.call(repV60, k)) &&
+      FEED_ONLY_PV_60.every((k) => !Object.prototype.hasOwnProperty.call(repV60, k)) &&
+      repRes60?.ok === true && repRes60?.addedCount === 1,
+      `60h cold-start TOP reply refetch mismatch: doc=${repP60.get('doc_id')} vars=${JSON.stringify({ first: repV60.first, filterType: repV60.filterType, prioritizedReplyID: repV60.prioritizedReplyID, postID: repV60.postID, sortOrder: repV60.sortOrder })} pv=${countPvKeys60(repV60).length} res=${JSON.stringify(repRes60)}`
     );
   }
 

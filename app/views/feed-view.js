@@ -537,7 +537,7 @@
   function pullMoreFeed(ctx) {
     const store = ctx.store;
     const activeKey = resolveFeedRenderKey(store);
-    if (activeKey === 'saved' || activeKey === 'liked') {
+    if (activeKey === 'for_you' || activeKey === 'following' || activeKey === 'saved' || activeKey === 'liked') {
       const pageInfo = store.getFeedPageInfo?.(activeKey);
       if (pageInfo && pageInfo.hasNextPage === false) {
         return;
@@ -550,6 +550,12 @@
         Promise.resolve(TCO.Extractor.fetchMoreFeed(activeKey))
           .then((res) => {
             if (res?.via === 'scroll') {
+              if (isOffActiveFeed(store)) {
+                store.loadingMore = false;
+                renderParts(ctx, ['list', 'status']);
+                returnToActiveFeed(ctx);
+                return;
+              }
               setTimeout(() => {
                 if (store.loadingMore) {
                   store.loadingMore = false;
@@ -1536,10 +1542,10 @@
       }
     }
 
-    const isSavedOrLiked = activeKey === 'saved' || activeKey === 'liked';
-    const feedPageInfo = isSavedOrLiked ? store.getFeedPageInfo?.(activeKey) : null;
+    const isPaginatedFeed = activeKey === 'for_you' || activeKey === 'following' || activeKey === 'saved' || activeKey === 'liked';
+    const feedPageInfo = isPaginatedFeed ? store.getFeedPageInfo?.(activeKey) : null;
     const feedExhausted = Boolean(feedPageInfo && feedPageInfo.hasNextPage === false);
-    const canDirectCursorMore = Boolean(isSavedOrLiked && feedPageInfo?.hasNextPage && feedPageInfo?.endCursor);
+    const canDirectCursorMore = Boolean(isPaginatedFeed && feedPageInfo?.hasNextPage && feedPageInfo?.endCursor);
     const footerOffFeed = offFeed && !canDirectCursorMore;
     if (allowLoadMore && !feedExhausted) {
       blocks.push({

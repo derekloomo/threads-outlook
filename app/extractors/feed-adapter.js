@@ -111,47 +111,130 @@
     idKey: 'mediaID',
     variables: {}
   };
-  const DEFAULT_BARCELONA_PV_FLAGS = {
+  const SHARED_BARCELONA_PV_FLAGS = {
+    __relay_internal__pv__BarcelonaHasDearAlgoConsumptionrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasMetaAiContentAttachmentsrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasMWRConsumptionrelayprovider: false,
+    __relay_internal__pv__BarcelonaShouldFetchPostAuthorFullNamerelayprovider: false,
     __relay_internal__pv__BarcelonaIsLoggedInrelayprovider: true,
-    __relay_internal__pv__BarcelonaHasProfileSelfReplyContextrelayprovider: false,
-    __relay_internal__pv__BarcelonaHasInlineReplyComposerrelayprovider: false,
-    __relay_internal__pv__BarcelonaIsReplyApprovalEnabledrelayprovider: false,
-    __relay_internal__pv__BarcelonaIsReplyApprovalsConsumptionEnabledrelayprovider: false,
+    __relay_internal__pv__BarcelonaMessagesHasLiveChatMessagingrelayprovider: true,
     __relay_internal__pv__BarcelonaHasEventBadgerelayprovider: false,
+    __relay_internal__pv__BarcelonaHasAMAConsumptionrelayprovider: true,
+    __relay_internal__pv__BarcelonaMessagingHasMetaAIBotrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasMembersOnlyReplyConsumptionrelayprovider: true,
+    __relay_internal__pv__BarcelonaQuotedPostParentCaptionEnabledrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasNativeIGVideosrelayprovider: false,
     __relay_internal__pv__BarcelonaIsSearchDiscoveryEnabledrelayprovider: false,
-    __relay_internal__pv__BarcelonaHasPodcastBadgerelayprovider: false,
-    __relay_internal__pv__BarcelonaHasCommunityBadgerelayprovider: false,
-    __relay_internal__pv__BarcelonaHasSelfThreadCountrelayprovider: false,
-    __relay_internal__pv__HasTagBadgeWebrelayprovider: false,
-    __relay_internal__pv__BarcelonaHasDeepDiverelayprovider: false,
-    __relay_internal__pv__BarcelonaHasGhostPostConsumptionrelayprovider: false,
-    __relay_internal__pv__BarcelonaHasSpoilerStylingInforelayprovider: true,
-    __relay_internal__pv__BarcelonaHasGhostPostRepliesCreationrelayprovider: false,
-    __relay_internal__pv__BarcelonaHasDearAlgoConsumptionrelayprovider: false,
-    __relay_internal__pv__BarcelonaHasGameScoreSharerelayprovider: false,
-    __relay_internal__pv__BarcelonaHasTopicTagsrelayprovider: true,
-    __relay_internal__pv__BarcelonaIsMemberOfCommunitiesrelayprovider: false,
-    __relay_internal__pv__BarcelonaShouldShowFediverseM1Featuresrelayprovider: true,
-    __relay_internal__pv__BarcelonaHasInlineReplyBadgesrelayprovider: false,
-    __relay_internal__pv__BarcelonaIsInternalUserrelayprovider: false,
-    __relay_internal__pv__BarcelonaHasPermalinkInlineExpansionrelayprovider: true
+    __relay_internal__pv__BarcelonaHasCommunitiesrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasCommunityHovercardsrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasGameScoreSharerelayprovider: true,
+    __relay_internal__pv__BarcelonaHasMiddlemistConsumptionrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasPublicViewCountCardrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasRankedListsrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasCommunityEntityCardrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasCommunityIntroCardrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasCommunityChampionCardrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasCommunityFounderCardrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasScorecardCommunityrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasSportTeamAllegianceCardrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasStitchedAttachmentrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasMessagingrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasProfileUpdatePostrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasLiveChatCardRedesignrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasThreadsFriendsApplicationrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasSpoilersDwellrelayprovider: true,
+    __relay_internal__pv__BarcelonaOptionalCookiesEnabledrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasUnseenRepliesrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasWebFaviconsrelayprovider: false,
+    __relay_internal__pv__BarcelonaIsCrawlerrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasDearAlgoWebProductionrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasCommunityTopContributorsrelayprovider: false,
+    __relay_internal__pv__BarcelonaIsDesktoprelayprovider: true,
+    __relay_internal__pv__BarcelonaHasTopLevelSaveButtonrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasUFINotInterestedrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasReactionsUFIrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasCustomLikesConsumptionrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasReactionsWebRolloutrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasReactionsConsumptionrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasViewerRepliedrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasPrivateRepliesDeprecationrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasGhostPostEmojiActivationrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasGhostPostProductionrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasKeyboardShortcutsrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasNewsletterLinkPreviewrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasMiddlemistCreationrelayprovider: false,
+    __relay_internal__pv__BarcelonaIsLoggedOutShareTestEnabledrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasAdditionalLikeCountrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasPodcastTranscriptConsumptionrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasPodcastV2Consumptionrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasInsightsMetricShareCardrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasPublicViewCountShareCardrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasScorecardReminderrelayprovider: true,
+    __relay_internal__pv__BarcelonaShouldShowFediverseM075Featuresrelayprovider: true,
+    __relay_internal__pv__BarcelonaIsInternalUserrelayprovider: false
+  };
+  const DEFAULT_FEED_PV_FLAGS = {
+    ...SHARED_BARCELONA_PV_FLAGS,
+    __relay_internal__pv__BarcelonaHasLocalPopularInLabelrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasLocalTrendLabelInFeedrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasInlineReplyComposerrelayprovider: false
+  };
+  const DEFAULT_PERMALINK_PV_FLAGS = {
+    ...SHARED_BARCELONA_PV_FLAGS,
+    __relay_internal__pv__BarcelonaHasActivityFeedTaskViewrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasPermalinkReplyToReplyComposerrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasPermalinkIndentationrelayprovider: true
+  };
+  const DEFAULT_FOR_YOU_PAGE_QUERY = {
+    friendlyName: 'BarcelonaFeedPaginationDirectQuery',
+    docId: '41928121083453437',
+    cursorKey: 'after',
+    variables: {
+      after: null,
+      before: null,
+      last: null,
+      first: 10,
+      variant: 'for_you',
+      data: {
+        feed_view_info: '[]',
+        pagination_source: 'text_post_feed_threads',
+        reason: 'pagination',
+        session_id: null
+      },
+      ...DEFAULT_FEED_PV_FLAGS
+    }
   };
   const DEFAULT_SAVED_PAGE_QUERY = {
     friendlyName: 'BarcelonaSavedPageRefetchableQuery',
-    docId: '29558240287163192',
+    docId: '42109323065333184',
     cursorKey: 'after',
     variables: {
-      first: 8,
-      ...DEFAULT_BARCELONA_PV_FLAGS
+      first: 4,
+      ...DEFAULT_FEED_PV_FLAGS
     }
   };
   const DEFAULT_LIKED_PAGE_QUERY = {
     friendlyName: 'BarcelonaLikedPageRefetchableQuery',
-    docId: '30005957508997251',
+    docId: '29251222114573202',
     cursorKey: 'after',
     variables: {
-      first: 8,
-      ...DEFAULT_BARCELONA_PV_FLAGS
+      first: 4,
+      ...DEFAULT_FEED_PV_FLAGS
+    }
+  };
+  const DEFAULT_DIRECT_REPLIES_REFETCH_QUERY = {
+    friendlyName: 'BarcelonaPostPageDirectRepliesRefetchQuery',
+    docId: '29969942695965331',
+    cursorKey: 'after',
+    idKey: 'postID',
+    variables: {
+      after: null,
+      filterType: null,
+      first: 4,
+      postID: '',
+      prioritizedReplyID: null,
+      sortOrder: 'TOP',
+      ...DEFAULT_PERMALINK_PV_FLAGS
     }
   };
   const feedMoreInFlight = new Map();
@@ -161,71 +244,7 @@
     friendlyName: 'BarcelonaPostPageDownwardQuery',
     docId: '42055502267381915',
     filterType: 'all',
-    pvFlags: {
-      __relay_internal__pv__BarcelonaHasActivityFeedTaskViewrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasPermalinkReplyToReplyComposerrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasDearAlgoConsumptionrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasMetaAiContentAttachmentsrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasMWRConsumptionrelayprovider: false,
-      __relay_internal__pv__BarcelonaShouldFetchPostAuthorFullNamerelayprovider: false,
-      __relay_internal__pv__BarcelonaIsLoggedInrelayprovider: true,
-      __relay_internal__pv__BarcelonaMessagesHasLiveChatMessagingrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasEventBadgerelayprovider: false,
-      __relay_internal__pv__BarcelonaHasAMAConsumptionrelayprovider: true,
-      __relay_internal__pv__BarcelonaMessagingHasMetaAIBotrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasMembersOnlyReplyConsumptionrelayprovider: true,
-      __relay_internal__pv__BarcelonaQuotedPostParentCaptionEnabledrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasNativeIGVideosrelayprovider: false,
-      __relay_internal__pv__BarcelonaIsSearchDiscoveryEnabledrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasCommunitiesrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasCommunityHovercardsrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasGameScoreSharerelayprovider: true,
-      __relay_internal__pv__BarcelonaHasMiddlemistConsumptionrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasPublicViewCountCardrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasRankedListsrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasCommunityEntityCardrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasCommunityIntroCardrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasCommunityChampionCardrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasCommunityFounderCardrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasScorecardCommunityrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasSportTeamAllegianceCardrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasStitchedAttachmentrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasMessagingrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasProfileUpdatePostrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasLiveChatCardRedesignrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasThreadsFriendsApplicationrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasSpoilersDwellrelayprovider: true,
-      __relay_internal__pv__BarcelonaOptionalCookiesEnabledrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasUnseenRepliesrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasWebFaviconsrelayprovider: false,
-      __relay_internal__pv__BarcelonaIsCrawlerrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasDearAlgoWebProductionrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasCommunityTopContributorsrelayprovider: false,
-      __relay_internal__pv__BarcelonaIsDesktoprelayprovider: true,
-      __relay_internal__pv__BarcelonaHasTopLevelSaveButtonrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasUFINotInterestedrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasReactionsUFIrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasCustomLikesConsumptionrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasReactionsWebRolloutrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasReactionsConsumptionrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasViewerRepliedrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasPrivateRepliesDeprecationrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasGhostPostEmojiActivationrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasGhostPostProductionrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasKeyboardShortcutsrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasNewsletterLinkPreviewrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasMiddlemistCreationrelayprovider: false,
-      __relay_internal__pv__BarcelonaIsLoggedOutShareTestEnabledrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasAdditionalLikeCountrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasPodcastTranscriptConsumptionrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasPodcastV2Consumptionrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasInsightsMetricShareCardrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasPublicViewCountShareCardrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasScorecardReminderrelayprovider: true,
-      __relay_internal__pv__BarcelonaShouldShowFediverseM075Featuresrelayprovider: true,
-      __relay_internal__pv__BarcelonaIsInternalUserrelayprovider: false,
-      __relay_internal__pv__BarcelonaHasPermalinkIndentationrelayprovider: true
-    }
+    pvFlags: DEFAULT_PERMALINK_PV_FLAGS
   };
 
   const relaySessionCache = {
@@ -305,6 +324,48 @@
     return 'mediaID';
   }
 
+  function pickKnownPvFlags(defaults, ...overrides) {
+    const out = {};
+    if (!defaults || typeof defaults !== 'object') return out;
+    const prefix = '__relay_internal__pv__';
+    for (const [k, v] of Object.entries(defaults)) {
+      if (k.startsWith(prefix) && v !== undefined) out[k] = v;
+    }
+    const sessionFlags = relaySessionCache.pvFlags || {};
+    for (const k of Object.keys(out)) {
+      if (sessionFlags[k] !== undefined) out[k] = sessionFlags[k];
+    }
+    for (const src of overrides) {
+      if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+      for (const k of Object.keys(out)) {
+        if (src[k] !== undefined) out[k] = src[k];
+      }
+    }
+    return out;
+  }
+
+  function cloneNonPvVars(vars) {
+    let cloned = {};
+    if (vars && typeof vars === 'object' && !Array.isArray(vars)) {
+      try {
+        cloned = JSON.parse(JSON.stringify(vars));
+      } catch (_) {
+        cloned = { ...vars };
+      }
+    }
+    const prefix = '__relay_internal__pv__';
+    for (const k of Object.keys(cloned)) {
+      if (k.startsWith(prefix)) delete cloned[k];
+    }
+    return cloned;
+  }
+
+  function isPaginationOnlyFeedQuery(q) {
+    if (!q || typeof q !== 'object') return false;
+    if (String(q.friendlyName || '') === 'BarcelonaFeedPaginationDirectQuery') return true;
+    return String(q.variables?.data?.reason || '').trim().toLowerCase() === 'pagination';
+  }
+
   function getReplyQueryPriority(friendlyName) {
     const name = String(friendlyName || '');
     if (/BarcelonaPostPageDirectRepliesRefetchQuery/i.test(name)) return 3;
@@ -339,24 +400,28 @@
           variables: meta.variables,
           cursorKey: findCursorKey(meta.variables) || 'after'
         };
-      } else if (
-        meta.ok !== false &&
-        !/Mutation|Saved|Liked|PostPage|Replies|Search|Messages|Slide|Direct|Profile|User|Activity|Notification/i.test(meta.friendlyName)
-      ) {
-        if (/BarcelonaFollowing|FollowingFeed|Following.*Pagination|FollowingTimeline/i.test(meta.friendlyName)) {
-          relaySessionCache.followingPageQuery = {
-            friendlyName: String(meta.friendlyName),
+      } else if (meta.ok !== false) {
+        const fname = String(meta.friendlyName || '');
+        const isDirectFeedPagination = fname === 'BarcelonaFeedPaginationDirectQuery';
+        const isOtherFeedQuery =
+          !isDirectFeedPagination &&
+          !/Mutation|Saved|Liked|PostPage|Replies|Search|Messages|Slide|DirectMessage|IGDirect|Profile|User|Activity|Notification/i.test(fname) &&
+          /BarcelonaFollowing|FollowingFeed|Following.*Pagination|FollowingTimeline|BarcelonaFeedQuery|BarcelonaForYou|ForYou|HomeTimeline|FeedPagination|BarcelonaFeed.*Refetch/i.test(fname);
+        if (isDirectFeedPagination || isOtherFeedQuery) {
+          const rawVariant = typeof meta.variables.variant === 'string'
+            ? meta.variables.variant.trim().toLowerCase()
+            : '';
+          const entry = {
+            friendlyName: fname,
             docId: String(meta.docId),
             variables: meta.variables,
             cursorKey: findCursorKey(meta.variables) || 'after'
           };
-        } else if (/BarcelonaFeedQuery|BarcelonaForYou|ForYou|HomeTimeline|FeedPagination|BarcelonaFeed.*Refetch/i.test(meta.friendlyName)) {
-          relaySessionCache.forYouPageQuery = {
-            friendlyName: String(meta.friendlyName),
-            docId: String(meta.docId),
-            variables: meta.variables,
-            cursorKey: findCursorKey(meta.variables) || 'after'
-          };
+          if (rawVariant === 'following' || (!rawVariant && !isDirectFeedPagination && /BarcelonaFollowing|FollowingFeed|Following.*Pagination|FollowingTimeline/i.test(fname))) {
+            relaySessionCache.followingPageQuery = entry;
+          } else if (rawVariant === 'for_you' || (!rawVariant && !isDirectFeedPagination && /BarcelonaFeedQuery|BarcelonaForYou|ForYou|HomeTimeline|FeedPagination|BarcelonaFeed.*Refetch/i.test(fname))) {
+            relaySessionCache.forYouPageQuery = entry;
+          }
         }
       }
     }
@@ -1026,16 +1091,87 @@
     }
   }
 
+  function scanCurrentPageFeedScripts(canonicalKey) {
+    if (canonicalKey !== 'for_you' && canonicalKey !== 'following') return 0;
+    if (getPageFeedKind() !== canonicalKey) return 0;
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return 0;
+    const alreadyHasPosts = (TCO.Store?.getFeedPosts?.(canonicalKey)?.length || 0) > 0;
+    let firstCommit = true;
+    let totalCount = 0;
+    const excludeRe = /(BarcelonaRightPanel|BarcelonaLoggedOutRelatedPosts|SuggestedUsers|SearchTypeaheadNullstate|BarcelonaSaved|BarcelonaLiked|saved_media|liked_media|xdt_api__v1__feed__saved|xdt_api__v1__feed__liked)/i;
+    const scripts = document.querySelectorAll('script[type="application/json"]');
+    for (const el of scripts) {
+      const raw = el?.textContent || '';
+      if (!raw || raw.length < 40) continue;
+      if (excludeRe.test(raw)) continue;
+      if (!raw.includes('feedData') || !raw.includes('page_info')) continue;
+      try {
+        const json = JSON.parse(raw);
+        const batch = TCO.RelayParser?.normalizeRelayPayload?.(
+          json,
+          {
+            source: 'feed_sjs',
+            friendlyName: canonicalKey === 'following' ? 'BarcelonaFollowingFeedQuery' : 'BarcelonaForYouFeedQuery'
+          },
+          {
+            feedKey: canonicalKey,
+            pathname: canonicalKey === 'following' ? '/following' : '/',
+            source: 'feed_sjs',
+            strictCollection: false
+          }
+        );
+        const feedLen = batch?.collections?.feedsByKey?.[canonicalKey]?.length || 0;
+        const hasPi = Boolean(batch?.collections?.feedPageInfoByKey?.[canonicalKey]);
+        if (feedLen > 0 || hasPi) {
+          stripPageInfoIfCursorPresent(batch, canonicalKey);
+          ingestParsedBatch(batch, { commitFeed: feedLen > 0, append: alreadyHasPosts || !firstCommit });
+          if (feedLen > 0) {
+            firstCommit = false;
+            totalCount += feedLen;
+          }
+        }
+      } catch (_) {}
+    }
+    if (totalCount > 0) {
+      TCO.Runtime?.resync?.();
+    }
+    return totalCount;
+  }
+
+  function buildFeedViewInfo(canonicalKey) {
+    const posts = TCO.Store?.getFeedPosts?.(canonicalKey) || [];
+    const seen = new Set();
+    const items = [];
+    for (const p of posts) {
+      if (!p) continue;
+      const rawPk = p.pk || (p.id ? apiMediaPkByCode.get(p.id) : '') || '';
+      const numericPk = String(rawPk).trim().split('_')[0];
+      if (!/^\d+$/.test(numericPk) || seen.has(numericPk)) continue;
+      seen.add(numericPk);
+      items.push({
+        media_id: numericPk,
+        media_pct: 1,
+        time_info: { '10': 500, '25': 500, '50': 500, '75': 500 },
+        version: 24
+      });
+      if (items.length >= 10) break;
+    }
+    return items.length ? JSON.stringify(items) : '[]';
+  }
+
   function fetchMoreFeed(feedKey) {
     const canonicalKey = normalizeFeedKey(feedKey);
-    if (canonicalKey !== 'saved' && canonicalKey !== 'liked') {
+    if (!FEED_KINDS.has(canonicalKey)) {
       scrollFeedDown();
       return Promise.resolve({ ok: true, via: 'scroll' });
     }
     if (feedMoreInFlight.has(canonicalKey)) {
       return feedMoreInFlight.get(canonicalKey);
     }
-    scanCurrentPageTokensAndQuery(canonicalKey);
+    const isStrict = canonicalKey === 'saved' || canonicalKey === 'liked';
+    if (isStrict) {
+      scanCurrentPageTokensAndQuery(canonicalKey);
+    }
     ensureRelayTokens();
 
     let pageInfo = TCO.Store?.getFeedPageInfo?.(canonicalKey) || null;
@@ -1045,13 +1181,18 @@
 
     if (!pageInfo?.endCursor) {
       if (canonicalKey === 'saved') scanCurrentPageSavedScripts();
-      else scanCurrentPageLikedScripts();
+      else if (canonicalKey === 'liked') scanCurrentPageLikedScripts();
+      else scanCurrentPageFeedScripts(canonicalKey);
       pageInfo = TCO.Store?.getFeedPageInfo?.(canonicalKey) || null;
     }
 
     const q = canonicalKey === 'saved'
       ? (relaySessionCache.savedPageQuery || DEFAULT_SAVED_PAGE_QUERY)
-      : (relaySessionCache.likedPageQuery || DEFAULT_LIKED_PAGE_QUERY);
+      : canonicalKey === 'liked'
+        ? (relaySessionCache.likedPageQuery || DEFAULT_LIKED_PAGE_QUERY)
+        : canonicalKey === 'following'
+          ? relaySessionCache.followingPageQuery
+          : (relaySessionCache.forYouPageQuery || DEFAULT_FOR_YOU_PAGE_QUERY);
     const hasTokens = Boolean(relaySessionCache.lsd || relaySessionCache.fbDtsg);
     if (!(pageInfo?.hasNextPage && pageInfo?.endCursor && q?.docId && hasTokens && typeof fetch === 'function')) {
       scrollFeedDown();
@@ -1059,26 +1200,35 @@
     }
 
     const prevCursor = String(pageInfo.endCursor);
-    let nextVars = {};
-    try {
-      nextVars = {
-        ...DEFAULT_BARCELONA_PV_FLAGS,
-        ...(relaySessionCache.pvFlags || {}),
-        ...JSON.parse(JSON.stringify(q.variables || {}))
-      };
-    } catch (_) {
-      nextVars = {
-        ...DEFAULT_BARCELONA_PV_FLAGS,
-        ...(relaySessionCache.pvFlags || {}),
-        ...(q.variables || {})
+    const nextVars = {
+      ...cloneNonPvVars(q.variables || {}),
+      ...pickKnownPvFlags(DEFAULT_FEED_PV_FLAGS, q.variables)
+    };
+    nextVars[q.cursorKey || 'after'] = prevCursor;
+    if (isStrict) {
+      nextVars.first = Number(nextVars.first) > 0 ? Number(nextVars.first) : 4;
+    } else {
+      nextVars.before = null;
+      nextVars.last = null;
+      nextVars.first = Number(nextVars.first) > 0 ? Number(nextVars.first) : 10;
+      nextVars.variant = canonicalKey;
+      const baseData = (nextVars.data && typeof nextVars.data === 'object' && !Array.isArray(nextVars.data))
+        ? nextVars.data
+        : {};
+      nextVars.data = {
+        ...baseData,
+        feed_view_info: buildFeedViewInfo(canonicalKey),
+        pagination_source: 'text_post_feed_threads',
+        reason: 'pagination',
+        session_id: baseData.session_id ?? null
       };
     }
-    nextVars[q.cursorKey || 'after'] = prevCursor;
-    nextVars.first = Math.max(Number(nextVars.first) || 0, 8);
 
     const prevCount = (TCO.Store?.getFeedPosts?.(canonicalKey) || []).length;
     TCO.Store?.setFeedPageLoading?.(canonicalKey, true);
 
+    const targetPath = canonicalKey === 'for_you' ? '/' : `/${canonicalKey}`;
+    let settled = false;
     const task = RC().postGraphql({
       friendlyName: String(q.friendlyName),
       docId: String(q.docId),
@@ -1093,11 +1243,15 @@
           };
         }
         const payloads = Array.isArray(res.chunks) ? res.chunks : [];
+        let hasErrors = false;
         for (const json of payloads) {
+          if (Array.isArray(json?.errors) && json.errors.length > 0) {
+            hasErrors = true;
+          }
           const batch = TCO.RelayParser?.normalizeRelayPayload?.(
             json,
-            { source: 'relay', friendlyName: q.friendlyName },
-            { feedKey: canonicalKey, pathname: `/${canonicalKey}`, source: 'relay', strictCollection: true }
+            { source: 'relay', friendlyName: q.friendlyName, variables: nextVars },
+            { feedKey: canonicalKey, pathname: targetPath, source: 'relay', strictCollection: isStrict }
           );
           if (batch) {
             ingestParsedBatch(batch, { commitFeed: true, append: true });
@@ -1106,7 +1260,16 @@
         const nextCount = (TCO.Store?.getFeedPosts?.(canonicalKey) || []).length;
         const addedCount = Math.max(0, nextCount - prevCount);
         let nextPi = TCO.Store?.getFeedPageInfo?.(canonicalKey) || null;
-        if (addedCount === 0 && nextPi?.endCursor === prevCursor && nextPi?.hasNextPage !== false) {
+        const cursorAdvanced = Boolean(nextPi?.endCursor && nextPi.endCursor !== prevCursor);
+        if (hasErrors && addedCount === 0 && !cursorAdvanced) {
+          return {
+            ok: false,
+            reason: ERR.GRAPHQL_ERROR,
+            addedCount: 0,
+            hasNextPage: Boolean(pageInfo?.hasNextPage)
+          };
+        }
+        if (!hasErrors && addedCount === 0 && nextPi?.endCursor === prevCursor && nextPi?.hasNextPage !== false) {
           TCO.Store?.commitFeedPageInfo?.(canonicalKey, { endCursor: prevCursor, hasNextPage: false });
           nextPi = TCO.Store?.getFeedPageInfo?.(canonicalKey) || nextPi;
         }
@@ -1120,11 +1283,14 @@
       })
       .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }))
       .finally(() => {
+        settled = true;
         TCO.Store?.setFeedPageLoading?.(canonicalKey, false);
         feedMoreInFlight.delete(canonicalKey);
       });
 
-    feedMoreInFlight.set(canonicalKey, task);
+    if (!settled) {
+      feedMoreInFlight.set(canonicalKey, task);
+    }
     return task;
   }
 
@@ -1177,20 +1343,10 @@
     };
 
     const cloneFeedVars = (q, forceFirstMin = 0) => {
-      let nextVars = {};
-      try {
-        nextVars = {
-          ...DEFAULT_BARCELONA_PV_FLAGS,
-          ...(relaySessionCache.pvFlags || {}),
-          ...JSON.parse(JSON.stringify(q.variables || {}))
-        };
-      } catch (_) {
-        nextVars = {
-          ...DEFAULT_BARCELONA_PV_FLAGS,
-          ...(relaySessionCache.pvFlags || {}),
-          ...(q.variables || {})
-        };
-      }
+      const nextVars = {
+        ...cloneNonPvVars(q.variables || {}),
+        ...pickKnownPvFlags(DEFAULT_FEED_PV_FLAGS, q.variables)
+      };
       if (q.cursorKey && Object.prototype.hasOwnProperty.call(nextVars, q.cursorKey)) {
         nextVars[q.cursorKey] = null;
       }
@@ -1288,8 +1444,8 @@
       : canonicalKey === 'liked'
         ? (relaySessionCache.likedPageQuery || DEFAULT_LIKED_PAGE_QUERY)
         : canonicalKey === 'following'
-          ? relaySessionCache.followingPageQuery
-          : relaySessionCache.forYouPageQuery;
+          ? (isPaginationOnlyFeedQuery(relaySessionCache.followingPageQuery) ? null : relaySessionCache.followingPageQuery)
+          : (isPaginationOnlyFeedQuery(relaySessionCache.forYouPageQuery) ? null : relaySessionCache.forYouPageQuery);
 
     let task;
     if (q && q.docId && hasTokens && typeof fetch === 'function' && typeof URLSearchParams === 'function') {
@@ -1653,8 +1809,8 @@
       }
 
       const cachedQ = relaySessionCache.postPageDownwardQuery;
-      const variables = RC().mergePvFlags(
-        DEFAULT_POST_PAGE_DOWNWARD_QUERY.pvFlags,
+      const variables = pickKnownPvFlags(
+        DEFAULT_PERMALINK_PV_FLAGS,
         cachedQ?.variables
       );
       variables.filterType = String(cachedQ?.variables?.filterType || DEFAULT_POST_PAGE_DOWNWARD_QUERY.filterType);
@@ -2013,7 +2169,7 @@
     const targetIdVal = pk || postId;
     const activeSort = TCO.Store?.getReplySort?.(postId) || 'TOP';
 
-    if (activeSort === 'RECENT' || (!relaySessionCache.replyPageQuery && relaySessionCache.postPageDownwardQuery)) {
+    if (activeSort === 'RECENT') {
       return fetchSortedPostReplies(post || { id: postId, pk }, activeSort, { after: pageInfo.endCursor })
         .then((res) => {
           if (!res?.ok) return res || { ok: false, reason: 'no_replies_found' };
@@ -2025,11 +2181,12 @@
             }
             return { ok: false, reason: 'no_replies_found' };
           }
-          const prevCount = (TCO.Store?.getReplies?.(postId) || []).length;
+          const readRepliesLen = () => (TCO.Store?.getReplies?.(postId) || TCO.Store?.getActive?.()?.getReplies?.(postId) || []).length;
+          const prevCount = readRepliesLen();
           TCO.Store?.upsertEntities?.({ posts: list });
           TCO.Store?.commitReplies?.(postId, list.map((r) => r.id), { merge: true, pageInfo: res.pageInfo });
           TCO.Store?.saveReplySortCache?.(postId, activeSort);
-          const nextCount = (TCO.Store?.getReplies?.(postId) || []).length;
+          const nextCount = readRepliesLen();
           return { ok: true, addedCount: Math.max(0, nextCount - prevCount) };
         })
         .finally(() => {
@@ -2037,9 +2194,12 @@
         });
     }
 
-    const q = relaySessionCache.replyPageQuery;
+    ensureRelayTokens();
+    const q = relaySessionCache.replyPageQuery || DEFAULT_DIRECT_REPLIES_REFETCH_QUERY;
+    const numericPk = extractNumericPostPk(post) || pk;
+    const resolvedTargetId = numericPk || postId;
 
-    if (!q || !q.docId || !relaySessionCache.lsd || typeof fetch !== 'function' || typeof URLSearchParams !== 'function') {
+    if (!q || !q.docId || (!relaySessionCache.lsd && !relaySessionCache.fbDtsg) || typeof fetch !== 'function' || typeof URLSearchParams !== 'function') {
       if (TCO.isDevBuild?.()) {
         console.debug('[TCO][replies-more]', {
           postId,
@@ -2056,26 +2216,37 @@
     }
 
     try {
-      const nextVars = JSON.parse(JSON.stringify(q.variables || {}));
+      const nextVars = {
+        ...cloneNonPvVars(q.variables || {}),
+        ...pickKnownPvFlags(DEFAULT_PERMALINK_PV_FLAGS, q.variables)
+      };
       nextVars[q.cursorKey || 'after'] = pageInfo.endCursor;
-      const idKey = q.idKey || findPostDetailIdKey(nextVars);
-      if (idKey) nextVars[idKey] = targetIdVal;
+      const idKey = q.idKey || findPostDetailIdKey(nextVars) || 'postID';
+      nextVars[idKey] = resolvedTargetId;
       for (const k of ['postID', 'postId', 'post_id', 'mediaID', 'mediaId', 'media_id', 'target_post_id']) {
         if (Object.prototype.hasOwnProperty.call(nextVars, k)) {
-          nextVars[k] = targetIdVal;
+          nextVars[k] = resolvedTargetId;
         }
       }
-      if (Object.prototype.hasOwnProperty.call(nextVars, 'first') && !nextVars.first) {
-        nextVars.first = 10;
-      }
-      if (Object.prototype.hasOwnProperty.call(nextVars, 'sortOrder') && activeSort === 'TOP' && relaySessionCache.postPageDefaultSortOrder) {
-        nextVars.sortOrder = relaySessionCache.postPageDefaultSortOrder;
+      const isDirectRepliesRefetch = String(q.friendlyName || '') === 'BarcelonaPostPageDirectRepliesRefetchQuery';
+      if (isDirectRepliesRefetch) {
+        nextVars.first = Number(nextVars.first) > 0 ? Number(nextVars.first) : 4;
+        nextVars.filterType = nextVars.filterType === undefined ? null : nextVars.filterType;
+        nextVars.prioritizedReplyID = nextVars.prioritizedReplyID === undefined ? null : nextVars.prioritizedReplyID;
+        nextVars.sortOrder = relaySessionCache.postPageDefaultSortOrder || nextVars.sortOrder || 'TOP';
+      } else {
+        if (Object.prototype.hasOwnProperty.call(nextVars, 'first') && !nextVars.first) {
+          nextVars.first = 10;
+        }
+        if (Object.prototype.hasOwnProperty.call(nextVars, 'sortOrder') && activeSort === 'TOP' && relaySessionCache.postPageDefaultSortOrder) {
+          nextVars.sortOrder = relaySessionCache.postPageDefaultSortOrder;
+        }
       }
 
       const reqMeta = {
         source: 'permalink_sjs',
         targetPostId: postId,
-        targetPostPk: pk,
+        targetPostPk: numericPk,
         opAuthor
       };
 
@@ -2103,7 +2274,8 @@
             return { ok: false, reason: ERR.NO_REPLIES_FOUND };
           }
           const chunks = Array.isArray(res.chunks) ? res.chunks : [];
-          const prevReplyCount = (TCO.Store?.getReplies?.(postId) || []).length;
+          const readRepliesLen = () => (TCO.Store?.getReplies?.(postId) || TCO.Store?.getActive?.()?.getReplies?.(postId) || []).length;
+          const prevReplyCount = readRepliesLen();
           let batch = null;
           let batchRepliesLen = 0;
           let errMsg = '';
@@ -2126,7 +2298,7 @@
             }
           }
           TCO.Store?.saveReplySortCache?.(postId, activeSort);
-          const nextReplyCount = (TCO.Store?.getReplies?.(postId) || []).length;
+          const nextReplyCount = readRepliesLen();
           const addedCount = Math.max(0, nextReplyCount - prevReplyCount);
           if (errMsg || !batch || (!addedCount && !batchRepliesLen)) {
             if (TCO.isDevBuild?.()) {
@@ -2360,12 +2532,15 @@
         source: 'relay',
         pathname: location.pathname
       };
+      const tapVariant = String(meta?.variables?.variant || '').trim().toLowerCase();
       if (allowLiked) {
         opts.feedKey = 'liked';
         opts.strictCollection = true;
       } else if (allowSaved) {
         opts.feedKey = 'saved';
         opts.strictCollection = true;
+      } else if (tapVariant === 'following' || tapVariant === 'for_you') {
+        opts.feedKey = tapVariant;
       } else if (freshPendingKey && freshPendingKey !== 'saved' && freshPendingKey !== 'liked' && !hasExplicitTabName) {
         opts.feedKey = freshPendingKey;
       }

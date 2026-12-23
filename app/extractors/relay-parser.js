@@ -116,6 +116,9 @@
   }
 
   function inferFeedKey(meta = null, pathname = '', rawPayload = null) {
+    const variant = String(meta?.variables?.variant || '').trim().toLowerCase();
+    if (variant === 'following') return 'following';
+    if (variant === 'for_you') return 'for_you';
     const fname = String(meta?.friendlyName || '');
     const isMutation = /Mutation/i.test(fname);
     if (!isMutation) {
@@ -605,6 +608,18 @@
     const isPermalink = source === 'permalink_sjs' || Boolean(meta?.targetPostId || opts.targetPostId || opts.detailOnly);
     const focalPostId = targetPostId;
     const feedKey = normalizeFeedKey(opts.feedKey || inferFeedKey(meta, opts.pathname || '', rawPayload));
+    const isFeedEnvelope = Boolean(
+      !isPermalink &&
+      !isUpward &&
+      !targetPostId &&
+      (
+        opts.strictCollection ||
+        rawPayload?.data?.feedData ||
+        rawPayload?.data?.xdt_text_app_viewer?.saved_media ||
+        rawPayload?.data?.xdt_text_app_viewer?.liked_media ||
+        /BarcelonaFeedPaginationDirectQuery|SavedPage|LikedPage|ForYou|FollowingFeed/i.test(String(meta?.friendlyName || ''))
+      )
+    );
     const batch = TCO.Schema.createStandardBatch(source, feedKey);
     if (!rawPayload || typeof rawPayload !== 'object') return batch;
 
@@ -615,6 +630,8 @@
 
     const stack = [rawPayload];
     const visited = new WeakSet();
+    const nestedPostsConns = new WeakSet();
+    const directRepliesConns = new WeakSet();
     const chains = [];
     const replyChains = [];
     let sawDirectReplies = false;
@@ -702,8 +719,14 @@
         replyPageInfoPriority = priority;
         return;
       }
+      if (priority < replyPageInfoPriority) return;
+      if (priority > replyPageInfoPriority) {
+        replyPageInfo = pi;
+        replyPageInfoPriority = priority;
+        return;
+      }
       if (currentHasMore && !incomingHasMore) return;
-      if (priority > replyPageInfoPriority || (!currentHasMore && incomingHasMore)) {
+      if (!currentHasMore && incomingHasMore) {
         replyPageInfo = pi;
         replyPageInfoPriority = priority;
       }
@@ -858,8 +881,16 @@
       if (cur.liked_posts?.page_info) considerFeedPageInfo('liked', cur.liked_posts.page_info, 3);
       if (cur.liked_media_connection?.page_info) considerFeedPageInfo('liked', cur.liked_media_connection.page_info, 3);
       if (cur.liked_posts_connection?.page_info) considerFeedPageInfo('liked', cur.liked_posts_connection.page_info, 3);
+      if (!isPermalink && !isUpward && !targetPostId && cur.feedData?.page_info) {
+        considerFeedPageInfo(feedKey, cur.feedData.page_info, 3);
+      }
       if (
-        (feedKey === 'saved' || feedKey === 'liked') &&
+        (feedKey === 'for_you' || feedKey === 'following' || feedKey === 'saved' || feedKey === 'liked') &&
+        !isPermalink &&
+        !isUpward &&
+        !targetPostId &&
+        !nestedPostsConns.has(cur) &&
+        !directRepliesConns.has(cur) &&
         cur.page_info &&
         typeof cur.page_info.has_next_page === 'boolean' &&
         (Array.isArray(cur.edges) || Array.isArray(cur.items))
@@ -875,67 +906,88 @@
         }
       }
 
-      if (cur.containing_thread && Array.isArray(cur.containing_thread.thread_items)) {
-        const recs = parseThreadItems(cur.containing_thread.thread_items);
-        if (recs.length) containingChain = recs;
+      if (cur.containing_thread && typeof cur.containing_thread === 'object') {
+        if (cur.containing_thread.posts && typeof cur.containing_thread.posts === 'object') {
+          nestedPostsConns.add(cur.containing_thread.posts);
+        }
+        if (isFeedEnvelope) {
+          visited.add(cur.containing_thread);
+        } else if (Array.isArray(cur.containing_thread.thread_items)) {
+          const recs = parseThreadItems(cur.containing_thread.thread_items);
+          if (recs.length) containingChain = recs;
+        }
       }
 
       if (Array.isArray(cur.reply_threads) && cur.reply_threads.length) {
-        if (cur.page_info && typeof cur.page_info.has_next_page === 'boolean') {
-          considerReplyPageInfo(cur.page_info, 2);
-        }
-        for (const rt of cur.reply_threads) {
-          if (Array.isArray(rt?.thread_items) && rt.thread_items.length) {
-            const recs = parseThreadItems(rt.thread_items);
-            if (recs.length) replyChains.push(recs);
+        if (isFeedEnvelope) {
+          visited.add(cur.reply_threads);
+        } else {
+          if (cur.page_info && typeof cur.page_info.has_next_page === 'boolean') {
+            considerReplyPageInfo(cur.page_info, 2);
+          }
+          for (const rt of cur.reply_threads) {
+            if (Array.isArray(rt?.thread_items) && rt.thread_items.length) {
+              const recs = parseThreadItems(rt.thread_items);
+              if (recs.length) replyChains.push(recs);
+            }
           }
         }
       }
 
       if (cur.direct_replies && typeof cur.direct_replies === 'object') {
-        sawDirectReplies = true;
-        if (cur.direct_replies.page_info && typeof cur.direct_replies.page_info.has_next_page === 'boolean') {
-          considerReplyPageInfo(cur.direct_replies.page_info, 3);
-        }
-        if (Array.isArray(cur.direct_replies.edges) && cur.direct_replies.edges.length) {
-          for (const edge of cur.direct_replies.edges) {
-            const node = edge?.node;
-            if (!node || typeof node !== 'object') continue;
-            if (Array.isArray(node.posts?.edges) && node.posts.edges.length) {
-              const recs = [];
-              for (const pEdge of node.posts.edges) {
-                const rawItem = pEdge?.node?.post || pEdge?.node?.media || pEdge?.node || pEdge?.post || pEdge;
-                const rec = recordPost(rawItem);
-                if (rec) {
-                  const rawLvl = rawItem?.text_post_app_info?.reply_level ?? rawItem?.reply_level ?? pEdge?.node?.reply_level;
-                  if (rawLvl !== undefined && rawLvl !== null && rawLvl !== '' && Number.isFinite(Number(rawLvl))) {
-                    rawReplyLevelByRec.set(rec, Math.max(0, Math.min(2, Math.floor(Number(rawLvl)))));
-                  }
-                  recs.push(rec);
-                }
+        directRepliesConns.add(cur.direct_replies);
+        if (isFeedEnvelope) {
+          visited.add(cur.direct_replies);
+        } else {
+          sawDirectReplies = true;
+          if (cur.direct_replies.page_info && typeof cur.direct_replies.page_info.has_next_page === 'boolean') {
+            considerReplyPageInfo(cur.direct_replies.page_info, 3);
+          }
+          if (Array.isArray(cur.direct_replies.edges) && cur.direct_replies.edges.length) {
+            for (const edge of cur.direct_replies.edges) {
+              const node = edge?.node;
+              if (!node || typeof node !== 'object') continue;
+              if (node.posts && typeof node.posts === 'object') {
+                nestedPostsConns.add(node.posts);
               }
-              if (recs.length) replyChains.push(recs);
-            } else if (Array.isArray(node.thread_items) && node.thread_items.length) {
-              const recs = parseThreadItems(node.thread_items);
-              if (recs.length) replyChains.push(recs);
-            } else {
-              const singleRaw = node.post || node.media || (isRawPostLike(node) ? node : null);
-              if (singleRaw) {
-                const rec = recordPost(singleRaw);
-                if (rec) {
-                  const rawLvl = singleRaw?.text_post_app_info?.reply_level ?? singleRaw?.reply_level;
-                  if (rawLvl !== undefined && rawLvl !== null && rawLvl !== '' && Number.isFinite(Number(rawLvl))) {
-                    rawReplyLevelByRec.set(rec, Math.max(0, Math.min(2, Math.floor(Number(rawLvl)))));
+              if (Array.isArray(node.posts?.edges) && node.posts.edges.length) {
+                const recs = [];
+                for (const pEdge of node.posts.edges) {
+                  const rawItem = pEdge?.node?.post || pEdge?.node?.media || pEdge?.node || pEdge?.post || pEdge;
+                  const rec = recordPost(rawItem);
+                  if (rec) {
+                    const rawLvl = rawItem?.text_post_app_info?.reply_level ?? rawItem?.reply_level ?? pEdge?.node?.reply_level;
+                    if (rawLvl !== undefined && rawLvl !== null && rawLvl !== '' && Number.isFinite(Number(rawLvl))) {
+                      rawReplyLevelByRec.set(rec, Math.max(0, Math.min(2, Math.floor(Number(rawLvl)))));
+                    }
+                    recs.push(rec);
                   }
-                  replyChains.push([rec]);
+                }
+                if (recs.length) replyChains.push(recs);
+              } else if (Array.isArray(node.thread_items) && node.thread_items.length) {
+                const recs = parseThreadItems(node.thread_items);
+                if (recs.length) replyChains.push(recs);
+              } else {
+                const singleRaw = node.post || node.media || (isRawPostLike(node) ? node : null);
+                if (singleRaw) {
+                  const rec = recordPost(singleRaw);
+                  if (rec) {
+                    const rawLvl = singleRaw?.text_post_app_info?.reply_level ?? singleRaw?.reply_level;
+                    if (rawLvl !== undefined && rawLvl !== null && rawLvl !== '' && Number.isFinite(Number(rawLvl))) {
+                      rawReplyLevelByRec.set(rec, Math.max(0, Math.min(2, Math.floor(Number(rawLvl)))));
+                    }
+                    replyChains.push([rec]);
+                  }
                 }
               }
             }
           }
         }
-      } else if (cur.reply_threads_connection?.page_info && typeof cur.reply_threads_connection.page_info.has_next_page === 'boolean') {
+      } else if (!isFeedEnvelope && cur.reply_threads_connection?.page_info && typeof cur.reply_threads_connection.page_info.has_next_page === 'boolean') {
         considerReplyPageInfo(cur.reply_threads_connection.page_info, 3);
       } else if (
+        !isFeedEnvelope &&
+        !nestedPostsConns.has(cur) &&
         cur.page_info &&
         typeof cur.page_info.has_next_page === 'boolean' &&
         (Array.isArray(cur.edges) || Array.isArray(cur.reply_threads)) &&
@@ -1222,7 +1274,10 @@
       }
     }
 
-    const isDetailPayload = Boolean(isPermalink || isUpward || sawDirectReplies || targetPostId || containingChain || replyChains.length > 0);
+    const isDetailPayload = Boolean(
+      !isFeedEnvelope &&
+      (isPermalink || isUpward || sawDirectReplies || targetPostId || containingChain || replyChains.length > 0)
+    );
     if (!isDetailPayload) {
       for (const ch of chains) {
         if (!Array.isArray(ch) || ch.length < 2) continue;
