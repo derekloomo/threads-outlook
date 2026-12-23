@@ -437,6 +437,27 @@
     ].join('\x1f');
   }
 
+  function isPlaceholderDmMediaText(text) {
+    return /^\[(Media|Attachment)\]$/i.test(String(text || '').trim());
+  }
+
+  function doesRealMatchOptimisticDm(optMsg, realMsg) {
+    if (!optMsg || !realMsg) return false;
+    if (!String(optMsg.id || '').startsWith('opt-') || !optMsg.isSelf) return false;
+    if (String(realMsg.id || '').startsWith('opt-') || !realMsg.isSelf) return false;
+    const optTs = Number(optMsg.timestamp || 0);
+    const realTs = Number(realMsg.timestamp || 0);
+    const withinWindow = !optTs || !realTs || Math.abs(realTs - optTs) <= 60000;
+    if (!withinWindow) return false;
+    const optText = String(optMsg.text || '').trim();
+    const realText = String(realMsg.text || '').trim();
+    const optHasMedia = Boolean(optMsg.hasMedia || (optMsg.media && optMsg.media.length));
+    const realHasMedia = Boolean(realMsg.hasMedia || (realMsg.media && realMsg.media.length));
+    if (optText && realText === optText) return true;
+    if (optHasMedia && realHasMedia && realText === optText) return true;
+    return false;
+  }
+
   // Threads DM mounts only a virtualized slice (~20 rows) in [role="grid"].
   // Merge each new DOM slice into the accumulated history so scrolling up to
   // load older messages preserves newer ones at the bottom, while still
@@ -445,42 +466,71 @@
     if (!incoming?.length) return existing || [];
     if (!existing?.length) return incoming.slice();
 
-    const prevKeys = existing.map(dmMessageSignature);
-    const nextKeys = incoming.map(dmMessageSignature);
+    const existingById = new Map();
+    for (const em of existing) {
+      if (em && em.id) existingById.set(String(em.id), em);
+    }
+    const sanitizedIncoming = incoming.map((m) => {
+      if (!m || !m.id) return m;
+      const prev = existingById.get(String(m.id));
+      if (
+        prev &&
+        prev.media && prev.media.length > 0 &&
+        (!m.media || !m.media.length) &&
+        isPlaceholderDmMediaText(m.text)
+      ) {
+        return {
+          ...m,
+          media: prev.media,
+          hasMedia: true,
+          text: prev.text || ''
+        };
+      }
+      return m;
+    });
+
+    const realSelfIncoming = sanitizedIncoming.filter((m) => m && !String(m.id || '').startsWith('opt-') && m.isSelf);
+    const baseExisting = realSelfIncoming.length
+      ? existing.filter((m) => !realSelfIncoming.some((real) => doesRealMatchOptimisticDm(m, real)))
+      : existing;
+    if (!baseExisting.length) return sanitizedIncoming.slice();
+
+    const prevKeys = baseExisting.map(dmMessageSignature);
+    const nextKeys = sanitizedIncoming.map(dmMessageSignature);
 
     // 1. Incoming slice lies inside existing history (normal re-scrape / Unsend).
     const firstMatch = prevKeys.indexOf(nextKeys[0]);
     if (firstMatch !== -1) {
       const lastMatch = prevKeys.lastIndexOf(nextKeys[nextKeys.length - 1]);
-      if (lastMatch >= firstMatch && Math.abs((lastMatch - firstMatch + 1) - incoming.length) <= 4) {
-        return [...existing.slice(0, firstMatch), ...incoming, ...existing.slice(lastMatch + 1)];
+      if (lastMatch >= firstMatch && Math.abs((lastMatch - firstMatch + 1) - sanitizedIncoming.length) <= 4) {
+        return [...baseExisting.slice(0, firstMatch), ...sanitizedIncoming, ...baseExisting.slice(lastMatch + 1)];
       }
     }
 
-    const limit = Math.min(existing.length, incoming.length);
+    const limit = Math.min(baseExisting.length, sanitizedIncoming.length);
 
     // 2. Tail of incoming overlaps head of existing (scrolled up / loaded older).
     for (let k = limit; k >= 1; k--) {
       let ok = true;
       for (let i = 0; i < k; i++) {
-        if (nextKeys[incoming.length - k + i] !== prevKeys[i]) {
+        if (nextKeys[sanitizedIncoming.length - k + i] !== prevKeys[i]) {
           ok = false;
           break;
         }
       }
-      if (ok) return [...incoming, ...existing.slice(k)];
+      if (ok) return [...sanitizedIncoming, ...baseExisting.slice(k)];
     }
 
     // 3. Head of incoming overlaps tail of existing (new message / scrolled down).
     for (let k = limit; k >= 1; k--) {
       let ok = true;
       for (let i = 0; i < k; i++) {
-        if (prevKeys[existing.length - k + i] !== nextKeys[i]) {
+        if (prevKeys[baseExisting.length - k + i] !== nextKeys[i]) {
           ok = false;
           break;
         }
       }
-      if (ok) return [...existing.slice(0, existing.length - k), ...incoming];
+      if (ok) return [...baseExisting.slice(0, baseExisting.length - k), ...sanitizedIncoming];
     }
 
     // 4. Longest contiguous overlap >= 2 messages.
@@ -502,18 +552,18 @@
       }
     }
     if (bestLen >= 2) {
-      const head = bestN > bestP ? incoming.slice(0, bestN) : existing.slice(0, bestP);
-      const pRemain = existing.length - (bestP + bestLen);
-      const nRemain = incoming.length - (bestN + bestLen);
+      const head = bestN > bestP ? sanitizedIncoming.slice(0, bestN) : baseExisting.slice(0, bestP);
+      const pRemain = baseExisting.length - (bestP + bestLen);
+      const nRemain = sanitizedIncoming.length - (bestN + bestLen);
       const tail =
         nRemain >= pRemain
-          ? incoming.slice(bestN)
-          : [...incoming.slice(bestN, bestN + bestLen), ...existing.slice(bestP + bestLen)];
+          ? sanitizedIncoming.slice(bestN)
+          : [...sanitizedIncoming.slice(bestN, bestN + bestLen), ...baseExisting.slice(bestP + bestLen)];
       return [...head, ...tail];
     }
 
     // 5. Disjoint slice.
-    return preferPrepend ? [...incoming, ...existing] : [...existing, ...incoming];
+    return preferPrepend ? [...sanitizedIncoming, ...baseExisting] : [...baseExisting, ...sanitizedIncoming];
   }
 
   function createStandardBatch(source = 'relay', feedKey = null) {

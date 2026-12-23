@@ -7246,6 +7246,150 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     tco.DmView.resetReadingCache();
   }
 
+  // 55. DM pure-image optimistic send renders local blob preview (no [Media] bubble), safe revoke & mergeDmHistory replacement
+  casesRun++;
+  const origUrl55 = sandbox.URL;
+  const origPatchDm55 = tco.Dom.patchKeyedChildren;
+  const revokedUrls55 = [];
+  let dmListHtml55 = '';
+  sandbox.URL = {
+    createObjectURL: () => 'blob:tco-opt-55',
+    revokeObjectURL(u) { revokedUrls55.push(String(u)); }
+  };
+  const dmStore55 = new tco.Store({ ...tco.DEFAULT_CONFIG, enableBetaFeatures: true, blurMedia: true, uiLang: 'en' });
+  dmStore55.dmActiveThreadId = 'T55';
+  dmStore55.dmChat = { threadId: 'T55', partnerName: 'Sam', canReply: true, messages: [] };
+  const dmListEl55 = {
+    innerHTML: '',
+    children: [],
+    childNodes: [],
+    appendChild() {},
+    insertBefore() {},
+    querySelectorAll() { return []; },
+    querySelector() { return null; }
+  };
+  const dmScrollEl55 = { scrollTop: 0, scrollHeight: 200, clientHeight: 200, isConnected: true, querySelectorAll() { return []; }, querySelector() { return null; } };
+  const dmViewEl55 = {
+    dataset: { tid: 'T55' },
+    classList: { add() {}, remove() {}, contains(c) { return c === 'tco-dm-view'; } },
+    querySelector(sel) {
+      if (sel === '.tco-dm-scroll') return dmScrollEl55;
+      if (sel === '.tco-dm-list') return dmListEl55;
+      if (sel === '.tco-dm-banner') return { innerHTML: '' };
+      if (sel === '.tco-dm-older-slot') return { innerHTML: '' };
+      if (sel === '.tco-subject-text') return { textContent: '' };
+      return null;
+    },
+    querySelectorAll() { return []; }
+  };
+  const dmPane55 = {
+    innerHTML: '',
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    addEventListener() {},
+    querySelector(sel) { return sel === '.tco-dm-view' ? dmViewEl55 : null; }
+  };
+  const dmCtx55 = {
+    store: dmStore55,
+    root: { querySelector: () => null },
+    videoMirror: { stop() {}, isActive() { return false; } },
+    toast() {},
+    render() { tco.DmView.module.renderReading(dmCtx55, dmPane55); },
+    renderAll() { tco.DmView.module.renderReading(dmCtx55, dmPane55); }
+  };
+  tco.Dom.patchKeyedChildren = (_el, items) => { dmListHtml55 = (items || []).map((it) => it.html).join(''); };
+  try {
+    tco.DmView.resetReadingCache();
+    // 55a: pure-image success keeps local blob preview with empty bubble text and '[Media]' thread preview
+    tco.DmView.finalizeDmSendResult(dmCtx55, {
+      tid: 'T55',
+      text: '',
+      hadFiles: true,
+      previewItems: [{ id: 'f55', file: { name: 'pic55.png' }, url: 'blob:tco-opt-55' }],
+      res: { ok: true },
+      viewEl: dmViewEl55
+    });
+    const optMsgs55 = dmStore55.getDmMessages('T55');
+    const thread55 = dmStore55.getDmThreads().find((t) => t.id === 'T55');
+    assert(
+      optMsgs55.length === 1 &&
+      String(optMsgs55[0].id).startsWith('opt-') &&
+      optMsgs55[0].text === '' &&
+      optMsgs55[0].hasMedia === true &&
+      optMsgs55[0].media.length === 1 &&
+      optMsgs55[0].media[0].url === 'blob:tco-opt-55' &&
+      !revokedUrls55.includes('blob:tco-opt-55') &&
+      tco.DmView._getOptBlobUrlCount('T55') === 1 &&
+      thread55?.preview === '[Media]' &&
+      dmListHtml55.includes('blob:tco-opt-55') &&
+      dmListHtml55.includes('tco-media-box blurred') &&
+      !dmListHtml55.includes('[Media]'),
+      `55a pure-image optimistic send must show blurred blob preview without [Media] bubble (msgs=${JSON.stringify(optMsgs55)}, revoked=${JSON.stringify(revokedUrls55)}, preview=${thread55?.preview})`
+    );
+
+    // Upgrade to real server CDN image -> removes opt-*, updates HTML via lastReadingFp media URL sig, revokes blob:
+    const realImg55 = tco.Schema.createDmMessageRecord({
+      id: 'mid_real_55',
+      kind: 'message',
+      isSelf: true,
+      text: '',
+      timestamp: optMsgs55[0].timestamp + 1500,
+      media: [{ type: 'image', url: 'https://cdn.example.com/real55.jpg' }],
+      hasMedia: true
+    });
+    dmStore55.upsertDmData({ messagesByThreadId: { T55: [realImg55] }, activeThreadId: 'T55' });
+    tco.DmView.module.renderReading(dmCtx55, dmPane55);
+    const afterReal55 = dmStore55.getDmMessages('T55');
+    assert(
+      afterReal55.length === 1 &&
+      afterReal55[0].id === 'mid_real_55' &&
+      afterReal55[0].media[0]?.url === 'https://cdn.example.com/real55.jpg' &&
+      dmListHtml55.includes('https://cdn.example.com/real55.jpg') &&
+      !dmListHtml55.includes('blob:tco-opt-55') &&
+      revokedUrls55.includes('blob:tco-opt-55') &&
+      tco.DmView._getOptBlobUrlCount('T55') === 0,
+      `55a real CDN image must replace opt-* bubble, re-render URL upgrade, and revoke blob: (msgs=${JSON.stringify(afterReal55)}, revoked=${JSON.stringify(revokedUrls55)})`
+    );
+
+    // 55b: failed send immediately revokes blob URL and inserts no optimistic message
+    const failCountBefore55 = dmStore55.getDmMessages('T55').length;
+    tco.DmView.finalizeDmSendResult(dmCtx55, {
+      tid: 'T55',
+      text: '',
+      hadFiles: true,
+      previewItems: [{ id: 'f55fail', file: { name: 'fail.png' }, url: 'blob:tco-fail-55' }],
+      res: { ok: false, reason: 'exception' },
+      viewEl: dmViewEl55
+    });
+    assert(
+      revokedUrls55.includes('blob:tco-fail-55') &&
+      dmStore55.getDmMessages('T55').length === failCountBefore55,
+      '55b failed send must revoke temp blob URL immediately without adding optimistic message'
+    );
+
+    // 55c: Schema.mergeDmHistory & Store.upsertDmData optimistic pure-image replacement and media protection
+    const olderMsg55 = tco.Schema.createDmMessageRecord({ id: 'OLD_55', isSelf: false, text: 'hi', timestamp: 1730000000000 });
+    const optPure55 = tco.Schema.createDmMessageRecord({ id: 'opt-1730000010000', isSelf: true, text: '', timestamp: 1730000010000, media: [{ type: 'image', url: 'blob:local-55' }], hasMedia: true });
+    const realCdn55 = tco.Schema.createDmMessageRecord({ id: 'REAL_55', isSelf: true, text: '', timestamp: 1730000012000, media: [{ type: 'image', url: 'https://cdn.example.com/55.jpg' }], hasMedia: true });
+    const merged55 = tco.Schema.mergeDmHistory([olderMsg55, optPure55], [olderMsg55, realCdn55], false);
+    const protected55 = tco.Schema.mergeDmHistory([realCdn55], [{ ...realCdn55, media: [], text: '[Media]', hasMedia: true }], false);
+    dmStore55.upsertDmData({ messagesByThreadId: { T55: [{ ...realImg55, media: [], text: '[Media]', hasMedia: true }] }, activeThreadId: 'T55' });
+    const storeProtected55 = dmStore55.getDmMessages('T55')[0];
+    assert(
+      merged55.length === 2 &&
+      merged55[1].id === 'REAL_55' &&
+      merged55[1].media[0]?.url === 'https://cdn.example.com/55.jpg' &&
+      protected55[0].media[0]?.url === 'https://cdn.example.com/55.jpg' &&
+      protected55[0].text === '' &&
+      storeProtected55?.media?.[0]?.url === 'https://cdn.example.com/real55.jpg' &&
+      storeProtected55?.text === '',
+      `55c mergeDmHistory/upsertDmData reconciliation or media protection failed (merged=${JSON.stringify(merged55)}, prot=${JSON.stringify(protected55)}, store=${JSON.stringify(storeProtected55)})`
+    );
+  } finally {
+    sandbox.URL = origUrl55;
+    tco.Dom.patchKeyedChildren = origPatchDm55;
+    tco.DmView.resetReadingCache();
+  }
+
   return casesRun;
 }
 

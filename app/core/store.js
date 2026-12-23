@@ -935,12 +935,18 @@
             }
             const existing = byId.get(im.id);
             if (existing) {
-              const nextMedia = (im.media && im.media.length) ? im.media : (existing.media || []);
+              const incomingHasMedia = Boolean(im.media && im.media.length);
+              const existingHasMedia = Boolean(existing.media && existing.media.length);
+              const nextMedia = incomingHasMedia ? im.media : (existing.media || []);
+              const isIncomingPlaceholder = /^\[(Media|Attachment)\]$/i.test(String(im.text || '').trim());
+              const nextText = (!incomingHasMedia && existingHasMedia && isIncomingPlaceholder)
+                ? (existing.text || '')
+                : (im.text || existing.text || '');
               const nextShared = (im.sharedPosts && im.sharedPosts.length) ? im.sharedPosts : (existing.sharedPosts || []);
               byId.set(im.id, {
                 ...existing,
                 ...im,
-                text: im.text || existing.text || '',
+                text: nextText,
                 timestamp: Number(im.timestamp || 0) || Number(existing.timestamp || 0),
                 media: nextMedia,
                 sharedPosts: nextShared,
@@ -956,10 +962,16 @@
               if (!String(optId).startsWith('opt-') || !optMsg?.isSelf) continue;
               const optText = String(optMsg.text || '').trim();
               const optTs = Number(optMsg.timestamp || 0);
+              const optHasMedia = Boolean(optMsg.hasMedia || (optMsg.media && optMsg.media.length));
               const matchedReal = incomingRealSelf.some((real) => {
                 const realText = String(real.text || '').trim();
                 const realTs = Number(real.timestamp || 0);
-                return optText && realText === optText && Math.abs(realTs - optTs) <= 30000;
+                const realHasMedia = Boolean(real.hasMedia || (real.media && real.media.length));
+                const withinWindow = !optTs || !realTs || Math.abs(realTs - optTs) <= 60000;
+                if (!withinWindow) return false;
+                if (optText && realText === optText) return true;
+                if (optHasMedia && realHasMedia && realText === optText) return true;
+                return false;
               });
               if (matchedReal) {
                 byId.delete(optId);
