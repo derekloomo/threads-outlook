@@ -225,7 +225,9 @@
 
       this.searchQuery = '';
       this.sortOrder = 'default';
-      this.replySortOrder = 'default';
+      this.replySortByPostId = new Map();
+      this.replySortLoadingId = null;
+      this.replyCacheByPostAndSort = new Map();
       this.unreadOnly = false;
       this.filterMode = 'all';
       this.authorScope = '';
@@ -2424,6 +2426,69 @@
       return removed;
     }
 
+    _normalizeReplySort(sortOrder) {
+      return String(sortOrder || '').trim().toUpperCase() === 'RECENT' ? 'RECENT' : 'TOP';
+    }
+
+    getReplySort(postId) {
+      if (!postId) return 'TOP';
+      return this.replySortByPostId.get(String(postId)) || 'TOP';
+    }
+
+    setReplySort(postId, sortOrder) {
+      const norm = this._normalizeReplySort(sortOrder);
+      if (!postId) return norm;
+      this.replySortByPostId.set(String(postId), norm);
+      return norm;
+    }
+
+    getCachedRepliesForSort(postId, sortOrder) {
+      if (!postId) return null;
+      const key = `${String(postId)}:${this._normalizeReplySort(sortOrder)}`;
+      return this.replyCacheByPostAndSort.get(key) || null;
+    }
+
+    saveReplySortCache(postId, sortOrder = null, replyIds = null, pageInfo = null) {
+      if (!postId) return;
+      const pid = String(postId);
+      const norm = this._normalizeReplySort(sortOrder || this.getReplySort(pid));
+      const key = `${pid}:${norm}`;
+      const ids = Array.isArray(replyIds)
+        ? replyIds.map((id) => String(id)).filter(Boolean)
+        : (Array.isArray(this.collections.repliesByPostId[pid]) ? this.collections.repliesByPostId[pid].slice() : []);
+      const srcPage = pageInfo || this.getReplyPageInfo(pid);
+      const normPage = {
+        endCursor: srcPage?.endCursor ? String(srcPage.endCursor) : '',
+        hasNextPage: Boolean(srcPage?.hasNextPage && srcPage?.endCursor),
+        loadingMore: false
+      };
+      if (this.replyCacheByPostAndSort.has(key)) this.replyCacheByPostAndSort.delete(key);
+      this.replyCacheByPostAndSort.set(key, { replyIds: ids, pageInfo: normPage });
+      while (this.replyCacheByPostAndSort.size > 200) {
+        const oldest = this.replyCacheByPostAndSort.keys().next();
+        if (oldest.done) break;
+        this.replyCacheByPostAndSort.delete(oldest.value);
+      }
+    }
+
+    replaceDetailReplies(postId, replies, pageInfo = null, sortOrder = null) {
+      if (!postId) return { replies: [], changed: false, pageInfo: null, sortOrder: 'TOP' };
+      const pid = String(postId);
+      const normSort = sortOrder ? this.setReplySort(pid, sortOrder) : this.getReplySort(pid);
+      const list = (replies || []).filter((r) => r && r.id);
+      if (list.length) {
+        this.upsertEntities({ posts: list });
+      }
+      const nextPage = {
+        endCursor: pageInfo?.endCursor ? String(pageInfo.endCursor) : '',
+        hasNextPage: Boolean(pageInfo?.hasNextPage && pageInfo?.endCursor),
+        loadingMore: false
+      };
+      const res = this.commitReplies(pid, list.map((r) => r.id), { merge: false, pageInfo: nextPage });
+      this.saveReplySortCache(pid, normSort, this.collections.repliesByPostId[pid] || [], nextPage);
+      return { replies: res.replies, changed: res.changed, pageInfo: nextPage, sortOrder: normSort };
+    }
+
     mergeDetailReplies(mainId, incoming) {
       const list = (incoming || []).filter((r) => r && r.id);
       if (list.length) {
@@ -2550,6 +2615,18 @@
   );
   Store.setReplyPageLoading = (postId, loadingMore) => (
     activeStore ? activeStore.setReplyPageLoading(postId, loadingMore) : undefined
+  );
+  Store.getReplySort = (postId) => (
+    activeStore ? activeStore.getReplySort(postId) : 'TOP'
+  );
+  Store.setReplySort = (postId, sortOrder) => (
+    activeStore ? activeStore.setReplySort(postId, sortOrder) : 'TOP'
+  );
+  Store.saveReplySortCache = (postId, sortOrder, replyIds, pageInfo) => (
+    activeStore ? activeStore.saveReplySortCache(postId, sortOrder, replyIds, pageInfo) : undefined
+  );
+  Store.replaceDetailReplies = (postId, replies, pageInfo, sortOrder) => (
+    activeStore ? activeStore.replaceDetailReplies(postId, replies, pageInfo, sortOrder) : { replies: [], changed: false, pageInfo: null, sortOrder: 'TOP' }
   );
   Store.commitFeedPageInfo = (feedKey, pageInfo, opts) => (
     activeStore ? activeStore.commitFeedPageInfo(feedKey, pageInfo, opts) : { changed: false }

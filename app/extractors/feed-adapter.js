@@ -141,11 +141,84 @@
   const feedMoreInFlight = new Map();
   const feedRefreshInFlight = new Map();
 
+  const DEFAULT_POST_PAGE_DOWNWARD_QUERY = {
+    friendlyName: 'BarcelonaPostPageDownwardQuery',
+    docId: '42055502267381915',
+    filterType: 'all',
+    pvFlags: {
+      __relay_internal__pv__BarcelonaHasActivityFeedTaskViewrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasPermalinkReplyToReplyComposerrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasDearAlgoConsumptionrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasMetaAiContentAttachmentsrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasMWRConsumptionrelayprovider: false,
+      __relay_internal__pv__BarcelonaShouldFetchPostAuthorFullNamerelayprovider: false,
+      __relay_internal__pv__BarcelonaIsLoggedInrelayprovider: true,
+      __relay_internal__pv__BarcelonaMessagesHasLiveChatMessagingrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasEventBadgerelayprovider: false,
+      __relay_internal__pv__BarcelonaHasAMAConsumptionrelayprovider: true,
+      __relay_internal__pv__BarcelonaMessagingHasMetaAIBotrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasMembersOnlyReplyConsumptionrelayprovider: true,
+      __relay_internal__pv__BarcelonaQuotedPostParentCaptionEnabledrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasNativeIGVideosrelayprovider: false,
+      __relay_internal__pv__BarcelonaIsSearchDiscoveryEnabledrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasCommunitiesrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasCommunityHovercardsrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasGameScoreSharerelayprovider: true,
+      __relay_internal__pv__BarcelonaHasMiddlemistConsumptionrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasPublicViewCountCardrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasRankedListsrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasCommunityEntityCardrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasCommunityIntroCardrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasCommunityChampionCardrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasCommunityFounderCardrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasScorecardCommunityrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasSportTeamAllegianceCardrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasStitchedAttachmentrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasMessagingrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasProfileUpdatePostrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasLiveChatCardRedesignrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasThreadsFriendsApplicationrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasSpoilersDwellrelayprovider: true,
+      __relay_internal__pv__BarcelonaOptionalCookiesEnabledrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasUnseenRepliesrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasWebFaviconsrelayprovider: false,
+      __relay_internal__pv__BarcelonaIsCrawlerrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasDearAlgoWebProductionrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasCommunityTopContributorsrelayprovider: false,
+      __relay_internal__pv__BarcelonaIsDesktoprelayprovider: true,
+      __relay_internal__pv__BarcelonaHasTopLevelSaveButtonrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasUFINotInterestedrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasReactionsUFIrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasCustomLikesConsumptionrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasReactionsWebRolloutrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasReactionsConsumptionrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasViewerRepliedrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasPrivateRepliesDeprecationrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasGhostPostEmojiActivationrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasGhostPostProductionrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasKeyboardShortcutsrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasNewsletterLinkPreviewrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasMiddlemistCreationrelayprovider: false,
+      __relay_internal__pv__BarcelonaIsLoggedOutShareTestEnabledrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasAdditionalLikeCountrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasPodcastTranscriptConsumptionrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasPodcastV2Consumptionrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasInsightsMetricShareCardrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasPublicViewCountShareCardrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasScorecardReminderrelayprovider: true,
+      __relay_internal__pv__BarcelonaShouldShowFediverseM075Featuresrelayprovider: true,
+      __relay_internal__pv__BarcelonaIsInternalUserrelayprovider: false,
+      __relay_internal__pv__BarcelonaHasPermalinkIndentationrelayprovider: true
+    }
+  };
+
   const relaySessionCache = {
     lsd: null,
     fbDtsg: null,
     pvFlags: Object.create(null),
     postDetailQuery: null,
+    postPageDownwardQuery: null,
+    postPageDefaultSortOrder: '',
     replyPageQuery: null,
     forYouPageQuery: null,
     followingPageQuery: null,
@@ -260,6 +333,24 @@
             variables: meta.variables,
             cursorKey: findCursorKey(meta.variables) || 'after'
           };
+        }
+      }
+    }
+    if (
+      meta.friendlyName === 'BarcelonaPostPageDownwardQuery' ||
+      String(meta.docId || '') === DEFAULT_POST_PAGE_DOWNWARD_QUERY.docId
+    ) {
+      const vars = meta.variables && typeof meta.variables === 'object' ? { ...meta.variables } : {};
+      relaySessionCache.postPageDownwardQuery = {
+        friendlyName: String(meta.friendlyName || DEFAULT_POST_PAGE_DOWNWARD_QUERY.friendlyName),
+        docId: String(meta.docId || DEFAULT_POST_PAGE_DOWNWARD_QUERY.docId),
+        variables: vars,
+        cursorKey: findCursorKey(vars) || 'after'
+      };
+      if (typeof vars.sortOrder === 'string') {
+        const so = vars.sortOrder.trim();
+        if (so && so.toUpperCase() !== 'RECENT') {
+          relaySessionCache.postPageDefaultSortOrder = so;
         }
       }
     }
@@ -1541,9 +1632,189 @@
     return false;
   }
 
+  function normalizeReplySortOrder(raw) {
+    return String(raw || '').trim().toUpperCase() === 'RECENT' ? 'RECENT' : 'TOP';
+  }
+
+  function extractNumericPostPk(post) {
+    const id = String(post?.id || '').trim();
+    const candidates = [
+      post?.pk,
+      id ? TCO.Store?.getPost?.(id)?.pk : '',
+      id ? apiMediaPkByCode.get(id) : ''
+    ];
+    for (const raw of candidates) {
+      const clean = String(raw || '').trim().split('_')[0];
+      if (/^\d+$/.test(clean)) return clean;
+    }
+    return '';
+  }
+
+  function parseStreamedGraphqlText(raw) {
+    const cleaned = String(raw || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
+    if (!cleaned) return [];
+    const lines = cleaned.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const out = [];
+    for (const line of lines) {
+      try {
+        const obj = JSON.parse(line);
+        if (obj && typeof obj === 'object') out.push(obj);
+      } catch (_) {}
+    }
+    if (out.length) return out;
+    try {
+      const single = JSON.parse(cleaned);
+      return single && typeof single === 'object' ? [single] : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function fetchSortedPostReplies(post, sortOrder = 'TOP', opts = {}) {
+    const id = String(post?.id || '').trim();
+    if (!id) return Promise.resolve({ ok: false, reason: 'missing-id' });
+    const normSort = normalizeReplySortOrder(sortOrder);
+    const opAuthor = String(post?.author?.username || TCO.Store?.getPost?.(id)?.author?.username || '');
+
+    const fallbackToPermalink = () => fetchPostDetailReplies(post, { refresh: true }).then((r) => ({
+      ok: Boolean(r?.ok),
+      mainPost: r?.mainPost || null,
+      replies: r?.replies || [],
+      pageInfo: TCO.Store?.getReplyPageInfo?.(id) || { endCursor: '', hasNextPage: false, loadingMore: false },
+      sortOrder: 'TOP',
+      via: 'permalink_fallback',
+      reason: r?.reason
+    }));
+
+    const runWithPk = (numericPk) => {
+      if (!numericPk) return Promise.resolve({ ok: false, reason: 'missing-pk' });
+      ensureRelayTokens();
+      if ((!relaySessionCache.lsd && !relaySessionCache.fbDtsg) || typeof fetch !== 'function' || typeof URLSearchParams !== 'function') {
+        if (normSort === 'TOP' && !opts.after) return fallbackToPermalink();
+        return Promise.resolve({ ok: false, reason: 'no_tokens' });
+      }
+
+      const cachedQ = relaySessionCache.postPageDownwardQuery;
+      const variables = { ...DEFAULT_POST_PAGE_DOWNWARD_QUERY.pvFlags };
+      for (const [vk, vv] of Object.entries(relaySessionCache.pvFlags || {})) {
+        if (vk.startsWith('__relay_internal__pv__')) variables[vk] = vv;
+      }
+      if (cachedQ?.variables && typeof cachedQ.variables === 'object') {
+        for (const [vk, vv] of Object.entries(cachedQ.variables)) {
+          if (vk.startsWith('__relay_internal__pv__')) variables[vk] = vv;
+        }
+      }
+      variables.filterType = String(cachedQ?.variables?.filterType || DEFAULT_POST_PAGE_DOWNWARD_QUERY.filterType);
+      variables.postID = numericPk;
+      variables.sortOrder = normSort === 'RECENT'
+        ? 'RECENT'
+        : (relaySessionCache.postPageDefaultSortOrder || 'TOP');
+      if (opts.after) {
+        variables[cachedQ?.cursorKey || 'after'] = String(opts.after);
+      }
+
+      const body = new URLSearchParams();
+      body.set('fb_api_caller_class', 'RelayModern');
+      body.set('fb_api_req_friendly_name', cachedQ?.friendlyName || DEFAULT_POST_PAGE_DOWNWARD_QUERY.friendlyName);
+      body.set('doc_id', cachedQ?.docId || DEFAULT_POST_PAGE_DOWNWARD_QUERY.docId);
+      body.set('variables', JSON.stringify(variables));
+      if (relaySessionCache.lsd) body.set('lsd', relaySessionCache.lsd);
+      if (relaySessionCache.fbDtsg) body.set('fb_dtsg', relaySessionCache.fbDtsg);
+
+      const reqMeta = {
+        friendlyName: DEFAULT_POST_PAGE_DOWNWARD_QUERY.friendlyName,
+        targetPostId: id,
+        targetPostPk: numericPk,
+        opAuthor,
+        source: 'reply-sort'
+      };
+
+      return fetch(`${getBaseOrigin()}/api/graphql`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      })
+        .then((resp) => {
+          const finalUrl = String(resp?.url || '');
+          if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
+            return { ok: false, reason: 'session_expired' };
+          }
+          if (!resp || !resp.ok) {
+            if (normSort === 'TOP' && !opts.after) return fallbackToPermalink();
+            return { ok: false, reason: 'http_error' };
+          }
+          return resp.text().then((raw) => {
+            const payloads = parseStreamedGraphqlText(raw);
+            let hasErrors = false;
+            const seenReplyIds = new Set();
+            const replies = [];
+            let pageInfo = null;
+            for (const obj of payloads) {
+              if (Array.isArray(obj?.errors) && obj.errors.length) {
+                hasErrors = true;
+              }
+              const batch = TCO.RelayParser?.normalizeRelayPayload?.(obj, reqMeta, {
+                focalPostId: id,
+                targetPostId: id,
+                targetPostPk: numericPk,
+                opAuthor,
+                detailOnly: true,
+                source: 'reply-sort'
+              });
+              if (!batch) continue;
+              const repIds = batch.collections?.repliesByPostId?.[id] || [];
+              for (const rid of repIds) {
+                if (!rid || seenReplyIds.has(rid)) continue;
+                const rec = batch.entities?.posts?.[rid];
+                if (rec) {
+                  seenReplyIds.add(rid);
+                  replies.push(rec);
+                }
+              }
+              const batchPage = batch.collections?.replyPageInfoByPostId?.[id];
+              if (batchPage) {
+                pageInfo = {
+                  endCursor: batchPage.endCursor ? String(batchPage.endCursor) : '',
+                  hasNextPage: Boolean(batchPage.hasNextPage && batchPage.endCursor),
+                  loadingMore: false
+                };
+              }
+            }
+            if (hasErrors && replies.length === 0) {
+              if (normSort === 'TOP' && !opts.after) return fallbackToPermalink();
+              return { ok: false, reason: 'graphql_error' };
+            }
+            return {
+              ok: true,
+              replies,
+              pageInfo: pageInfo || { endCursor: '', hasNextPage: false, loadingMore: false },
+              sortOrder: normSort,
+              via: 'graphql'
+            };
+          });
+        })
+        .catch(() => {
+          if (normSort === 'TOP' && !opts.after) return fallbackToPermalink();
+          return { ok: false, reason: 'network_error' };
+        });
+    };
+
+    const existingPk = extractNumericPostPk(post);
+    if (existingPk) return runWithPk(existingPk);
+    return fetchPostDetailReplies(post, { refresh: false }).then((fb) => {
+      if (fb?.reason === 'session_expired') return { ok: false, reason: 'session_expired' };
+      const hydratedPk = extractNumericPostPk(fb?.mainPost || post);
+      return runWithPk(hydratedPk);
+    });
+  }
+
   function fetchPostDetailReplies(post, opts = {}) {
     const id = post?.id;
     if (!id) return Promise.resolve({ ok: false, reason: 'missing-id' });
+    if (opts?.sortOrder && normalizeReplySortOrder(opts.sortOrder) === 'RECENT') {
+      return fetchSortedPostReplies(post, 'RECENT', opts);
+    }
 
     const cached = apiDetailRepliesCache.get(id);
     if (!opts.refresh && cached && cached.replies.length > 0 && (Date.now() - cached.fetchedAt) < API_DETAIL_TTL_MS) {
@@ -1811,6 +2082,32 @@
     const pk = String(post?.pk || apiMediaPkByCode.get(postId) || '');
     const opAuthor = String(post?.author?.username || '');
     const targetIdVal = pk || postId;
+    const activeSort = TCO.Store?.getReplySort?.(postId) || 'TOP';
+
+    if (activeSort === 'RECENT' || (!relaySessionCache.replyPageQuery && relaySessionCache.postPageDownwardQuery)) {
+      return fetchSortedPostReplies(post || { id: postId, pk }, activeSort, { after: pageInfo.endCursor })
+        .then((res) => {
+          if (!res?.ok) return res || { ok: false, reason: 'no_replies_found' };
+          const list = Array.isArray(res.replies) ? res.replies.filter((r) => r && r.id) : [];
+          if (!list.length) {
+            if (res.pageInfo && !res.pageInfo.hasNextPage) {
+              TCO.Store?.commitReplies?.(postId, [], { merge: true, pageInfo: res.pageInfo });
+              TCO.Store?.saveReplySortCache?.(postId, activeSort);
+            }
+            return { ok: false, reason: 'no_replies_found' };
+          }
+          const prevCount = (TCO.Store?.getReplies?.(postId) || []).length;
+          TCO.Store?.upsertEntities?.({ posts: list });
+          TCO.Store?.commitReplies?.(postId, list.map((r) => r.id), { merge: true, pageInfo: res.pageInfo });
+          TCO.Store?.saveReplySortCache?.(postId, activeSort);
+          const nextCount = (TCO.Store?.getReplies?.(postId) || []).length;
+          return { ok: true, addedCount: Math.max(0, nextCount - prevCount) };
+        })
+        .finally(() => {
+          TCO.Store?.setReplyPageLoading?.(postId, false);
+        });
+    }
+
     const q = relaySessionCache.replyPageQuery;
 
     if (!q || !q.docId || !relaySessionCache.lsd || typeof fetch !== 'function' || typeof URLSearchParams !== 'function') {
@@ -1841,6 +2138,9 @@
       }
       if (Object.prototype.hasOwnProperty.call(nextVars, 'first') && !nextVars.first) {
         nextVars.first = 10;
+      }
+      if (Object.prototype.hasOwnProperty.call(nextVars, 'sortOrder') && activeSort === 'TOP' && relaySessionCache.postPageDefaultSortOrder) {
+        nextVars.sortOrder = relaySessionCache.postPageDefaultSortOrder;
       }
 
       const body = new URLSearchParams();
@@ -1886,6 +2186,7 @@
           });
           const prevReplyCount = (TCO.Store?.getReplies?.(postId) || []).length;
           ingestParsedBatch(batch, { commitFeed: false, detailId: postId });
+          TCO.Store?.saveReplySortCache?.(postId, activeSort);
           const nextReplyCount = (TCO.Store?.getReplies?.(postId) || []).length;
           const addedCount = Math.max(0, nextReplyCount - prevReplyCount);
           const batchRepliesLen = batch?.collections?.repliesByPostId?.[postId]?.length || 0;
@@ -3198,7 +3499,9 @@
     _inspectRelaySessionCache: () => ({ ...relaySessionCache }),
     normalizeRelayPayload: (payload, focalPostId = '') => TCO.RelayParser?.normalizeRelayPayload?.(payload, null, { focalPostId }),
     fetchPostDetailReplies,
+    fetchSortedPostReplies,
     fetchMorePostReplies,
+    DEFAULT_POST_PAGE_DOWNWARD_QUERY,
     fetchMoreFeed,
     refreshFeed,
     hydratePostContext,

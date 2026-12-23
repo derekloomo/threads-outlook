@@ -2013,6 +2013,17 @@ html.tco-dark.tco-ready::before {
   color: var(--tco-ink);
 }
 
+.tco-reply-sort-pill:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.tco-replies-list.is-sorting {
+  opacity: 0.6;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
 .tco-replies {
   margin-top: 12px;
   display: flex;

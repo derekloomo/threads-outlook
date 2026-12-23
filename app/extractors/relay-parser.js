@@ -617,6 +617,8 @@
     const visited = new WeakSet();
     const chains = [];
     const replyChains = [];
+    let sawDirectReplies = false;
+    const rawReplyLevelByRec = new WeakMap();
     const orderedFeedIds = [];
     const embeddedIds = new Set();
     const explicitUnsavedIds = new Set();
@@ -890,8 +892,47 @@
         }
       }
 
-      if (cur.direct_replies?.page_info && typeof cur.direct_replies.page_info.has_next_page === 'boolean') {
-        considerReplyPageInfo(cur.direct_replies.page_info, 3);
+      if (cur.direct_replies && typeof cur.direct_replies === 'object') {
+        sawDirectReplies = true;
+        if (cur.direct_replies.page_info && typeof cur.direct_replies.page_info.has_next_page === 'boolean') {
+          considerReplyPageInfo(cur.direct_replies.page_info, 3);
+        }
+        if (Array.isArray(cur.direct_replies.edges) && cur.direct_replies.edges.length) {
+          for (const edge of cur.direct_replies.edges) {
+            const node = edge?.node;
+            if (!node || typeof node !== 'object') continue;
+            if (Array.isArray(node.posts?.edges) && node.posts.edges.length) {
+              const recs = [];
+              for (const pEdge of node.posts.edges) {
+                const rawItem = pEdge?.node?.post || pEdge?.node?.media || pEdge?.node || pEdge?.post || pEdge;
+                const rec = recordPost(rawItem);
+                if (rec) {
+                  const rawLvl = rawItem?.text_post_app_info?.reply_level ?? rawItem?.reply_level ?? pEdge?.node?.reply_level;
+                  if (rawLvl !== undefined && rawLvl !== null && rawLvl !== '' && Number.isFinite(Number(rawLvl))) {
+                    rawReplyLevelByRec.set(rec, Math.max(0, Math.min(2, Math.floor(Number(rawLvl)))));
+                  }
+                  recs.push(rec);
+                }
+              }
+              if (recs.length) replyChains.push(recs);
+            } else if (Array.isArray(node.thread_items) && node.thread_items.length) {
+              const recs = parseThreadItems(node.thread_items);
+              if (recs.length) replyChains.push(recs);
+            } else {
+              const singleRaw = node.post || node.media || (isRawPostLike(node) ? node : null);
+              if (singleRaw) {
+                const rec = recordPost(singleRaw);
+                if (rec) {
+                  const rawLvl = singleRaw?.text_post_app_info?.reply_level ?? singleRaw?.reply_level;
+                  if (rawLvl !== undefined && rawLvl !== null && rawLvl !== '' && Number.isFinite(Number(rawLvl))) {
+                    rawReplyLevelByRec.set(rec, Math.max(0, Math.min(2, Math.floor(Number(rawLvl)))));
+                  }
+                  replyChains.push([rec]);
+                }
+              }
+            }
+          }
+        }
       } else if (cur.reply_threads_connection?.page_info && typeof cur.reply_threads_connection.page_info.has_next_page === 'boolean') {
         considerReplyPageInfo(cur.reply_threads_connection.page_info, 3);
       } else if (
@@ -934,7 +975,7 @@
     const detailId = targetPostId || ((replyChains.length > 0 || containingChain) ? (focalRec?.id || '') : '');
     const replyIds = new Set();
 
-    if (detailId && (isPermalink || isUpward || replyChains.length > 0 || containingChain || (focalPostId && chains.length > 0))) {
+    if (detailId && (isPermalink || isUpward || sawDirectReplies || replyChains.length > 0 || containingChain || (focalPostId && chains.length > 0))) {
       const mainPost = matchFocalInEntities() || focalRec || null;
       const opAuthor = mainPost?.author?.username || String(opts.opAuthor || meta?.opAuthor || '');
 
@@ -1054,9 +1095,10 @@
           for (let i = 0; i < chain.length; i++) {
             const item = chain[i];
             let pushed = null;
+            const rawLvl = rawReplyLevelByRec.get(item);
             if (i === 0) {
               pushed = pushReply(item, {
-                depth: 0,
+                depth: typeof rawLvl === 'number' ? rawLvl : 0,
                 parentAuthor: '',
                 parentReplyId: null,
                 replyGroupId: groupId,
@@ -1068,9 +1110,11 @@
               const explicitParent = explicitKey ? chainByKey.get(explicitKey) : null;
               const prevRec = chainByKey.get(String(chain[i - 1]?.id || '')) || chain[i - 1] || null;
               const parentRec = explicitParent || prevRec;
-              const nextDepth = explicitParent
-                ? Math.min((explicitParent.thread?.depth || 0) + 1, 2)
-                : 1;
+              const nextDepth = (typeof rawLvl === 'number' && rawLvl > 0)
+                ? Math.min(rawLvl, 2)
+                : (explicitParent
+                  ? Math.min((explicitParent.thread?.depth || 0) + 1, 2)
+                  : 1);
               const nextParentId = explicitParent
                 ? explicitParent.id
                 : (prevRec?.id || groupId);
@@ -1178,7 +1222,7 @@
       }
     }
 
-    const isDetailPayload = Boolean(isPermalink || isUpward || targetPostId || containingChain || replyChains.length > 0);
+    const isDetailPayload = Boolean(isPermalink || isUpward || sawDirectReplies || targetPostId || containingChain || replyChains.length > 0);
     if (!isDetailPayload) {
       for (const ch of chains) {
         if (!Array.isArray(ch) || ch.length < 2) continue;

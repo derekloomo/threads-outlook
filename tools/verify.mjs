@@ -6347,7 +6347,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     `50f Store merge protection or CSS failed: up=${JSON.stringify(afterUpgrade50?.content)} strip=${JSON.stringify(afterStrip50?.content)}`
   );
 
-  // Case 51: Grouped Reply Sorting (default / newest / oldest / likes) + self-thread pinning + reading UI pill
+  // Case 51: Native server-order Reply Sorting (TOP / RECENT only, per-post state, no client-side re-sorting)
   casesRun += 1;
   const mkRep51 = (id, ts, likes, likesLabel, opts = {}) => tco.Schema.createPostRecord({
     id,
@@ -6364,28 +6364,16 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     isSelfThread: Boolean(opts.isSelfThread)
   });
 
-  const selfRep51 = mkRep51('SELF_1', 1000, 1, '1', { isSelfThread: true, username: 'op' });
   const grpA_root = mkRep51('A_ROOT', 3000, 50, '50', { replyGroupId: 'grpA' });
-  const grpA_child = mkRep51('A_CHILD', 9000, 999, '999', { depth: 1, parentReplyId: 'A_ROOT', replyGroupId: 'grpA' });
   const grpB_root = mkRep51('B_ROOT', 5000, 0, '1.2K', { replyGroupId: 'grpB' });
-  const grpC_root = mkRep51('C_ROOT', 2000, 1200, '1,200', { replyGroupId: 'grpC' });
-  const grpD_root = mkRep51('D_ROOT', 4000, 50, '50', { replyGroupId: 'grpD' });
-  const replies51 = [grpA_root, grpA_child, grpB_root, grpC_root, grpD_root, selfRep51];
-  const idsOf51 = (arr) => arr.map((r) => r.id).join(',');
-
   assert(
-    tco.FeedView.parseReplyLikes(grpB_root) === 1200 &&
-    tco.FeedView.parseReplyLikes(grpC_root) === 1200 &&
-    tco.FeedView.parseReplyLikes(grpA_root) === 50 &&
-    idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'default')) === 'A_ROOT,A_CHILD,B_ROOT,C_ROOT,D_ROOT,SELF_1' &&
-    idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'newest')) === 'SELF_1,B_ROOT,D_ROOT,A_ROOT,A_CHILD,C_ROOT' &&
-    idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'oldest')) === 'SELF_1,C_ROOT,A_ROOT,A_CHILD,D_ROOT,B_ROOT' &&
-    idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'likes')) === 'SELF_1,B_ROOT,C_ROOT,D_ROOT,A_ROOT,A_CHILD',
-    `51a-c sortRepliesGrouped order mismatch: newest=${idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'newest'))} oldest=${idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'oldest'))} likes=${idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'likes'))}`
+    typeof tco.FeedView.parseReplyLikes === 'undefined' &&
+    typeof tco.FeedView.sortRepliesGrouped === 'undefined',
+    '51a client-side fake reply sorting helpers must be removed'
   );
 
-  // 51d: Reading pane shows data-act="reply-sort" only when repliesOpen && replies.length > 1
-  const renderSortPillCheck51 = (repList) => {
+  // 51b: Reading pane shows data-act="reply-sort" when replies > 1, hasNextPage, or sort === 'RECENT'
+  const renderSortPillCheck51 = (repList, opts = {}) => {
     const st = new tco.Store({ ...tco.DEFAULT_CONFIG, theme: 'classic-mail' });
     const rootPost = tco.Schema.createPostRecord({
       id: 'POST_51',
@@ -6399,26 +6387,49 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     st.selectedId = 'POST_51';
     st.repliesOpenIds.add('POST_51');
     st.repliesById.set('POST_51', repList);
+    if (opts.sort) st.setReplySort('POST_51', opts.sort);
+    if (opts.hasNextPage) {
+      st.collections.replyPageInfoByPostId.POST_51 = { endCursor: 'CUR_51', hasNextPage: true, loadingMore: false };
+    }
     const mp = makeModernPane47();
     tco.FeedView.resetReadingCache();
     tco.FeedView.renderPostReading(
       { store: st, root: { dataset: { theme: 'classic-mail' }, querySelector: () => null }, videoMirror: { stop() {}, isActive() { return false; } }, render() {}, renderAll() {} },
       mp.pane
     );
-    return mp.mainEl.innerHTML;
+    return { mainHtml: mp.mainEl.innerHTML, store: st };
   };
-  const html0_51 = renderSortPillCheck51([]);
-  const html1_51 = renderSortPillCheck51([grpA_root]);
-  const html2_51 = renderSortPillCheck51([grpA_root, grpB_root]);
+  const r0_51 = renderSortPillCheck51([]);
+  const r1_51 = renderSortPillCheck51([grpA_root]);
+  const r1More_51 = renderSortPillCheck51([grpA_root], { hasNextPage: true });
+  const r1Recent_51 = renderSortPillCheck51([grpA_root], { sort: 'RECENT' });
+  const r2_51 = renderSortPillCheck51([grpA_root, grpB_root]);
+  let menuItems51 = [];
+  tco.FeedView.module.actions['reply-sort'](
+    { store: r2_51.store, openMenu(_el, items) { menuItems51 = items || []; }, render() {}, renderAll() {} },
+    {}
+  );
   const css51 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
   assert(
-    !html0_51.includes('data-act="reply-sort"') &&
-    !html1_51.includes('data-act="reply-sort"') &&
-    html2_51.includes('data-act="reply-sort"') &&
-    html2_51.includes('tco-reply-sort-pill') &&
+    !r0_51.mainHtml.includes('data-act="reply-sort"') &&
+    !r1_51.mainHtml.includes('data-act="reply-sort"') &&
+    r1More_51.mainHtml.includes('data-act="reply-sort"') &&
+    r1Recent_51.mainHtml.includes('data-act="reply-sort"') &&
+    r2_51.mainHtml.includes('data-act="reply-sort"') &&
+    r2_51.mainHtml.includes('tco-reply-sort-pill') &&
+    menuItems51.length === 2 &&
+    menuItems51[0].label.startsWith('✓ ') &&
+    !menuItems51[1].label.startsWith('✓ ') &&
     Boolean(tco.I18N.en.reading?.replySortBtn && tco.I18N['zh-Hant'].reading?.replySortBtn) &&
-    css51.includes('.tco-reply-sort-pill'),
-    '51d/e reply-sort pill visibility, I18N keys, or CSS check failed'
+    Boolean(tco.I18N.en.reading?.replySortTop && tco.I18N['zh-Hant'].reading?.replySortTop) &&
+    Boolean(tco.I18N.en.reading?.replySortRecent && tco.I18N['zh-Hant'].reading?.replySortRecent) &&
+    Boolean(tco.I18N.en.reading?.replySortFailed && tco.I18N['zh-Hant'].reading?.replySortFailed) &&
+    !tco.I18N.en.reading?.replySortDefault &&
+    !tco.I18N.en.reading?.replySortOldest &&
+    !tco.I18N.en.reading?.replySortLikes &&
+    css51.includes('.tco-reply-sort-pill') &&
+    css51.includes('.tco-replies-list.is-sorting'),
+    '51b-e native reply-sort pill visibility, 2-option menu, I18N parity, or CSS check failed'
   );
 
   // 52. Spacebar blur passthrough, in-place reveal DOM preservation, media dimensions & scrollbar-gutter
@@ -6725,6 +6736,218 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     dmScrollBlock52.includes('scrollbar-gutter: stable') &&
     agents52.includes('Native Threads Parity'),
     '52d CSS scrollbar-gutter: stable or AGENTS.md Native Threads Parity principle missing'
+  );
+
+  // 53. Native server-side BarcelonaPostPageDownwardQuery reply sorting & direct_replies group parsing
+  casesRun++;
+  const mkSyncThen53 = (val, isErr = false) => ({
+    then(onFul, onRej) {
+      try {
+        const res = isErr
+          ? (typeof onRej === 'function' ? onRej(val) : undefined)
+          : (typeof onFul === 'function' ? onFul(val) : val);
+        if (isErr && typeof onRej !== 'function') return mkSyncThen53(val, true);
+        if (res && typeof res.then === 'function') return res;
+        return mkSyncThen53(res, false);
+      } catch (e) {
+        return mkSyncThen53(e, true);
+      }
+    },
+    catch(onRej) { return isErr && typeof onRej === 'function' ? mkSyncThen53(onRej(val), false) : this; },
+    finally(cb) { if (typeof cb === 'function') cb(); return this; }
+  });
+
+  const rsCalls53 = [];
+  let rsMode53 = 'recent_ok';
+  const rsSandbox53 = {
+    console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+    Map, Set, WeakMap, WeakSet, Date, Math, RegExp, JSON, Promise, Array, Object, Number, String, Boolean, Error, TypeError, URLSearchParams,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/@op/post/RS53', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/@op/post/RS53' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    document: {
+      body: { contains() { return false; } },
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        if (String(sel).includes('script')) {
+          return [{ textContent: '{"require":[["LSD",[],{"token":"lsd_rs_53"}],["DTSGInitialData",[],{"token":"dtsg_rs_53"}]]}' }];
+        }
+        return [];
+      },
+      addEventListener() {}, removeEventListener() {}
+    },
+    setTimeout: () => 0, clearTimeout: () => {},
+    fetch(url, init) {
+      rsCalls53.push({ url: String(url || ''), method: init?.method || 'GET', body: String(init?.body || '') });
+      if (rsMode53 === 'login_redirect') {
+        return mkSyncThen53({ ok: true, url: 'https://www.threads.com/login?next=/api/graphql', text: () => mkSyncThen53('') });
+      }
+      if (rsMode53 === 'top_error_then_html') {
+        if (String(url).includes('/api/graphql')) {
+          return mkSyncThen53({
+            ok: true,
+            url: 'https://www.threads.com/api/graphql',
+            text: () => mkSyncThen53(JSON.stringify({ errors: [{ message: 'invalid enum TOP' }], data: null }))
+          });
+        }
+        return mkSyncThen53({
+          ok: true,
+          url: 'https://www.threads.com/@op/post/RS53',
+          text: () => mkSyncThen53('<script type="application/json" data-sjs>{"data":{"media":{"id":"3500123456789_10","pk":"3500123456789","code":"RS53","taken_at":1730000100,"user":{"pk":"10","username":"op"},"caption":{"text":"Root"},"text_post_app_info":{"direct_replies":{"edges":[{"node":{"posts":{"edges":[{"node":{"pk":"9101","code":"TOP_FB_1","taken_at":1730000150,"user":{"pk":"21","username":"fb1"},"caption":{"text":"Top fallback reply"}}}]}}}],"page_info":{"end_cursor":"CUR_FB_1","has_next_page":true}}}}}}</script>')
+        });
+      }
+      return mkSyncThen53({
+        ok: true,
+        url: 'https://www.threads.com/api/graphql',
+        text: () => mkSyncThen53('for (;;);' + JSON.stringify({
+          data: {
+            media: {
+              id: '3500123456789_10',
+              pk: '3500123456789',
+              code: 'RS53',
+              taken_at: 1730000100,
+              user: { pk: '10', username: 'op' },
+              caption: { text: 'Root 53' },
+              text_post_app_info: {
+                direct_replies: {
+                  edges: [
+                    {
+                      node: {
+                        posts: {
+                          edges: [
+                            { node: { pk: '8001', code: 'DR_G1_A', taken_at: 1730000300, user: { pk: '31', username: 'r1' }, caption: { text: 'Recent root 1' }, text_post_app_info: { reply_level: 0 } } },
+                            { node: { pk: '8002', code: 'DR_G1_B', taken_at: 1730000310, user: { pk: '32', username: 'r2' }, caption: { text: 'Child reply 1' }, text_post_app_info: { reply_level: 1, reply_to_author: { username: 'r1' }, reply_to_post_id: '8001' } } },
+                            { node: { pk: '8003', code: 'DR_G1_C', taken_at: 1730000320, user: { pk: '33', username: 'r3' }, caption: { text: 'Grandchild reply' }, text_post_app_info: { reply_level: 2, reply_to_author: { username: 'r2' }, reply_to_post_id: '8002' } } }
+                          ]
+                        }
+                      }
+                    }
+                  ],
+                  page_info: { end_cursor: 'CUR_RECENT_53', has_next_page: false }
+                }
+              }
+            }
+          }
+        }))
+      });
+    }
+  };
+  rsSandbox53.window = rsSandbox53;
+  rsSandbox53.self = rsSandbox53;
+  rsSandbox53.globalThis = rsSandbox53;
+  const rsCtx53 = vm.createContext(rsSandbox53);
+  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+    new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(rsCtx53);
+  }
+  const rsTco53 = rsSandbox53.window.TCO;
+  const rsStore53 = new rsTco53.Store(rsTco53.DEFAULT_CONFIG);
+  const rootPost53 = rsTco53.Schema.createPostRecord({ id: 'RS53', pk: '3500123456789_10', username: 'op', text: 'Root 53' });
+  rsStore53.upsertEntities({ posts: [rootPost53] });
+
+  // 53a: verify POST /api/graphql payload, numeric postID, sortOrder RECENT, filterType all, and 63 pv flags
+  const pvCount53 = Object.keys(rsTco53.FeedAdapter.DEFAULT_POST_PAGE_DOWNWARD_QUERY.pvFlags || {}).length;
+  let res53a = null;
+  rsTco53.FeedAdapter.fetchSortedPostReplies(rootPost53, 'RECENT').then((r) => { res53a = r; });
+  const req53a = rsCalls53[0] || {};
+  const params53a = new URLSearchParams(req53a.body || '');
+  const vars53a = JSON.parse(params53a.get('variables') || '{}');
+  assert(
+    pvCount53 === 63 &&
+    req53a.method === 'POST' &&
+    req53a.url.endsWith('/api/graphql') &&
+    params53a.get('doc_id') === '42055502267381915' &&
+    params53a.get('fb_api_req_friendly_name') === 'BarcelonaPostPageDownwardQuery' &&
+    params53a.get('fb_api_caller_class') === 'RelayModern' &&
+    vars53a.sortOrder === 'RECENT' &&
+    vars53a.filterType === 'all' &&
+    vars53a.postID === '3500123456789' &&
+    vars53a.__relay_internal__pv__BarcelonaHasPermalinkIndentationrelayprovider === true &&
+    res53a?.ok === true &&
+    res53a.replies.length === 3,
+    `53a fetchSortedPostReplies RECENT payload mismatch: pv=${pvCount53} doc=${params53a.get('doc_id')} postID=${vars53a.postID} sort=${vars53a.sortOrder} res=${JSON.stringify({ ok: res53a?.ok, len: res53a?.replies?.length })}`
+  );
+
+  // 53b: RelayParser direct_replies.edges[].node.posts.edges group & depth extraction
+  const drBatch53 = rsTco53.RelayParser.normalizeRelayPayload({
+    data: {
+      media: {
+        id: '3500123456789_10',
+        pk: '3500123456789',
+        code: 'RS53',
+        taken_at: 1730000100,
+        user: { pk: '10', username: 'op' },
+        caption: { text: 'Root 53' },
+        text_post_app_info: {
+          direct_replies: {
+            edges: [
+              {
+                node: {
+                  posts: {
+                    edges: [
+                      { node: { pk: '8101', code: 'G1_0', taken_at: 1730000400, user: { pk: '41', username: 'u1' }, caption: { text: 'g1 root' }, text_post_app_info: { reply_level: 0 } } },
+                      { node: { pk: '8102', code: 'G1_1', taken_at: 1730000410, user: { pk: '42', username: 'u2' }, caption: { text: 'g1 child' }, text_post_app_info: { reply_level: 1, reply_to_author: { username: 'u1' }, reply_to_post_id: '8101' } } },
+                      { node: { pk: '8103', code: 'G1_2', taken_at: 1730000420, user: { pk: '43', username: 'u3' }, caption: { text: 'g1 grand' }, text_post_app_info: { reply_level: 2, reply_to_author: { username: 'u2' }, reply_to_post_id: '8102' } } }
+                    ]
+                  }
+                }
+              }
+            ],
+            page_info: { end_cursor: 'DR_CUR_53', has_next_page: true }
+          }
+        }
+      }
+    }
+  }, { friendlyName: 'BarcelonaPostPageDownwardQuery', targetPostId: 'RS53', targetPostPk: '3500123456789' });
+  const drIds53 = drBatch53.collections.repliesByPostId.RS53 || [];
+  const dr0 = drBatch53.entities.posts.G1_0;
+  const dr1 = drBatch53.entities.posts.G1_1;
+  const dr2 = drBatch53.entities.posts.G1_2;
+  assert(
+    drIds53.join(',') === 'G1_0,G1_1,G1_2' &&
+    dr0?.thread?.depth === 0 && dr0?.thread?.replyGroupId === 'G1_0' &&
+    dr1?.thread?.depth === 1 && dr1?.thread?.parentReplyId === 'G1_0' && dr1?.thread?.replyGroupId === 'G1_0' &&
+    dr2?.thread?.depth === 2 && dr2?.thread?.parentReplyId === 'G1_1' && dr2?.thread?.replyGroupId === 'G1_0' &&
+    drBatch53.collections.replyPageInfoByPostId.RS53?.endCursor === 'DR_CUR_53' &&
+    drBatch53.collections.replyPageInfoByPostId.RS53?.hasNextPage === true,
+    `53b direct_replies group parse failed: ids=${drIds53.join(',')} depths=${dr0?.thread?.depth},${dr1?.thread?.depth},${dr2?.thread?.depth}`
+  );
+
+  // 53c: Store.replaceDetailReplies replaces replies & pageInfo completely without mixing TOP and RECENT
+  const topRep53 = rsTco53.Schema.createPostRecord({ id: 'TOP_ONLY_1', pk: '7001', username: 't1', text: 'Top 1' });
+  rsStore53.replaceDetailReplies('RS53', [topRep53], { endCursor: 'TOP_CUR', hasNextPage: true }, 'TOP');
+  assert(
+    rsStore53.getReplySort('RS53') === 'TOP' &&
+    rsStore53.getReplies('RS53').map((r) => r.id).join(',') === 'TOP_ONLY_1' &&
+    rsStore53.getReplyPageInfo('RS53')?.hasNextPage === true,
+    '53c initial TOP replace failed'
+  );
+  rsStore53.replaceDetailReplies('RS53', res53a.replies, { endCursor: '', hasNextPage: false }, 'RECENT');
+  assert(
+    rsStore53.getReplySort('RS53') === 'RECENT' &&
+    rsStore53.getReplies('RS53').map((r) => r.id).join(',') === 'DR_G1_A,DR_G1_B,DR_G1_C' &&
+    !rsStore53.getReplies('RS53').some((r) => r.id === 'TOP_ONLY_1') &&
+    rsStore53.getReplyPageInfo('RS53')?.hasNextPage === false &&
+    rsStore53.getCachedRepliesForSort('RS53', 'TOP')?.replyIds?.join(',') === 'TOP_ONLY_1' &&
+    rsStore53.getCachedRepliesForSort('RS53', 'RECENT')?.replyIds?.join(',') === 'DR_G1_A,DR_G1_B,DR_G1_C',
+    '53c RECENT replace must fully replace TOP replies and hide load-more when hasNextPage=false'
+  );
+
+  // 53d: /login redirect returns session_expired
+  rsMode53 = 'login_redirect';
+  let res53d = null;
+  rsTco53.FeedAdapter.fetchSortedPostReplies(rootPost53, 'RECENT').then((r) => { res53d = r; });
+  assert(
+    res53d?.ok === false && res53d?.reason === 'session_expired',
+    `53d login redirect must return session_expired, got ${JSON.stringify(res53d)}`
+  );
+
+  // 53e: TOP GraphQL error falls back to permalink HTML/SJS fetch
+  rsMode53 = 'top_error_then_html';
+  let res53e = null;
+  rsTco53.FeedAdapter.fetchSortedPostReplies(rootPost53, 'TOP').then((r) => { res53e = r; });
+  assert(
+    res53e?.ok === true && res53e?.via === 'permalink_fallback' && res53e?.replies?.[0]?.id === 'TOP_FB_1',
+    `53e TOP GraphQL error must fall back to permalink fetch, got ${JSON.stringify({ ok: res53e?.ok, via: res53e?.via, first: res53e?.replies?.[0]?.id })}`
   );
 
   return casesRun;

@@ -15,6 +15,7 @@
   let lastRenderedPostIds = [];
   let lastScrollPull = 0;
   let readDelayTimer = null;
+  let replySortReqSeq = 0;
   const folderScrollTops = new Map();
   let lastComposeDockFp = '';
   let composeDockMinimized = false;
@@ -342,7 +343,8 @@
       post.viewerState?.isSaved ? '1' : '0',
       store.loadingReplyId || '',
       store.repliesOpenIds.has(post.id) ? '1' : '0',
-      store.replySortOrder || 'default',
+      store.getReplySort?.(post.id) || 'TOP',
+      store.replySortLoadingId === post.id ? '1' : '0',
       pageInfo?.hasNextPage ? '1' : '0',
       pageInfo?.endCursor || '',
       pageInfo?.loadingMore ? '1' : '0',
@@ -911,97 +913,6 @@
         </div>
       </div>
     `;
-  }
-
-  function parseReplyLikes(reply) {
-    const rawNum = reply?.metrics?.likes;
-    const rawLabel = typeof reply?.metrics?.likesLabel === 'string' ? reply.metrics.likesLabel.trim() : '';
-    const numVal = (rawNum !== null && rawNum !== undefined && rawNum !== '') ? Number(rawNum) : NaN;
-    if (Number.isFinite(numVal) && numVal > 0) return numVal;
-    if (rawLabel) {
-      const parsed = typeof TCO.parseCompactCount === 'function'
-        ? TCO.parseCompactCount(rawLabel)
-        : (() => {
-            const clean = rawLabel.replace(/,/g, '').trim();
-            const m = clean.match(/^(\d+(?:\.\d+)?)\s*([kKmM])?$/);
-            if (!m) return 0;
-            const n = parseFloat(m[1]);
-            const mult = m[2] ? (m[2].toLowerCase() === 'm' ? 1000000 : 1000) : 1;
-            return Math.round(n * mult);
-          })();
-      if (Number.isFinite(parsed) && parsed > 0) return parsed;
-    }
-    return Number.isFinite(numVal) ? Math.max(0, numVal) : 0;
-  }
-
-  function sortRepliesGrouped(replies, sortOrder) {
-    if (!Array.isArray(replies) || replies.length <= 1 || !sortOrder || sortOrder === 'default') {
-      return Array.isArray(replies) ? replies.slice() : [];
-    }
-    const selfThreadReplies = [];
-    const regularReplies = [];
-    for (const r of replies) {
-      if (!r) continue;
-      if (Boolean(r.isSelfThread ?? r.thread?.isSelfThread)) {
-        selfThreadReplies.push(r);
-      } else {
-        regularReplies.push(r);
-      }
-    }
-    if (regularReplies.length <= 1) {
-      return [...selfThreadReplies, ...regularReplies];
-    }
-
-    const byId = new Map();
-    for (const r of regularReplies) {
-      if (r.id) byId.set(String(r.id), r);
-    }
-    const resolveGroupKey = (r) => {
-      const explicitGroup = String(r.replyGroupId ?? r.thread?.replyGroupId ?? '').trim();
-      if (explicitGroup) return explicitGroup;
-      let cur = r;
-      const visited = new Set();
-      while (cur && cur.id && !visited.has(String(cur.id))) {
-        visited.add(String(cur.id));
-        const pid = String(cur.parentReplyId ?? cur.thread?.parentReplyId ?? '').trim();
-        if (!pid || !byId.has(pid)) break;
-        cur = byId.get(pid);
-      }
-      return String(cur?.id || r.id || '');
-    };
-
-    const groupMap = new Map();
-    const groups = [];
-    regularReplies.forEach((r, idx) => {
-      const key = resolveGroupKey(r);
-      let grp = groupMap.get(key);
-      if (!grp) {
-        grp = { key, origIdx: idx, root: r, items: [] };
-        groupMap.set(key, grp);
-        groups.push(grp);
-      }
-      grp.items.push(r);
-    });
-
-    const rootTs = (g) => {
-      const t = Number(g?.root?.timestamp ?? g?.root?.ts ?? 0);
-      return Number.isFinite(t) ? t : 0;
-    };
-
-    groups.sort((a, b) => {
-      if (sortOrder === 'newest') {
-        return (rootTs(b) - rootTs(a)) || (a.origIdx - b.origIdx);
-      }
-      if (sortOrder === 'oldest') {
-        return (rootTs(a) - rootTs(b)) || (a.origIdx - b.origIdx);
-      }
-      if (sortOrder === 'likes') {
-        return (parseReplyLikes(b.root) - parseReplyLikes(a.root)) || (rootTs(b) - rootTs(a)) || (a.origIdx - b.origIdx);
-      }
-      return a.origIdx - b.origIdx;
-    });
-
-    return [...selfThreadReplies, ...groups.flatMap((g) => g.items)];
   }
 
   function renderRepliesHtml(replies, loading, revealed, rootId, store, rootPost = null) {
@@ -1729,8 +1640,10 @@
     const replyHasVisual = replies.some((r) => r.hasMedia || hasInlineStickers(r.content) || r.content.linkCards.some((c) => c.thumb));
     const showInfo = imgs.length > 0 || vids.length > 0 || hasInlineVisual || hasLinkThumbs || (repliesOpen && replyHasVisual);
 
-    const replySort = store.replySortOrder || 'default';
-    const showReplySort = Boolean(repliesOpen && replies.length > 1);
+    const replySort = store.getReplySort?.(post.id) || 'TOP';
+    const isReplySorting = store.replySortLoadingId === post.id;
+    const replyPageInfo = store.getReplyPageInfo?.(post.id);
+    const showReplySort = Boolean(repliesOpen && (replies.length > 1 || Boolean(replyPageInfo?.hasNextPage) || replySort === 'RECENT'));
     const activeListKey = resolveFeedRenderKey(store);
     const visibleList = TCO.Nav?.getVisiblePosts?.(store, activeListKey) || [];
     const curIdx = visibleList.findIndex((p) => p.id === post.id);
@@ -1747,7 +1660,7 @@
       post.metrics.likesLabel, post.metrics.repliesLabel, post.metrics.repostsLabel,
       post.viewerState.isLiked, Boolean(post.viewerState?.isReposted), isSaved, revealed, store.config.hoverPeek,
       summaryOpen, flagged, showInfo, Boolean(TCO.isBetaActive?.(store.config)),
-      repliesOpen, showReplySort, replySort,
+      repliesOpen, showReplySort, replySort, isReplySorting,
       Array.from(store.unlockedMediaKeys || []).join(',')
     ].join('§');
 
@@ -1755,7 +1668,7 @@
       lang, subject, recipient, revealed, summaryOpen, flagged, isSaved,
       replies, ancestors, repostedPost, isPureRepost, displayPost,
       repliesOpen, loadingRep, imgs, vids, hasLinkThumbs, hasInlineVisual,
-      replyHasVisual, showInfo, replySort, showReplySort, visibleList, curIdx, mainFp
+      replyHasVisual, showInfo, replySort, isReplySorting, showReplySort, visibleList, curIdx, mainFp
     };
   }
 
@@ -1766,11 +1679,13 @@
     const pageInfo = store.getReplyPageInfo?.(post.id);
     const hasCursorMore = Boolean(pageInfo?.hasNextPage && pageInfo?.endCursor);
     const isLoadingMoreReplies = Boolean(pageInfo?.loadingMore);
+    const isReplySorting = store.replySortLoadingId === post.id;
     const onNativeDetail = TCO.Extractor?.getPostDetailId?.() === post.id;
     const fpParts = [
       post.id,
       lang,
       replySort,
+      isReplySorting ? '1' : '0',
       revealed ? '1' : '0',
       store.config.hoverPeek ? '1' : '0',
       rd.loadMoreReplies,
@@ -1779,13 +1694,12 @@
       pageInfo?.endCursor || '',
       onNativeDetail ? '1' : '0'
     ];
-    const sortedReplies = sortRepliesGrouped(replies, replySort);
-    for (const r of sortedReplies) {
+    for (const r of replies) {
       fpParts.push(computeReplyFp(r, revealed, store, lang, post));
     }
     return {
       repliesFp: fpParts.join('\n'),
-      sortedReplies,
+      sortedReplies: replies,
       hasCursorMore,
       isLoadingMoreReplies
     };
@@ -1968,18 +1882,12 @@
       subject, recipient, revealed, summaryOpen, flagged, isSaved,
       replies, ancestors, repostedPost, isPureRepost, displayPost,
       repliesOpen, loadingRep, imgs, vids, hasLinkThumbs, hasInlineVisual,
-      replyHasVisual, showInfo, replySort, showReplySort, visibleList, curIdx, mainFp
+      replyHasVisual, showInfo, replySort, isReplySorting, showReplySort, visibleList, curIdx, mainFp
     } = buildReadingMainContext(store, post);
     const displayTs = isPureRepost
       ? TCO.formatTimestamp(repostedPost.timestamp, lang, repostedPost.rawTime)
       : ts;
-    const replySortLabel = replySort === 'newest'
-      ? rd.replySortNewest
-      : replySort === 'oldest'
-        ? rd.replySortOldest
-        : replySort === 'likes'
-          ? rd.replySortLikes
-          : rd.replySortDefault;
+    const replySortLabel = replySort === 'RECENT' ? rd.replySortRecent : rd.replySortTop;
 
     pane.classList.remove('empty');
     lastReadingFp = `detail:${post.id}`;
@@ -2196,7 +2104,7 @@
                 </button>
               ` : ''}
               ${showReplySort ? `
-                <button type="button" class="tco-sort-pill tco-reply-sort-pill" data-act="reply-sort" data-dd="1" title="${esc(rd.replySortBtn)}">
+                <button type="button" class="tco-sort-pill tco-reply-sort-pill" data-act="reply-sort" data-dd="1" title="${esc(rd.replySortBtn)}" ${isReplySorting ? 'disabled' : ''}>
                   <span>${esc(replySortLabel)}</span>${TCO.Icons.get('chevDown')}
                 </button>
               ` : ''}
@@ -2239,6 +2147,7 @@
     }
 
     repliesEl.style.display = '';
+    repliesEl.classList?.toggle?.('is-sorting', Boolean(isReplySorting));
     let repliesFp;
     let items;
     if (loadingRep && !replies.length) {
@@ -2933,19 +2842,70 @@
 
       'reply-sort'(ctx, el) {
         const store = ctx.store;
-        const rd = store.t().reading;
-        const cur = store.replySortOrder || 'default';
-        const setSort = (next) => {
-          store.replySortOrder = next;
-          preserveReadingScroll(ctx, store.selectedId, () => {
-            renderParts(ctx, ['reading']);
-          });
+        const post = store.getSelectedPost?.();
+        if (!post) return;
+        const tr = store.t();
+        const rd = tr.reading;
+        const cur = store.getReplySort?.(post.id) || 'TOP';
+        const switchSort = (nextSort) => {
+          if (nextSort === cur || store.replySortLoadingId === post.id) return;
+          const curReplies = store.getReplies?.(post.id) || [];
+          if (curReplies.length > 0) {
+            store.saveReplySortCache?.(post.id, cur);
+          }
+          const cached = store.getCachedRepliesForSort?.(post.id, nextSort);
+          if (cached && Array.isArray(cached.replyIds)) {
+            const cachedPosts = cached.replyIds.map((rid) => store.resolvePost?.(rid) || store.getPost?.(rid)).filter(Boolean);
+            store.replaceDetailReplies?.(post.id, cachedPosts, cached.pageInfo || null, nextSort);
+            preserveReadingScroll(ctx, post.id, () => {
+              renderParts(ctx, ['reading']);
+            });
+            return;
+          }
+          const fetchSorted = TCO.Extractor?.fetchSortedPostReplies || TCO.FeedAdapter?.fetchSortedPostReplies;
+          if (typeof fetchSorted !== 'function') {
+            ctx.toast?.(rd.replySortFailed);
+            return;
+          }
+          const seq = ++replySortReqSeq;
+          store.replySortLoadingId = post.id;
+          renderParts(ctx, ['reading']);
+          Promise.resolve(fetchSorted(post, nextSort))
+            .then((res) => {
+              if (seq !== replySortReqSeq) return;
+              if (store.replySortLoadingId === post.id) {
+                store.replySortLoadingId = null;
+              }
+              if (store.selectedId && store.selectedId !== post.id) {
+                renderParts(ctx, ['reading']);
+                return;
+              }
+              if (res?.ok) {
+                store.replaceDetailReplies?.(post.id, res.replies || [], res.pageInfo || null, nextSort);
+                preserveReadingScroll(ctx, post.id, () => {
+                  renderParts(ctx, ['reading', 'status']);
+                });
+                return;
+              }
+              renderParts(ctx, ['reading']);
+              if (res?.reason === 'session_expired') {
+                ctx.toast?.(tr.toasts.sessionExpired);
+              } else {
+                ctx.toast?.(rd.replySortFailed);
+              }
+            })
+            .catch(() => {
+              if (seq !== replySortReqSeq) return;
+              if (store.replySortLoadingId === post.id) {
+                store.replySortLoadingId = null;
+              }
+              renderParts(ctx, ['reading']);
+              ctx.toast?.(rd.replySortFailed);
+            });
         };
         ctx.openMenu?.(el, [
-          { label: `${cur === 'default' ? '✓ ' : ''}${rd.replySortDefault}`, run: () => setSort('default') },
-          { label: `${cur === 'newest' ? '✓ ' : ''}${rd.replySortNewest}`, run: () => setSort('newest') },
-          { label: `${cur === 'oldest' ? '✓ ' : ''}${rd.replySortOldest}`, run: () => setSort('oldest') },
-          { label: `${cur === 'likes' ? '✓ ' : ''}${rd.replySortLikes}`, run: () => setSort('likes') }
+          { label: `${cur === 'TOP' ? '✓ ' : ''}${rd.replySortTop}`, run: () => switchSort('TOP') },
+          { label: `${cur === 'RECENT' ? '✓ ' : ''}${rd.replySortRecent}`, run: () => switchSort('RECENT') }
         ]);
       },
 
@@ -3541,6 +3501,7 @@
                   store.upsertEntities({ posts: [res.mainPost] });
                 }
                 const merged = store.mergeDetailReplies(id, rawReplies);
+                store.saveReplySortCache?.(id, store.getReplySort?.(id) || 'TOP');
                 store.detailReplies = merged.replies;
                 if (store.loadingReplyId === id) {
                   store.loadingReplyId = null;
@@ -3835,8 +3796,6 @@
     ensureMediaImageFallback,
     renderQuotedHtml,
     renderLinkCardsHtml,
-    parseReplyLikes,
-    sortRepliesGrouped,
     renderRepliesHtml,
     renderCompose,
     renderComposeDock,

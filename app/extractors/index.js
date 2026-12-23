@@ -30,6 +30,7 @@
     toggleLike: Feed.toggleLike,
     toggleSave: Feed.toggleSave,
     fetchPostDetailReplies: Feed.fetchPostDetailReplies,
+    fetchSortedPostReplies: Feed.fetchSortedPostReplies,
     fetchMorePostReplies: Feed.fetchMorePostReplies,
     fetchMoreFeed: Feed.fetchMoreFeed,
     refreshFeed: Feed.refreshFeed,

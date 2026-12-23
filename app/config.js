@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.2.5';
-  TCO.VERSION_DISPLAY = '1.8.2-dev.5 (1223-1528)';
+  TCO.VERSION = '1.8.2.6';
+  TCO.VERSION_DISPLAY = '1.8.2-dev.6 (1223-1534)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -443,10 +443,9 @@
         clickToViewImg: 'Click to view image (auto-hides when switching posts)',
         clickToHideImg: 'Re-blur',
         replySortBtn: 'Sort replies',
-        replySortDefault: 'Top (Default)',
-        replySortNewest: 'Newest',
-        replySortOldest: 'Oldest',
-        replySortLikes: 'Most liked'
+        replySortTop: 'Top',
+        replySortRecent: 'Recent',
+        replySortFailed: 'Could not switch reply order'
       },
       forward: {
         title: 'Forward Post',
@@ -792,10 +791,9 @@
         clickToViewImg: '按一下檢視圖片（切換貼文時自動重新模糊）',
         clickToHideImg: '重新模糊',
         replySortBtn: '留言排序',
-        replySortDefault: '預設（熱門）',
-        replySortNewest: '最新優先',
-        replySortOldest: '最舊優先',
-        replySortLikes: '最多讚好'
+        replySortTop: '熱門（預設）',
+        replySortRecent: '最新',
+        replySortFailed: '切換留言排序失敗'
       },
       forward: {
         title: '轉寄貼文',
