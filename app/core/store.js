@@ -129,6 +129,7 @@
       this.unlockedMediaKeys = new Set();
       this.unlikedPostIds = new Set();
       this.unsavedPostIds = new Set();
+      this.refreshingFeed = false;
 
       this.entities = {
         users: Object.create(null),
@@ -1300,7 +1301,7 @@
       return true;
     }
 
-    commitFeed(orderedIds, { append = false, feedKind = null, silent = false } = {}) {
+    commitFeed(orderedIds, { append = false, prepend = false, feedKind = null, silent = false } = {}) {
       const rawKey = feedKind || this.getActiveFeedKey();
       const normKey = normalizeFeedKey(rawKey);
       const bucketKind = feedKeyToBucket(normKey);
@@ -1323,7 +1324,19 @@
 
       const isApiOrderFeed = normKey === 'saved' || normKey === 'liked';
       let changed = false;
-      if (append) {
+      if (prepend) {
+        const nextMerged = cleanIds.slice();
+        for (const existingId of existingList) {
+          if (seenIncoming.has(existingId)) continue;
+          if (normKey === 'liked' && this.unlikedPostIds.has(existingId)) continue;
+          if (normKey === 'saved' && this.unsavedPostIds.has(existingId)) continue;
+          nextMerged.push(existingId);
+        }
+        if (nextMerged.length !== existingList.length || nextMerged.some((id, i) => existingList[i] !== id)) {
+          this.collections.feedsByKey[normKey] = nextMerged;
+          changed = true;
+        }
+      } else if (append) {
         for (const id of cleanIds) {
           if (!existingSet.has(id)) {
             existingList.push(id);
@@ -2121,8 +2134,10 @@
         const feedsMap = collections.feedsByKey || {};
         for (const [rawKey, ids] of Object.entries(feedsMap)) {
           if (!Array.isArray(ids) || !ids.length) continue;
+          const usePrepend = Boolean(options.prepend);
           const fRes = this.commitFeed(ids, {
-            append: options.append !== undefined ? Boolean(options.append) : true,
+            append: usePrepend ? false : (options.append !== undefined ? Boolean(options.append) : true),
+            prepend: usePrepend,
             feedKind: rawKey,
             silent: true
           });
@@ -2213,6 +2228,19 @@
       const sid = String(id);
       const found = this.entities.posts[sid] || this.postsById.get(sid) || (this.detailPost?.id === sid ? this.detailPost : null);
       return found ? this.resolvePost(found) : null;
+    }
+
+    getFeedIds(feedKey = null) {
+      const normKey = feedKey ? normalizeFeedKey(feedKey) : this.getActiveFeedKey();
+      const ids = Array.isArray(this.collections.feedsByKey[normKey])
+        ? this.collections.feedsByKey[normKey]
+        : [];
+      return ids.filter((id) => {
+        if (this.knownReplyIds.has(id)) return false;
+        if (normKey === 'liked' && this.unlikedPostIds.has(id)) return false;
+        if (normKey === 'saved' && this.unsavedPostIds.has(id)) return false;
+        return true;
+      });
     }
 
     getFeedPosts(feedKey = null) {
@@ -2451,6 +2479,7 @@
   Store.getActiveFeedKey = () => (activeStore ? activeStore.getActiveFeedKey() : 'for_you');
   Store.setActiveFeedKey = (feedKey, opts) => (activeStore ? activeStore.setActiveFeedKey(feedKey, opts) : 'for_you');
   Store.getPost = (id) => (activeStore ? activeStore.getPost(id) : null);
+  Store.getFeedIds = (feedKey) => (activeStore ? activeStore.getFeedIds(feedKey) : []);
   Store.getFeedPosts = (feedKey) => (activeStore ? activeStore.getFeedPosts(feedKey) : []);
   Store.ingestBatch = (batch, opts) => (
     activeStore ? activeStore.ingestBatch(batch, opts) : queueEarlyOp('ingestBatch', [batch, opts])

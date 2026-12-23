@@ -32,6 +32,7 @@
     fetchPostDetailReplies: Feed.fetchPostDetailReplies,
     fetchMorePostReplies: Feed.fetchMorePostReplies,
     fetchMoreFeed: Feed.fetchMoreFeed,
+    refreshFeed: Feed.refreshFeed,
     openPostDetail: Feed.openPostDetail,
     navigateFeed: Feed.navigateFeed,
     navigateHome: Feed.navigateHome,

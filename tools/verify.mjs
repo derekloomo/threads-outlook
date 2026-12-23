@@ -4772,6 +4772,10 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     },
     catch(onRejected) {
       return this.then(undefined, onRejected);
+    },
+    finally(onFinally) {
+      if (typeof onFinally === 'function') onFinally();
+      return this;
     }
   });
   const likeCalls41 = [];
@@ -5338,6 +5342,235 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     css45.includes('margin-left: 18px;') &&
     css45.includes('margin-left: 30px;'),
     '45d styles.css must define indented depth rules, connector line, author badge, and narrow-viewport overrides'
+  );
+
+  // 46. Manual active refresh (GraphQL page-1 replace for Saved/Liked, prepend/no-store HTML for For You, re-entrancy, /login & Shift+R)
+  casesRun++;
+  const rfCalls46 = [];
+  let rfFetchHandler46 = () => mkSyncThenable({ ok: false, status: 500, url: '', text: () => mkSyncThenable('') });
+  const rfSandbox46 = {
+    console,
+    URL,
+    URLSearchParams,
+    RegExp,
+    JSON,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Date,
+    Math,
+    Object,
+    Array,
+    Number,
+    String,
+    Boolean,
+    Promise,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    requestAnimationFrame: (fn) => fn(),
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+    window: null,
+    self: null,
+    globalThis: null,
+    fetch: (url, init) => {
+      rfCalls46.push({ url, init });
+      return rfFetchHandler46(url, init);
+    },
+    document: {
+      body: { contains: () => true },
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (String(sel).includes('script')) {
+          return [{ textContent: '["LSD",[],{"token":"lsd_rf_46"}] ["DTSGInitialData",[],{"token":"dtsg_rf_46"}]' }];
+        }
+        return [];
+      }
+    }
+  };
+  rfSandbox46.window = rfSandbox46;
+  rfSandbox46.self = rfSandbox46;
+  rfSandbox46.globalThis = rfSandbox46;
+  const rfCtx46 = vm.createContext(rfSandbox46);
+  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+    const abs = path.join(EXTENSION_DIR, rel);
+    new vm.Script(fs.readFileSync(abs, 'utf8'), { filename: rel }).runInContext(rfCtx46);
+  }
+  const rfTco46 = rfSandbox46.window.TCO;
+  const rfStore46 = new rfTco46.Store(rfTco46.DEFAULT_CONFIG);
+
+  // Seed existing saved & liked items + one unsaved guard item
+  const svSeed46 = rfTco46.RelayParser.normalizeRelayPayload({
+    data: { xdt_text_app_viewer: { saved_media: { edges: [{ node: { code: 'SV_OLD_46', pk: '4601', taken_at: 1730000100, user: { username: 'u1' }, caption: { text: 'old saved' } } }] } } }
+  }, null, { feedKey: 'saved', strictCollection: true });
+  rfStore46.ingestBatch(svSeed46, { commitFeed: true, append: false });
+  rfStore46.applyOptimisticSave('SV_REMOVED_46', false);
+  rfStore46.reconcileSaveMutation('SV_REMOVED_46', { ok: true, isSaved: false });
+
+  // 46a: refreshFeed('saved') & refreshFeed('liked') hit page-1 doc_ids with after:null
+  rfCalls46.length = 0;
+  rfFetchHandler46 = () => mkSyncThenable({
+    ok: true,
+    status: 200,
+    url: 'https://www.threads.com/api/graphql',
+    text: () => mkSyncThenable(JSON.stringify({
+      data: {
+        xdt_text_app_viewer: {
+          saved_media: {
+            edges: [
+              { node: { code: 'SV_NEW_46', pk: '4602', taken_at: 1730000200, user: { username: 'u2' }, caption: { text: 'new saved' } } },
+              { node: { code: 'SV_REMOVED_46', pk: '4603', taken_at: 1730000150, user: { username: 'u3' }, caption: { text: 'must stay removed' } } }
+            ],
+            page_info: { end_cursor: 'CUR_SV_P1_46', has_next_page: true }
+          }
+        }
+      }
+    }))
+  });
+  let svRes46 = null;
+  rfTco46.FeedAdapter.refreshFeed('saved').then((r) => { svRes46 = r; });
+  const svParams46 = new URLSearchParams(rfCalls46[0]?.init?.body || '');
+  const svVars46 = JSON.parse(svParams46.get('variables') || '{}');
+  assert(
+    svParams46.get('doc_id') === '29558240287163192' &&
+    svVars46.after === null &&
+    svRes46?.ok === true &&
+    svRes46?.addedCount === 1 &&
+    JSON.stringify(rfStore46.getFeedIds('saved')) === JSON.stringify(['SV_NEW_46']) &&
+    rfStore46.getFeedPageInfo('saved')?.endCursor === 'CUR_SV_P1_46',
+    `46a refreshFeed(saved) mismatch: res=${JSON.stringify(svRes46)} ids=${JSON.stringify(rfStore46.getFeedIds('saved'))} vars=${JSON.stringify(svVars46)}`
+  );
+
+  rfCalls46.length = 0;
+  rfFetchHandler46 = () => mkSyncThenable({
+    ok: true,
+    status: 200,
+    url: 'https://www.threads.com/api/graphql',
+    text: () => mkSyncThenable(JSON.stringify({
+      data: {
+        xdt_text_app_viewer: {
+          liked_media: {
+            edges: [
+              { node: { code: 'LK_NEW_46', pk: '4610', taken_at: 1730000210, user: { username: 'u4' }, caption: { text: 'new liked' } } }
+            ],
+            page_info: { end_cursor: 'CUR_LK_P1_46', has_next_page: true }
+          }
+        }
+      }
+    }))
+  });
+  let lkRes46 = null;
+  rfTco46.FeedAdapter.refreshFeed('liked').then((r) => { lkRes46 = r; });
+  const lkParams46 = new URLSearchParams(rfCalls46[0]?.init?.body || '');
+  const lkVars46 = JSON.parse(lkParams46.get('variables') || '{}');
+  assert(
+    lkParams46.get('doc_id') === '30005957508997251' &&
+    lkVars46.after === null &&
+    lkRes46?.ok === true &&
+    lkRes46?.addedCount === 1 &&
+    JSON.stringify(rfStore46.getFeedIds('liked')) === JSON.stringify(['LK_NEW_46']) &&
+    rfStore46.getFeedPageInfo('liked')?.endCursor === 'CUR_LK_P1_46',
+    `46a refreshFeed(liked) mismatch: res=${JSON.stringify(lkRes46)} ids=${JSON.stringify(rfStore46.getFeedIds('liked'))}`
+  );
+
+  // 46b: refreshFeed('for_you') with no-store HTML fallback + cached GraphQL query prepend
+  const fySeed46 = rfTco46.RelayParser.normalizeRelayPayload({
+    data: { feedData: { edges: [{ node: { thread_items: [{ post: { pk: '4620', code: 'FY_OLD_46', taken_at: 1730000100, user: { pk: '10', username: 'f1' }, caption: { text: 'old fy' } } }] } }] } }
+  }, { friendlyName: 'HomeTimelineQuery' });
+  rfStore46.ingestBatch(fySeed46, { commitFeed: true, append: false });
+  rfCalls46.length = 0;
+  const htmlFy46 = `<script type="application/json">${JSON.stringify({
+    data: { feedData: { edges: [{ node: { thread_items: [{ post: { pk: '4621', code: 'FY_HTML_46', taken_at: 1730000300, user: { pk: '11', username: 'f2' }, caption: { text: 'html fy' } } }] } }] } }
+  })}</script>`;
+  rfFetchHandler46 = () => mkSyncThenable({
+    ok: true,
+    status: 200,
+    url: 'https://www.threads.com/',
+    text: () => mkSyncThenable(htmlFy46)
+  });
+  let fyHtmlRes46 = null;
+  rfTco46.FeedAdapter.refreshFeed('for_you').then((r) => { fyHtmlRes46 = r; });
+  assert(
+    rfCalls46[0]?.init?.cache === 'no-store' &&
+    fyHtmlRes46?.ok === true &&
+    fyHtmlRes46?.via === 'html' &&
+    fyHtmlRes46?.addedCount === 1 &&
+    JSON.stringify(rfStore46.getFeedIds('for_you')) === JSON.stringify(['FY_HTML_46', 'FY_OLD_46']),
+    `46b for_you HTML fallback must use no-store and prepend, got res=${JSON.stringify(fyHtmlRes46)} ids=${JSON.stringify(rfStore46.getFeedIds('for_you'))}`
+  );
+
+  // Cache HomeTimelineQuery and verify GraphQL prepend clears cursor
+  rfTco46.FeedAdapter.handleRelayTapMessage({
+    meta: { ok: true, friendlyName: 'BarcelonaFeedQuery', docId: '99887766', variables: { after: 'STALE_CUR', first: 6 } },
+    payload: { data: {} }
+  });
+  rfCalls46.length = 0;
+  rfFetchHandler46 = () => mkSyncThenable({
+    ok: true,
+    status: 200,
+    url: 'https://www.threads.com/api/graphql',
+    text: () => mkSyncThenable(JSON.stringify({
+      data: { feedData: { edges: [{ node: { thread_items: [{ post: { pk: '4622', code: 'FY_GQL_46', taken_at: 1730000400, user: { pk: '12', username: 'f3' }, caption: { text: 'gql fy' } } }] } }] } }
+    }))
+  });
+  let fyGqlRes46 = null;
+  rfTco46.FeedAdapter.refreshFeed('for_you').then((r) => { fyGqlRes46 = r; });
+  const fyVars46 = JSON.parse(new URLSearchParams(rfCalls46[0]?.init?.body || '').get('variables') || '{}');
+  assert(
+    fyVars46.after === null &&
+    fyGqlRes46?.ok === true &&
+    fyGqlRes46?.via === 'graphql' &&
+    fyGqlRes46?.addedCount === 1 &&
+    JSON.stringify(rfStore46.getFeedIds('for_you')) === JSON.stringify(['FY_GQL_46', 'FY_HTML_46', 'FY_OLD_46']),
+    `46b for_you GraphQL refresh must clear cursor and prepend, got res=${JSON.stringify(fyGqlRes46)} vars=${JSON.stringify(fyVars46)}`
+  );
+
+  // 46c: Re-entrancy deduplicates concurrent refreshFeed('saved') calls
+  rfCalls46.length = 0;
+  let releasePending46 = null;
+  rfFetchHandler46 = () => ({
+    then(onF) { releasePending46 = () => onF({ ok: true, status: 200, url: 'https://www.threads.com/api/graphql', text: () => mkSyncThenable('{}') }); return { then() { return this; }, catch() { return this; }, finally(fn) { this._fin = fn; return this; } }; }
+  });
+  const p46a = rfTco46.FeedAdapter.refreshFeed('saved');
+  const p46b = rfTco46.FeedAdapter.refreshFeed('saved');
+  assert(
+    rfCalls46.length === 1 && p46a === p46b,
+    `46c concurrent refreshFeed(saved) must share one in-flight request, calls=${rfCalls46.length}`
+  );
+  if (typeof p46a._fin === 'function') p46a._fin();
+  if (typeof releasePending46 === 'function') releasePending46();
+
+  // 46d: /login redirect returns session_expired
+  rfCalls46.length = 0;
+  rfFetchHandler46 = () => mkSyncThenable({
+    ok: true,
+    status: 200,
+    url: 'https://www.threads.com/login?next=%2Fliked',
+    text: () => mkSyncThenable('')
+  });
+  let loginRes46 = null;
+  rfTco46.FeedAdapter.refreshFeed('liked').then((r) => { loginRes46 = r; });
+  assert(
+    loginRes46?.ok === false && loginRes46?.reason === 'session_expired' && loginRes46?.addedCount === 0,
+    `46d /login redirect must return session_expired, got ${JSON.stringify(loginRes46)}`
+  );
+
+  // 46e: Shift + R shortcut in Help modal, Popup STRINGS & spinner CSS
+  const helpView46 = new tco.MailboxView({ ...tco.DEFAULT_CONFIG, uiLang: 'en' });
+  const helpEn46 = { innerHTML: '' };
+  helpView46.chromeView.openHelp(new tco.Store({ ...tco.DEFAULT_CONFIG, uiLang: 'en' }), helpEn46);
+  const helpZh46 = { innerHTML: '' };
+  helpView46.chromeView.openHelp(new tco.Store({ ...tco.DEFAULT_CONFIG, uiLang: 'zh-Hant' }), helpZh46);
+  const css46 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
+  const popupJs46 = fs.readFileSync(path.join(EXTENSION_DIR, 'popup/popup.js'), 'utf8');
+  assert(
+    helpEn46.innerHTML.includes('Refresh current feed') &&
+    helpEn46.innerHTML.includes('Shift + R') &&
+    helpZh46.innerHTML.includes('重新整理目前列表') &&
+    popupJs46.includes('scRefresh') &&
+    css46.includes('@keyframes tco-spin') &&
+    css46.includes('.tco-refresh-btn.is-spinning'),
+    '46e Shift + R shortcut docs, popup scRefresh, and refresh spinner CSS must be present'
   );
 
   return casesRun;

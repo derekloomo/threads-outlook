@@ -335,7 +335,18 @@
 
       const betaActive = Boolean(TCO.isBetaActive?.(this.store.config));
 
-      if (e.key === 'r' || e.key === 'R') {
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'r' || e.key === 'R')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.activeViewId() === 'dm') {
+          TCO.ViewRegistry.findActionHandler('dm-refresh', 'dm')?.(this.buildCtx(), null, e);
+        } else {
+          TCO.FeedView?.triggerManualRefresh?.(this.buildCtx());
+        }
+        return;
+      }
+
+      if (!e.shiftKey && (e.key === 'r' || e.key === 'R')) {
         if (!betaActive) {
           e.preventDefault();
           e.stopPropagation();
@@ -401,6 +412,18 @@
 
       const store = this.store;
       const betaActive = Boolean(TCO.isBetaActive?.(store.config));
+      if (
+        FEED_KINDS.has(desc.id) &&
+        store.rail === 'mail' &&
+        store.folder === desc.id &&
+        !store.authorScope &&
+        !store.topicScope &&
+        !store.readingOverlay &&
+        !(this.resolveTheme() === 'modern-inbox' && store.selectedId)
+      ) {
+        TCO.FeedView?.triggerManualRefresh?.(this.buildCtx());
+        return;
+      }
       if (desc.isOverlay === 'compose') {
         if (!betaActive) {
           this.toast(store.t().betaDisabledNotice);
@@ -817,16 +840,7 @@
             TCO.ViewRegistry.findActionHandler('dm-refresh', 'dm')?.(ctx, el, e);
             return;
           }
-          const btn = el?.isConnected ? el : null;
-          TCO.Dom?.flashButtonState?.(btn, tr.feedback.syncing, { sticky: true, variant: 'pending' });
-          TCO.FeedView?.pullMoreFeed?.(ctx);
-          TCO.Runtime?.resync?.();
-          setTimeout(() => {
-            if (btn?.isConnected) {
-              TCO.Dom?.flashButtonState?.(btn, tr.feedback.synced, { variant: 'success', duration: 1600 });
-            }
-            this.toast(tr.toasts.synced);
-          }, 700);
+          TCO.FeedView?.triggerManualRefresh?.(ctx);
           return;
         }
 

@@ -434,6 +434,48 @@
     }, 3200);
   }
 
+  function triggerManualRefresh(ctx) {
+    const store = ctx?.store;
+    if (!store || store.refreshingFeed) return Promise.resolve({ ok: false, reason: 'busy', addedCount: 0 });
+    const activeKey = resolveFeedRenderKey(store);
+    const tr = store.t();
+    store.refreshingFeed = true;
+    renderParts(ctx, ['list', 'status']);
+    const refreshFn = typeof TCO.Extractor?.refreshFeed === 'function'
+      ? TCO.Extractor.refreshFeed
+      : (typeof TCO.FeedAdapter?.refreshFeed === 'function' ? TCO.FeedAdapter.refreshFeed : null);
+    if (!refreshFn) {
+      store.refreshingFeed = false;
+      renderParts(ctx, ['folders', 'list', 'status']);
+      ctx.toast?.(tr.toasts.refreshFailed);
+      return Promise.resolve({ ok: false, reason: 'unavailable', addedCount: 0 });
+    }
+    return Promise.resolve(refreshFn(activeKey))
+      .then((res) => {
+        if (res?.reason === 'session_expired') {
+          ctx.toast?.(tr.toasts.sessionExpired);
+        } else if (res?.ok && Number(res.addedCount) > 0) {
+          folderScrollTops.set(activeKey, 0);
+          const scrollEl = ctx.root?.querySelector?.('#tco-list-scroll');
+          if (scrollEl) scrollEl.scrollTop = 0;
+          ctx.toast?.(String(tr.toasts.refreshedCount || 'Loaded {n} new post(s)').replace('{n}', String(res.addedCount)));
+        } else if (res?.ok) {
+          ctx.toast?.(tr.toasts.refreshedUpToDate);
+        } else {
+          ctx.toast?.(tr.toasts.refreshFailed);
+        }
+        return res;
+      })
+      .catch(() => {
+        ctx.toast?.(tr.toasts.refreshFailed);
+        return { ok: false, reason: 'network_error', addedCount: 0 };
+      })
+      .finally(() => {
+        store.refreshingFeed = false;
+        renderParts(ctx, ['folders', 'list', 'status']);
+      });
+  }
+
   function returnToActiveFeed(ctx, targetFolderId) {
     const store = ctx.store;
     const desc = TCO.Nav.getFolder(targetFolderId || store.folder);
@@ -1170,7 +1212,7 @@
       <div class="tco-list-tools">
         <button type="button" class="tco-unread-pill ${unreadFilterOn ? 'active' : ''}" data-act="toggle-unread-filter" title="${esc(tr.menus.fUnread)}">${esc(ls.unread)}</button>
         <button type="button" class="tco-sort-pill" data-act="list-sort" data-dd="1" title="${esc(ls.sortBtn)}"><span>${esc(sortText)}</span>${TCO.Icons.get('chevDown')}</button>
-        <button type="button" class="tco-icon-btn" data-act="sync" title="${esc(ls.syncBtn)}">${TCO.Icons.get('refresh')}</button>
+        <button type="button" class="tco-icon-btn tco-refresh-btn${store.refreshingFeed ? ' is-spinning' : ''}" data-act="sync" title="${esc(store.refreshingFeed ? tr.toasts.refreshing : ls.syncBtn)}"${store.refreshingFeed ? ' disabled aria-busy="true"' : ''}>${TCO.Icons.get('refresh')}</button>
         <button type="button" class="tco-icon-btn ${filterActive ? 'active' : ''}" data-act="list-filter" data-dd="1" title="${esc(ls.filterBtn)}">${TCO.Icons.get('filter')}</button>
       </div>
     `);
@@ -2961,6 +3003,7 @@
     stepSelection,
     cancelReadTimer,
     pullMoreFeed,
+    triggerManualRefresh,
     returnToActiveFeed,
     resetReadingCache() {
       clearDetailCache();

@@ -55,6 +55,7 @@
       shortcutsTitle: 'Keyboard Shortcuts',
       scToggle: 'Toggle workspace overlay',
       scSearch: 'Focus search box',
+      scRefresh: 'Refresh current feed',
       scNav: 'Previous / Next message (list & reading)',
       scEsc: 'Clear search / close compose / back to list',
       scSpace: 'Reveal or hide images & videos',
@@ -95,6 +96,7 @@
       shortcutsTitle: '快捷鍵說明',
       scToggle: '全站開關工作區介面',
       scSearch: '聚焦搜尋欄',
+      scRefresh: '重新整理目前列表',
       scNav: '上一篇／下一篇（支援列表與閱讀頁）',
       scEsc: '清空搜尋／關閉撰寫視窗／返回列表',
       scSpace: '顯示或隱藏圖片與影片',
@@ -202,6 +204,7 @@
     const rows = [
       { desc: t.scToggle, keys: ['Alt', 'Shift', 'O'], sep: '+' },
       { desc: t.scSearch, keys: ['/'], sep: '' },
+      { desc: t.scRefresh, keys: ['Shift', 'R'], sep: '+' },
       { desc: t.scNav, keys: ['J', 'K', '↓', '↑'], sep: '/' },
       { desc: t.scEsc, keys: ['Esc'], sep: '' },
       { desc: t.scSpace, keys: ['Space'], sep: '' },

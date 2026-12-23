@@ -139,6 +139,7 @@
     }
   };
   const feedMoreInFlight = new Map();
+  const feedRefreshInFlight = new Map();
 
   const relaySessionCache = {
     lsd: null,
@@ -146,6 +147,8 @@
     pvFlags: Object.create(null),
     postDetailQuery: null,
     replyPageQuery: null,
+    forYouPageQuery: null,
+    followingPageQuery: null,
     savedPageQuery: null,
     likedPageQuery: null,
     likeQuery: null,
@@ -239,6 +242,25 @@
           variables: meta.variables,
           cursorKey: findCursorKey(meta.variables) || 'after'
         };
+      } else if (
+        meta.ok !== false &&
+        !/Mutation|Saved|Liked|PostPage|Replies|Search|Messages|Slide|Direct|Profile|User|Activity|Notification/i.test(meta.friendlyName)
+      ) {
+        if (/BarcelonaFollowing|FollowingFeed|Following.*Pagination|FollowingTimeline/i.test(meta.friendlyName)) {
+          relaySessionCache.followingPageQuery = {
+            friendlyName: String(meta.friendlyName),
+            docId: String(meta.docId),
+            variables: meta.variables,
+            cursorKey: findCursorKey(meta.variables) || 'after'
+          };
+        } else if (/BarcelonaFeedQuery|BarcelonaForYou|ForYou|HomeTimeline|FeedPagination|BarcelonaFeed.*Refetch/i.test(meta.friendlyName)) {
+          relaySessionCache.forYouPageQuery = {
+            friendlyName: String(meta.friendlyName),
+            docId: String(meta.docId),
+            variables: meta.variables,
+            cursorKey: findCursorKey(meta.variables) || 'after'
+          };
+        }
       }
     }
     if (
@@ -543,7 +565,7 @@
     return null;
   }
 
-  function ingestParsedBatch(batch, { commitFeed = true, append = true, detailId = '' } = {}) {
+  function ingestParsedBatch(batch, { commitFeed = true, append = true, prepend = false, detailId = '' } = {}) {
     if (!batch || !batch.entities) return 0;
     const count =
       Object.keys(batch.entities.posts || {}).length +
@@ -557,7 +579,7 @@
     if (detailId) {
       cacheDetailRepliesFromBatch(batch, detailId);
     }
-    TCO.Store?.ingestBatch?.(batch, { commitFeed, append });
+    TCO.Store?.ingestBatch?.(batch, { commitFeed, append: prepend ? false : append, prepend });
     return count;
   }
 
@@ -1023,6 +1045,242 @@
 
     feedMoreInFlight.set(canonicalKey, task);
     return task;
+  }
+
+  function refreshFeed(feedKey) {
+    const rawKey = String(feedKey || '').trim().toLowerCase();
+    if (rawKey === 'dm') {
+      if (feedRefreshInFlight.has('dm')) return feedRefreshInFlight.get('dm');
+      const activeTid = TCO.Store?.getActive?.()?.dmActiveThreadId || '';
+      const dmTasks = [];
+      if (typeof TCO.DmAdapter?.fetchDmInbox === 'function') {
+        dmTasks.push(Promise.resolve(TCO.DmAdapter.fetchDmInbox()));
+      }
+      if (activeTid && typeof TCO.DmAdapter?.fetchDmThreadMessages === 'function') {
+        dmTasks.push(Promise.resolve(TCO.DmAdapter.fetchDmThreadMessages(activeTid)));
+      }
+      if (!dmTasks.length) {
+        return Promise.resolve({ ok: true, via: 'resync', addedCount: 0 });
+      }
+      const dmTask = Promise.all(dmTasks)
+        .then(() => ({ ok: true, via: 'dm', addedCount: 0 }))
+        .catch(() => ({ ok: false, reason: 'network_error', addedCount: 0 }))
+        .finally(() => {
+          feedRefreshInFlight.delete('dm');
+        });
+      feedRefreshInFlight.set('dm', dmTask);
+      return dmTask;
+    }
+
+    const mappedKey = (rawKey === 'saved' || rawKey === 'liked' || rawKey === 'following' || rawKey === 'for_you')
+      ? rawKey
+      : 'for_you';
+    const canonicalKey = normalizeFeedKey(mappedKey);
+    if (feedRefreshInFlight.has(canonicalKey)) {
+      return feedRefreshInFlight.get(canonicalKey);
+    }
+
+    const readFeedIds = () => {
+      if (typeof TCO.Store?.getFeedIds === 'function') {
+        return TCO.Store.getFeedIds(canonicalKey) || [];
+      }
+      return (TCO.Store?.getFeedPosts?.(canonicalKey) || []).map((p) => p.id);
+    };
+    const beforeIds = new Set(readFeedIds());
+    const countAdded = () => {
+      let added = 0;
+      for (const id of readFeedIds()) {
+        if (!beforeIds.has(id)) added += 1;
+      }
+      return added;
+    };
+
+    const cloneFeedVars = (q, forceFirstMin = 0) => {
+      let nextVars = {};
+      try {
+        nextVars = {
+          ...DEFAULT_BARCELONA_PV_FLAGS,
+          ...(relaySessionCache.pvFlags || {}),
+          ...JSON.parse(JSON.stringify(q.variables || {}))
+        };
+      } catch (_) {
+        nextVars = {
+          ...DEFAULT_BARCELONA_PV_FLAGS,
+          ...(relaySessionCache.pvFlags || {}),
+          ...(q.variables || {})
+        };
+      }
+      if (q.cursorKey && Object.prototype.hasOwnProperty.call(nextVars, q.cursorKey)) {
+        nextVars[q.cursorKey] = null;
+      }
+      for (const ck of ['after', 'cursor', 'max_id']) {
+        if (Object.prototype.hasOwnProperty.call(nextVars, ck) || ck === (q.cursorKey || 'after')) {
+          if (ck === 'max_id' && !Object.prototype.hasOwnProperty.call(nextVars, ck)) continue;
+          nextVars[ck] = null;
+        }
+      }
+      if (forceFirstMin > 0) {
+        nextVars.first = Math.max(Number(nextVars.first) || 0, forceFirstMin);
+      }
+      return nextVars;
+    };
+
+    const runHtmlFallback = (isStrictCollection) => {
+      if (typeof fetch !== 'function') {
+        return Promise.resolve({ ok: false, reason: 'no_fetch', addedCount: 0 });
+      }
+      const pathMap = { saved: '/saved', liked: '/liked', following: '/following', for_you: '/' };
+      const targetPath = pathMap[canonicalKey] || '/';
+      return fetch(`${getBaseOrigin()}${targetPath}`, {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'text/html,application/xhtml+xml' }
+      })
+        .then((resp) => {
+          const finalUrl = String(resp?.url || '');
+          if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
+            return { ok: false, reason: 'session_expired', addedCount: 0 };
+          }
+          if (!resp || !resp.ok) {
+            return { ok: false, reason: `http_${resp?.status || 0}`, addedCount: 0 };
+          }
+          return resp.text().then((html) => {
+            const blocks = extractSjsScriptsFromHtml(html);
+            if (isStrictCollection) {
+              extractFeedPageQueryFromBlocks(canonicalKey, html, blocks);
+            }
+            let firstCommit = true;
+            let totalParsed = 0;
+            for (const raw of blocks) {
+              if (canonicalKey === 'saved' && !isSavedScriptBlock(raw)) continue;
+              if (canonicalKey === 'liked' && !isLikedScriptBlock(raw)) continue;
+              try {
+                const json = JSON.parse(raw);
+                const friendlyHint = canonicalKey === 'saved'
+                  ? 'BarcelonaSavedPageViewerQuery'
+                  : (canonicalKey === 'liked' ? 'BarcelonaLikedPageViewerQuery' : '');
+                const batch = TCO.RelayParser?.normalizeRelayPayload?.(
+                  json,
+                  { source: isStrictCollection ? `${canonicalKey}_sjs` : 'feed_sjs', friendlyName: friendlyHint },
+                  {
+                    feedKey: canonicalKey,
+                    pathname: targetPath,
+                    source: isStrictCollection ? `${canonicalKey}_sjs` : 'feed_sjs',
+                    strictCollection: isStrictCollection
+                  }
+                );
+                const len = batch?.collections?.feedsByKey?.[canonicalKey]?.length || 0;
+                if (len > 0) {
+                  if (isStrictCollection) {
+                    ingestParsedBatch(batch, { commitFeed: true, append: !firstCommit });
+                  } else {
+                    ingestParsedBatch(batch, { commitFeed: true, prepend: true });
+                  }
+                  firstCommit = false;
+                  totalParsed += len;
+                }
+              } catch (_) {}
+            }
+            if (!isStrictCollection && getPageFeedKind() === canonicalKey) {
+              try {
+                if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+                  window.scrollTo(0, 0);
+                }
+              } catch (_) {}
+              TCO.Runtime?.resync?.();
+            }
+            const addedCount = countAdded();
+            return { ok: totalParsed > 0 || addedCount > 0, via: 'html', addedCount };
+          });
+        })
+        .catch(() => ({ ok: false, reason: 'network_error', addedCount: 0 }));
+    };
+
+    const isStrict = canonicalKey === 'saved' || canonicalKey === 'liked';
+    if (isStrict) {
+      scanCurrentPageTokensAndQuery(canonicalKey);
+    }
+    ensureRelayTokens();
+    const hasTokens = Boolean(relaySessionCache.lsd || relaySessionCache.fbDtsg);
+    const q = canonicalKey === 'saved'
+      ? (relaySessionCache.savedPageQuery || DEFAULT_SAVED_PAGE_QUERY)
+      : canonicalKey === 'liked'
+        ? (relaySessionCache.likedPageQuery || DEFAULT_LIKED_PAGE_QUERY)
+        : canonicalKey === 'following'
+          ? relaySessionCache.followingPageQuery
+          : relaySessionCache.forYouPageQuery;
+
+    let task;
+    if (q && q.docId && hasTokens && typeof fetch === 'function' && typeof URLSearchParams === 'function') {
+      const nextVars = cloneFeedVars(q, isStrict ? 12 : 0);
+      const body = new URLSearchParams();
+      body.set('doc_id', String(q.docId));
+      body.set('variables', JSON.stringify(nextVars));
+      body.set('fb_api_req_friendly_name', String(q.friendlyName));
+      body.set('fb_api_caller_class', 'RelayModern');
+      if (relaySessionCache.lsd) body.set('lsd', String(relaySessionCache.lsd));
+      if (relaySessionCache.fbDtsg) body.set('fb_dtsg', String(relaySessionCache.fbDtsg));
+
+      task = fetch(`${getBaseOrigin()}/api/graphql`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      })
+        .then((resp) => {
+          const finalUrl = String(resp?.url || '');
+          if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
+            return { ok: false, reason: 'session_expired', addedCount: 0 };
+          }
+          if (!resp || !resp.ok) {
+            return runHtmlFallback(isStrict);
+          }
+          return resp.text().then((raw) => {
+            const payloads = parseFallbackTapPayloads({ rawText: raw });
+            let firstCommit = true;
+            let totalParsed = 0;
+            for (const json of payloads) {
+              const batch = TCO.RelayParser?.normalizeRelayPayload?.(
+                json,
+                { source: 'relay', friendlyName: q.friendlyName },
+                {
+                  feedKey: canonicalKey,
+                  pathname: canonicalKey === 'for_you' ? '/' : `/${canonicalKey}`,
+                  source: 'relay',
+                  strictCollection: isStrict
+                }
+              );
+              const len = batch?.collections?.feedsByKey?.[canonicalKey]?.length || 0;
+              if (batch && (len > 0 || batch.collections?.feedPageInfoByKey?.[canonicalKey])) {
+                if (isStrict) {
+                  ingestParsedBatch(batch, { commitFeed: true, append: !firstCommit });
+                } else {
+                  ingestParsedBatch(batch, { commitFeed: true, prepend: true });
+                }
+                if (len > 0) firstCommit = false;
+                totalParsed += len;
+              }
+            }
+            if (totalParsed === 0 && !isStrict) {
+              return runHtmlFallback(false);
+            }
+            return { ok: true, via: 'graphql', addedCount: countAdded() };
+          });
+        })
+        .catch(() => runHtmlFallback(isStrict));
+    } else {
+      task = runHtmlFallback(isStrict);
+    }
+
+    let settled = false;
+    const wrapped = task.finally(() => {
+      settled = true;
+      feedRefreshInFlight.delete(canonicalKey);
+    });
+    if (!settled) {
+      feedRefreshInFlight.set(canonicalKey, wrapped);
+    }
+    return wrapped;
   }
 
   function ensureSavedFeedHydrated({ delayMs = 0 } = {}) {
@@ -2939,6 +3197,7 @@
     fetchPostDetailReplies,
     fetchMorePostReplies,
     fetchMoreFeed,
+    refreshFeed,
     hydratePostContext,
     fetchSavedFeedFromHtml,
     scanCurrentPageSavedScripts,

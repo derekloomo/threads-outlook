@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.1.1';
-  TCO.VERSION_DISPLAY = '1.8.1-dev.1 (1223-0922)';
+  TCO.VERSION = '1.8.1.2';
+  TCO.VERSION_DISPLAY = '1.8.1-dev.2 (1223-1048)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -440,6 +440,7 @@
         helpTitle: 'Keyboard Shortcuts & Help',
         kNav: 'Previous / Next message (list & reading)',
         kSearch: 'Focus search box',
+        kRefresh: 'Refresh current feed',
         kEsc: 'Clear search / close compose / back to list',
         kSpace: 'Reveal or hide images & videos',
         kLight: 'Previous / Next image in lightbox',
@@ -450,6 +451,10 @@
       },
       toasts: {
         synced: 'All folders synced',
+        refreshing: 'Refreshing feed...',
+        refreshedCount: 'Loaded {n} new post(s)',
+        refreshedUpToDate: 'Feed is up to date',
+        refreshFailed: 'Refresh failed, please try again',
         markedRead: 'Marked as read',
         markedUnread: 'Marked as unread',
         allRead: 'All visible items marked as read',
@@ -757,6 +762,7 @@
         helpTitle: '鍵盤快速鍵與操作說明',
         kNav: '上一篇 / 下一篇（支援列表與閱讀頁）',
         kSearch: '聚焦搜尋欄',
+        kRefresh: '重新整理目前列表',
         kEsc: '清空搜尋／關閉撰寫視窗／返回列表',
         kSpace: '顯示或隱藏目前郵件的圖片與影片',
         kLight: '燈箱內切換上下張圖片',
@@ -767,6 +773,10 @@
       },
       toasts: {
         synced: '已同步最新郵件',
+        refreshing: '正在重新整理列表...',
+        refreshedCount: '已載入 {n} 則新貼文',
+        refreshedUpToDate: '目前已是最新內容',
+        refreshFailed: '重新整理失敗，請稍後再試',
         markedRead: '已標記為已讀取',
         markedUnread: '已標記為未讀取',
         allRead: '已將目前清單全部標記為已讀取',
