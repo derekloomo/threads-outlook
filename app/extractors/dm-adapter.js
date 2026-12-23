@@ -1763,10 +1763,30 @@
     return { ok: false, reason: 'no-reply-target' };
   }
 
+  function dedupeDmFiles(files) {
+    if (!Array.isArray(files) || !files.length) return [];
+    const out = [];
+    const seenRefs = new Set();
+    const seenSigs = new Set();
+    for (const f of files) {
+      if (!f) continue;
+      if (typeof f.type === 'string' && f.type && !/^image\//i.test(f.type)) continue;
+      if (seenRefs.has(f)) continue;
+      seenRefs.add(f);
+      const name = String(f.name || '');
+      const size = Number(f.size || 0);
+      if (size > 0 || name) {
+        const sig = `${name}|${size}|${String(f.type || '')}|${Number(f.lastModified || 0)}`;
+        if (seenSigs.has(sig)) continue;
+        seenSigs.add(sig);
+      }
+      out.push(f);
+    }
+    return out;
+  }
+
   async function attachFilesToNativeDm(files) {
-    const validFiles = Array.isArray(files)
-      ? files.filter((f) => f && (typeof f.type !== 'string' || !f.type || /^image\//i.test(f.type)))
-      : [];
+    const validFiles = dedupeDmFiles(files);
     if (!validFiles.length) return { ok: false, reason: 'no-file-input' };
 
     let dt;
@@ -1805,7 +1825,6 @@
     if (fileInput) {
       try {
         fileInput.files = dt.files;
-        fileInput.dispatchEvent(new Event('input', { bubbles: true }));
         fileInput.dispatchEvent(new Event('change', { bubbles: true }));
         triggered = true;
       } catch (_) {}
@@ -1830,8 +1849,11 @@
     const timeoutMs = Number(opts?.timeoutMs) > 0 ? Number(opts.timeoutMs) : 450;
     const clean = String(cleanText || '').trim();
 
-    sendLocked = true;
+    if (!opts?.lockAlreadyHeld) {
+      sendLocked = true;
+    }
     let released = false;
+    let submitted = false;
     let lockTimer = null;
     const unlock = () => {
       if (released) return;
@@ -1864,6 +1886,8 @@
           }
 
           const submit = () => {
+            if (submitted) return;
+            submitted = true;
             let blurScheduled = false;
             try {
               if (!document.contains(box)) return;
@@ -1970,35 +1994,45 @@
 
   async function sendDmMessage({ threadId, text = '', replyToId = '', replyToText = '', files = [] } = {}) {
     const clean = String(text || '').trim();
-    const validFiles = Array.isArray(files) ? files.filter(Boolean) : [];
+    const validFiles = dedupeDmFiles(Array.isArray(files) ? files.filter(Boolean) : []);
     if (!clean && !validFiles.length) return { ok: false, reason: 'empty' };
     if (sendLocked) return { ok: false, reason: 'busy' };
 
-    const targetTid = threadId ? String(threadId).trim() : '';
-    if (targetTid && getDmThreadId() !== targetTid) {
-      await ensureNativeDmThread(targetTid);
-      if (getDmThreadId() !== targetTid) {
-        return { ok: false, reason: 'wrong_thread' };
+    sendLocked = true;
+    let handedOffToSubmit = false;
+    try {
+      const targetTid = threadId ? String(threadId).trim() : '';
+      if (targetTid && getDmThreadId() !== targetTid) {
+        await ensureNativeDmThread(targetTid);
+        if (getDmThreadId() !== targetTid) {
+          return { ok: false, reason: 'wrong_thread' };
+        }
+      }
+
+      const box = findDmInput();
+      if (!box) return { ok: false, reason: 'no-input' };
+
+      if (replyToId) {
+        const armed = await armNativeReply(replyToId, replyToText);
+        if (!armed?.ok) return { ok: false, reason: 'no-reply-target' };
+      }
+
+      if (validFiles.length) {
+        const attached = await attachFilesToNativeDm(validFiles);
+        if (!attached?.ok) return attached;
+      }
+
+      handedOffToSubmit = true;
+      return insertAndSubmitDmBox(box, clean, {
+        allowEmpty: validFiles.length > 0,
+        timeoutMs: 2500,
+        lockAlreadyHeld: true
+      });
+    } finally {
+      if (!handedOffToSubmit) {
+        sendLocked = false;
       }
     }
-
-    const box = findDmInput();
-    if (!box) return { ok: false, reason: 'no-input' };
-
-    if (replyToId) {
-      const armed = await armNativeReply(replyToId, replyToText);
-      if (!armed?.ok) return { ok: false, reason: 'no-reply-target' };
-    }
-
-    if (validFiles.length) {
-      const attached = await attachFilesToNativeDm(validFiles);
-      if (!attached?.ok) return attached;
-    }
-
-    return insertAndSubmitDmBox(box, clean, {
-      allowEmpty: validFiles.length > 0,
-      timeoutMs: 2500
-    });
   }
 
   async function unsendDm(msgId, opts = {}) {
@@ -2474,6 +2508,8 @@
     scrollDmLatest,
     sendDm,
     sendDmMessage,
+    attachFilesToNativeDm,
+    dedupeDmFiles,
     sharePostToDm,
     unsendDm,
     startDmPolling,

@@ -6950,6 +6950,302 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     `53e TOP GraphQL error must fall back to permalink fetch, got ${JSON.stringify({ ok: res53e?.ok, via: res53e?.via, first: res53e?.replies?.[0]?.id })}`
   );
 
+  // 54. DM single-image send deduplication, single 'change' dispatch, stopPropagation & in-flight lock
+  casesRun++;
+  const dmTimers54 = [];
+  const fileInputEvents54 = [];
+  const boxEvents54 = [];
+  let sendBtnClicks54 = 0;
+
+  class MockDataTransfer54 {
+    constructor() {
+      const list = [];
+      this.items = { add(f) { list.push(f); } };
+      this.files = list;
+    }
+    setData() {}
+  }
+  class MockEvent54 {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+      this.cancelable = Boolean(init.cancelable);
+      this.clipboardData = init.clipboardData || null;
+      this.defaultPrevented = false;
+    }
+    preventDefault() { this.defaultPrevented = true; }
+    stopPropagation() {}
+  }
+  const fakeFileInput54 = {
+    files: null,
+    getAttribute(k) { return k === 'accept' ? 'image/*' : ''; },
+    closest() { return null; },
+    dispatchEvent(ev) { fileInputEvents54.push(ev?.type || ''); return true; }
+  };
+  const fakeSendBtn54 = {
+    disabled: false,
+    innerText: 'Send',
+    textContent: 'Send',
+    getAttribute() { return ''; },
+    closest() { return null; },
+    getBoundingClientRect() { return { top: 100, left: 200, width: 60, height: 30 }; },
+    click() { sendBtnClicks54++; }
+  };
+  const fakeParent54 = {
+    parentElement: null,
+    closest() { return null; },
+    querySelectorAll(sel) { return sel === 'input[type="file"]' ? [fakeFileInput54] : []; }
+  };
+  const fakeBox54 = {
+    parentElement: fakeParent54,
+    textContent: '',
+    closest() { return null; },
+    focus() {},
+    blur() {},
+    getBoundingClientRect() { return { top: 100, left: 20, width: 200, height: 40 }; },
+    dispatchEvent(ev) { boxEvents54.push(ev?.type || ''); return true; }
+  };
+  const dmSandbox54 = {
+    console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+    Map, Set, WeakMap, WeakSet, Date, Math, RegExp, JSON, Promise, Array, Object, Number, String, Boolean, Error, TypeError, URLSearchParams,
+    DataTransfer: MockDataTransfer54,
+    Event: MockEvent54,
+    ClipboardEvent: MockEvent54,
+    KeyboardEvent: MockEvent54,
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_POSITION_FOLLOWING: 4 },
+    location: { href: 'https://www.threads.com/messages/t/T54', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/messages/t/T54' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    document: {
+      body: { contains() { return true; } },
+      contains() { return true; },
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        if (sel === '[role="textbox"][contenteditable="true"]') return [fakeBox54];
+        if (sel === 'button, [role="button"]') return [fakeSendBtn54];
+        return [];
+      },
+      addEventListener() {}, removeEventListener() {}
+    },
+    setTimeout(cb, ms) {
+      const id = dmTimers54.length + 1;
+      dmTimers54.push({ id, cb, ms });
+      return id;
+    },
+    clearTimeout() {}
+  };
+  dmSandbox54.window = dmSandbox54;
+  dmSandbox54.self = dmSandbox54;
+  dmSandbox54.globalThis = dmSandbox54;
+  const dmCtx54 = vm.createContext(dmSandbox54);
+  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/dom-utils.js', 'app/extractors/dm-adapter.js']) {
+    new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(dmCtx54);
+  }
+  const dmTco54 = dmSandbox54.window.TCO;
+  const fileA54 = { name: 'photo.png', size: 12345, type: 'image/png', lastModified: 1730000000 };
+  const fileACopy54 = { name: 'photo.png', size: 12345, type: 'image/png', lastModified: 1730000000 };
+
+  // 54a: dedupeDmFiles + attachFilesToNativeDm dispatches ONLY single 'change' (zero 'input', zero 'paste')
+  assert(dmTco54.DmAdapter.dedupeDmFiles([fileA54, fileA54, fileACopy54]).length === 1, '54a dedupeDmFiles must collapse identical files');
+  dmTco54.DmAdapter.attachFilesToNativeDm([fileA54, fileA54, fileACopy54]);
+  assert(
+    fileInputEvents54.length === 1 &&
+    fileInputEvents54[0] === 'change' &&
+    fakeFileInput54.files.length === 1 &&
+    boxEvents54.length === 0,
+    `54a attachFilesToNativeDm must dispatch exactly one change event with 1 file, got events=${JSON.stringify(fileInputEvents54)} files=${fakeFileInput54.files?.length} box=${JSON.stringify(boxEvents54)}`
+  );
+
+  // 54b: sendDmMessage acquires sendLocked BEFORE async attachFilesToNativeDm completes
+  fileInputEvents54.length = 0;
+  dmTco54.DmAdapter.sendDmMessage({ threadId: 'T54', files: [fileA54] });
+  const concurrentTextRes54 = dmTco54.DmAdapter.sendDm('should-be-blocked');
+  dmTco54.DmAdapter.sendDmMessage({ threadId: 'T54', files: [fileA54] });
+  assert(
+    concurrentTextRes54?.ok === false &&
+    concurrentTextRes54?.reason === 'busy' &&
+    fileInputEvents54.length === 1 &&
+    fileInputEvents54[0] === 'change' &&
+    sendBtnClicks54 === 0,
+    `54b sendLocked must block concurrent calls during async attach window (res=${JSON.stringify(concurrentTextRes54)}, events=${JSON.stringify(fileInputEvents54)}, clicks=${sendBtnClicks54})`
+  );
+
+  // 54c: dm-view paste/drop stopPropagation, multi-MIME collapse, dedupe, immediate drain & single-shot in-flight lock
+  const origUrl54 = sandbox.URL;
+  const origDmAdapter54 = tco.DmAdapter;
+  sandbox.URL = {
+    createObjectURL: () => 'blob:tco-test-54',
+    revokeObjectURL: () => {}
+  };
+  let dmSendCalls54 = 0;
+  let dmSendFilesLen54 = -1;
+  let dmPendingCountInsideSend54 = -1;
+  let dmFileInputValInsideSend54 = 'unset';
+  let dmSendResolve54 = null;
+  let dmSendFailSync54 = false;
+  const mkListeners54 = () => {
+    const map = {};
+    return {
+      addEventListener(type, fn) { (map[type] = map[type] || []).push(fn); },
+      dispatch(type, ev) { for (const fn of map[type] || []) fn(ev); },
+      count(type) { return (map[type] || []).length; }
+    };
+  };
+  const viewL54 = mkListeners54();
+  const inputL54 = mkListeners54();
+  const fileL54 = mkListeners54();
+  const fakeDmFileInput54 = {
+    value: 'C:\\fakepath\\photo.png',
+    addEventListener: fileL54.addEventListener.bind(fileL54)
+  };
+  const fakeDmInput54 = {
+    value: '',
+    addEventListener: inputL54.addEventListener.bind(inputL54),
+    focus() {}
+  };
+  const fakeDmSendBtn54 = {
+    disabled: false,
+    isConnected: true,
+    innerHTML: 'Send',
+    textContent: 'Send',
+    classList: { add() {}, remove() {}, toggle() {} },
+    getAttribute() { return ''; },
+    setAttribute() {},
+    querySelector() { return null; }
+  };
+  const fakeFilesSlot54 = { innerHTML: '', classList: { add() {}, remove() {} } };
+  const fakeReplySlot54 = { innerHTML: '' };
+  const fakeDmView54 = {
+    dataset: { tid: 'T54' },
+    classList: { add() {}, remove() {}, contains(c) { return c === 'tco-dm-view'; } },
+    contains() { return false; },
+    addEventListener: viewL54.addEventListener.bind(viewL54),
+    querySelector(sel) {
+      if (sel === '.tco-dm-file-input') return fakeDmFileInput54;
+      if (sel === '#tco-dm-input') return fakeDmInput54;
+      if (sel === '#tco-dm-send' || sel === '.tco-dm-send') return fakeDmSendBtn54;
+      if (sel === '.tco-dm-files-slot') return fakeFilesSlot54;
+      if (sel === '.tco-dm-reply-slot') return fakeReplySlot54;
+      if (sel === '.tco-dm-scroll') return null;
+      if (sel === '.tco-dm-list') return { innerHTML: '', children: [], childNodes: [], appendChild() {}, insertBefore() {}, querySelectorAll() { return []; }, querySelector() { return null; } };
+      return null;
+    }
+  };
+  const fakeDmPane54 = {
+    innerHTML: '',
+    classList: { add() {}, remove() {}, contains() { return false; } },
+    addEventListener() {},
+    querySelector(sel) {
+      if (sel === '.tco-dm-view') return this.innerHTML ? fakeDmView54 : null;
+      if (sel === '.tco-dm-file-input') return fakeDmFileInput54;
+      if (sel === '#tco-dm-input') return fakeDmInput54;
+      if (sel === '#tco-dm-send' || sel === '.tco-dm-send') return fakeDmSendBtn54;
+      if (sel === '.tco-dm-scroll') return null;
+      if (sel === '.tco-dm-list') return { innerHTML: '', children: [], childNodes: [], appendChild() {}, insertBefore() {}, querySelectorAll() { return []; }, querySelector() { return null; } };
+      return null;
+    }
+  };
+  const dmStore54 = new tco.Store({ ...tco.DEFAULT_CONFIG, enableBetaFeatures: true, uiLang: 'en' });
+  dmStore54.dmActiveThreadId = 'T54';
+  dmStore54.dmChat = { threadId: 'T54', partnerName: 'Pat', canReply: true, messages: [] };
+  const dmViewCtx54 = {
+    store: dmStore54,
+    root: {
+      querySelector(sel) {
+        if (sel === '.tco-dm-view') return fakeDmView54;
+        if (sel === '#tco-dm-input') return fakeDmInput54;
+        if (sel === '#tco-dm-send' || sel === '.tco-dm-send') return fakeDmSendBtn54;
+        return null;
+      }
+    },
+    videoMirror: { stop() {}, isActive() { return false; } },
+    toast() {},
+    render() {},
+    renderAll() {}
+  };
+  tco.DmAdapter = {
+    getDmThreadId: () => 'T54',
+    sendDmMessage(payload) {
+      dmSendCalls54++;
+      dmSendFilesLen54 = payload?.files?.length ?? -1;
+      dmPendingCountInsideSend54 = tco.DmView._getPendingFileCount('T54');
+      dmFileInputValInsideSend54 = fakeDmFileInput54.value;
+      if (dmSendFailSync54) {
+        return mkSyncThen53({ ok: false, reason: 'exception' });
+      }
+      return {
+        then(onFul) {
+          dmSendResolve54 = (v) => onFul(v);
+          return mkSyncThen53(undefined);
+        }
+      };
+    }
+  };
+  try {
+    tco.DmView.resetReadingCache();
+    tco.DmView.module.renderReading(dmViewCtx54, fakeDmPane54);
+    assert(
+      inputL54.count('paste') === 1 && viewL54.count('drop') === 1 && fileL54.count('change') === 1,
+      '54c listeners must be bound once'
+    );
+    // Multi-MIME generic clipboard image paste must collapse to 1 file and stopPropagation
+    let pastePrevented54 = false;
+    let pasteStopped54 = false;
+    const clipPng54 = { name: 'image.png', size: 5000, type: 'image/png', lastModified: 1730000100 };
+    const clipJpg54 = { name: 'image.jpeg', size: 4200, type: 'image/jpeg', lastModified: 1730000100 };
+    inputL54.dispatch('paste', {
+      clipboardData: {
+        items: [
+          { kind: 'file', type: 'image/png', getAsFile: () => clipPng54 },
+          { kind: 'file', type: 'image/jpeg', getAsFile: () => clipJpg54 }
+        ]
+      },
+      preventDefault() { pastePrevented54 = true; },
+      stopPropagation() { pasteStopped54 = true; }
+    });
+    assert(
+      pastePrevented54 && pasteStopped54 && tco.DmView._getPendingFileCount('T54') === 1,
+      `54c paste must stopPropagation and collapse generic multi-MIME entries to 1 file (count=${tco.DmView._getPendingFileCount('T54')})`
+    );
+    // Duplicate drop must stopPropagation and stay at 1 file
+    let dropPrevented54 = false;
+    let dropStopped54 = false;
+    viewL54.dispatch('drop', {
+      dataTransfer: { files: [clipPng54] },
+      preventDefault() { dropPrevented54 = true; },
+      stopPropagation() { dropStopped54 = true; }
+    });
+    assert(
+      dropPrevented54 && dropStopped54 && tco.DmView._getPendingFileCount('T54') === 1,
+      '54c drop must stopPropagation and dedupe identical image'
+    );
+    // Re-running renderReading on same mounted view must NOT double-bind listeners
+    tco.DmView.resetReadingCache();
+    tco.DmView.module.renderReading(dmViewCtx54, fakeDmPane54);
+    assert(
+      inputL54.count('paste') === 1 && viewL54.count('drop') === 1 && fileL54.count('change') === 1,
+      `54c re-render must not double-bind listeners (paste=${inputL54.count('paste')}, drop=${viewL54.count('drop')}, change=${fileL54.count('change')})`
+    );
+    // Rapid double dm-send must invoke sendDmMessage exactly once and drain queue before resolve
+    tco.DmView.module.actions['dm-send'](dmViewCtx54, fakeDmSendBtn54);
+    tco.DmView.module.actions['dm-send'](dmViewCtx54, fakeDmSendBtn54);
+    assert(
+      dmSendCalls54 === 1 &&
+      dmSendFilesLen54 === 1 &&
+      dmPendingCountInsideSend54 === 0 &&
+      dmFileInputValInsideSend54 === '',
+      `54c rapid double dm-send must send once with 1 file and drain before await (calls=${dmSendCalls54}, files=${dmSendFilesLen54}, pending=${dmPendingCountInsideSend54}, val=${dmFileInputValInsideSend54})`
+    );
+    if (dmSendResolve54) dmSendResolve54({ ok: false, reason: 'exception' });
+    assert(
+      dmSendCalls54 === 1 && tco.DmView._getPendingFileCount('T54') === 0,
+      '54c failed image send must not retry automatically and must leave queue drained'
+    );
+  } finally {
+    sandbox.URL = origUrl54;
+    tco.DmAdapter = origDmAdapter54;
+    tco.DmView.resetReadingCache();
+  }
+
   return casesRun;
 }
 
