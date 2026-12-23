@@ -6,6 +6,18 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-23
+
+- **貼文回覆原生縮排與作者標記**：回覆區支援原生縮排層級（Indentation）與左側連接線，保留 `reply_threads` 巢狀回覆與作者自續串父子關係，並於原貼文作者的回覆旁加上低調「作者／Author」標記（完整適配 Classic Mail 與 Modern Inbox 淺／深色模式）。
+- **手動主動刷新貼文列表**：升級列表右上角 `↻` 重新整理按鈕直接向伺服器拉取最新貼文（支援 `For You`、`Following`、`Saved`、`Liked` 與 `DM`），同步支援再點一次左欄當前資料夾與鍵盤快捷鍵觸發，附旋轉載入狀態、新貼文置頂與 Toast 結果回饋（同步更新主介面與 Popup 快捷鍵說明）。
+- **原生貼文卡片轉寄私訊（整合至小飛機選單）**：於貼文閱讀區小飛機分享選單中並列「轉寄至私訊（Forward via DM）」與「複製貼文連結」，直連 `WmiSlideThreadsPostShareMutation` 發送原生貼文卡片，支援搜尋私訊聯絡人、多選收件人、選填附言與按需自動載入 DM 對話清單，並確保分享快取與純文字私訊發送完全隔離。
+
+---
+
+- **Native Nested Reply Indentation & Author Badge**: Renders nested replies and author self-threads with indentation and vertical connector lines preserving `reply_threads` parent-child hierarchy, plus a subtle `Author` badge on post author replies across Classic Mail and Modern Inbox (Light & Dark modes).
+- **Manual Active Feed Refresh**: Upgrades the `↻` list toolbar button to fetch fresh posts directly from the server for `For You`, `Following`, `Saved`, `Liked`, and `DM`, also triggered by re-clicking the active sidebar folder or pressing the keyboard shortcut, with spinning progress, top-prepending, toast feedback, and updated main/Popup shortcut guides.
+- **Native Forward via DM Post Card Sharing**: Adds `WmiSlideThreadsPostShareMutation` post card forwarding nested inside the reading pane paper-plane share menu alongside Copy Link, supporting DM contact search, multi-recipient selection, optional notes, on-demand contact loading, and full cache isolation from plain-text DM sends.
+
 ## [1.8.0] - 2026-12-22
 
 - **全新現代收件匣（Modern Inbox）主題**：支援淺色／深色雙外觀，帶來清爽淺藍灰配色、原創現代信封圖示與動態分頁 Favicon、側欄頂部撰寫鈕、左細欄文字標籤、`主要／其他` 分頁、單行列表 ↔ 整頁閱讀切換，並維持私訊 DM 左右雙欄體驗。
