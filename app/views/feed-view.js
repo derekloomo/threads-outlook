@@ -656,18 +656,42 @@
     `).join('');
   }
 
-  function renderSingleReplyHtml(r, revealed, rootId, store) {
+  function isReplyByPostAuthor(reply, rootPost) {
+    if (!reply) return false;
+    if (rootPost) {
+      const normUser = (u) => String(u || '').trim().replace(/^@+/, '').toLowerCase();
+      const rUser = normUser(reply.author?.username);
+      const pUser = normUser(rootPost.author?.username);
+      if (rUser && pUser && rUser === pUser) return true;
+      const rPk = String(reply.author?.pk || '').split('_')[0];
+      const pPk = String(rootPost.author?.pk || '').split('_')[0];
+      if (rPk && pPk && rPk === pPk) return true;
+    }
+    return Boolean(reply.thread?.isOp);
+  }
+
+  function renderSingleReplyHtml(r, revealed, rootId, store, rootPost = null) {
     const rd = store.t().reading;
     const esc = TCO.escapeHtml;
     const ts = TCO.formatTimestamp(r.timestamp, store.lang(), r.rawTime);
+    const mainPost = rootPost || (rootId ? store.getPost?.(rootId) : null);
+    const visualDepth = Math.max(0, Math.min(2, Math.floor(Number(r.depth ?? r.thread?.depth ?? 0) || 0)));
+    const isNested = visualDepth > 0;
+    const isSelfThread = Boolean(r.isSelfThread ?? r.thread?.isSelfThread);
+    const isPostAuthor = isReplyByPostAuthor(r, mainPost);
+    const hintTarget = r.replyToUsername || r.thread?.replyToUsername || r.thread?.parentAuthor || r.replyToAuthor || '';
+    const classes = ['tco-reply'];
+    if (isNested) classes.push('is-nested', 'nested');
+    if (isSelfThread) classes.push('is-self-thread');
+    if (isPostAuthor) classes.push('is-author-reply');
     return `
-      <div class="tco-reply ${r.thread.depth > 0 ? 'nested' : ''}">
-        ${r.thread.depth > 0 && r.thread.parentAuthor ? `<div class="tco-reply-hint">↳ ${rd.replyTo} @${esc(r.thread.parentAuthor)}</div>` : ''}
+      <div class="${classes.join(' ')}" data-depth="${visualDepth}">
+        ${isNested && !isSelfThread && hintTarget ? `<div class="tco-reply-hint">↳ ${rd.replyTo} @${esc(hintTarget)}</div>` : ''}
         <div class="tco-reply-head">
           <div class="tco-reply-author">
             <span class="tco-avatar sm" style="background:${r.author.avatarColor}">${esc(r.author.avatarLetter)}</span>
             <span class="tco-sender-name">${esc(r.author.username)}</span>
-            ${r.thread.isOp ? `<span class="tco-op-badge">${rd.authorBadge}</span>` : ''}
+            ${isPostAuthor ? `<span class="tco-author-badge tco-op-badge">${esc(rd.authorBadge)}</span>` : ''}
             <span class="tco-sender-email">&lt;${esc(r.author.email)}&gt;</span>
           </div>
           <div class="tco-reply-actions">
@@ -688,7 +712,7 @@
     `;
   }
 
-  function renderRepliesHtml(replies, loading, revealed, rootId, store) {
+  function renderRepliesHtml(replies, loading, revealed, rootId, store, rootPost = null) {
     const rd = store.t().reading;
     if (loading && !replies.length) {
       return `<div class="tco-replies"><div class="tco-reply tco-muted-text">${rd.loadingRepliesCard}</div></div>`;
@@ -696,9 +720,10 @@
     if (!replies.length) {
       return `<div class="tco-replies"><div class="tco-reply tco-muted-text">${rd.noReplies}</div></div>`;
     }
+    const mainPost = rootPost || (rootId ? store.getPost?.(rootId) : null);
     return `
       <div class="tco-replies">
-        ${replies.map((r) => renderSingleReplyHtml(r, revealed, rootId, store)).join('')}
+        ${replies.map((r) => renderSingleReplyHtml(r, revealed, rootId, store, mainPost)).join('')}
         <div class="tco-replies-more"><button type="button" class="tco-btn" data-act="more-replies">${rd.loadMoreReplies}</button></div>
       </div>
     `;
@@ -1332,13 +1357,16 @@
     restoreFolderScroll();
   }
 
-  function computeReplyFp(r, revealed, store, lang) {
+  function computeReplyFp(r, revealed, store, lang, rootPost = null) {
     return [
       lang,
       r.id,
-      r.thread.depth,
-      r.thread.parentAuthor,
-      r.thread.isOp,
+      r.depth ?? r.thread?.depth ?? 0,
+      r.parentReplyId ?? r.thread?.parentReplyId ?? '',
+      r.replyGroupId ?? r.thread?.replyGroupId ?? '',
+      Boolean(r.isSelfThread ?? r.thread?.isSelfThread),
+      r.replyToUsername || r.thread?.replyToUsername || r.thread?.parentAuthor || '',
+      isReplyByPostAuthor(r, rootPost),
       r.content.text,
       r.content.firstThread,
       r.content.topicTag,
@@ -1745,7 +1773,7 @@
         onNativeDetail ? '1' : '0'
       ];
       items = replies.map((r) => {
-        const rFp = computeReplyFp(r, revealed, store, lang);
+        const rFp = computeReplyFp(r, revealed, store, lang, post);
         fpParts.push(rFp);
         nextKeys.add(r.id);
         const cached = replyRenderCache.get(r.id);
@@ -1753,7 +1781,7 @@
         if (cached && cached.fp === rFp) {
           html = cached.html;
         } else {
-          html = renderSingleReplyHtml(r, revealed, post.id, store);
+          html = renderSingleReplyHtml(r, revealed, post.id, store, post);
           replyRenderCache.set(r.id, { fp: rFp, html });
         }
         return { key: r.id, html };

@@ -44,13 +44,21 @@
 
   function normalizeThread(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
+    const parentReplyId = src.parentReplyId ? asStr(src.parentReplyId) : null;
+    const replyGroupId = src.replyGroupId ? asStr(src.replyGroupId) : null;
+    const replyToAuthor = asStr(src.replyToAuthor);
+    const parentAuthor = asStr(src.parentAuthor);
     return {
-      depth: asFiniteNum(src.depth, 0),
-      parentAuthor: asStr(src.parentAuthor),
+      depth: Math.max(0, Math.floor(asFiniteNum(src.depth, 0))),
+      parentAuthor,
+      parentReplyId,
+      replyGroupId,
+      isSelfThread: Boolean(src.isSelfThread),
       isOp: Boolean(src.isOp),
       hasExpandReplies: Boolean(src.hasExpandReplies),
       expandRepliesLabel: asStr(src.expandRepliesLabel),
-      replyToAuthor: asStr(src.replyToAuthor),
+      replyToAuthor,
+      replyToUsername: asStr(src.replyToUsername || replyToAuthor || parentAuthor),
       replyToPostId: asStr(src.replyToPostId)
     };
   }
@@ -98,6 +106,10 @@
     const repostedBy = asStr(src.repostedBy ?? contentSrc?.repostedBy ?? '');
     const replyToAuthor = asStr(src.replyToAuthor ?? threadSrc?.replyToAuthor ?? '');
     const replyToPostId = asStr(src.replyToPostId ?? threadSrc?.replyToPostId ?? '');
+    const replyToUsername = asStr(src.replyToUsername ?? threadSrc?.replyToUsername ?? replyToAuthor);
+    const parentReplyId = src.parentReplyId !== undefined ? (src.parentReplyId ? asStr(src.parentReplyId) : null) : (threadSrc?.parentReplyId ? asStr(threadSrc.parentReplyId) : null);
+    const replyGroupId = src.replyGroupId !== undefined ? (src.replyGroupId ? asStr(src.replyGroupId) : null) : (threadSrc?.replyGroupId ? asStr(threadSrc.replyGroupId) : null);
+    const isSelfThread = Boolean(src.isSelfThread ?? threadSrc?.isSelfThread);
 
     const likesLabel = asStr(src.likesLabel ?? metricsSrc?.likesLabel);
     const repliesLabel = asStr(src.repliesLabel ?? metricsSrc?.repliesLabel);
@@ -107,16 +119,25 @@
       threadSrc
         ? {
             ...threadSrc,
+            depth: src.depth ?? threadSrc.depth ?? src.replyDepth ?? 0,
+            parentReplyId,
+            replyGroupId,
+            isSelfThread,
             replyToAuthor: replyToAuthor || threadSrc.replyToAuthor,
+            replyToUsername: replyToUsername || threadSrc.replyToUsername,
             replyToPostId: replyToPostId || threadSrc.replyToPostId
           }
         : {
-            depth: src.replyDepth ?? 0,
+            depth: src.depth ?? src.replyDepth ?? 0,
             parentAuthor: src.parentAuthor ?? '',
+            parentReplyId,
+            replyGroupId,
+            isSelfThread,
             isOp: src.isOp,
             hasExpandReplies: src.hasExpandReplies,
             expandRepliesLabel: src.expandRepliesLabel ?? '',
             replyToAuthor,
+            replyToUsername,
             replyToPostId
           }
     );
@@ -137,6 +158,7 @@
       ts: timestamp,
       rawTime: asStr(src.rawTime),
       author: {
+        pk: asStr(src.authorPk ?? authorSrc?.pk ?? '').split('_')[0],
         username,
         email: asStr(authorSrc?.email) || `${username}@threads.mail`,
         avatarUrl: asStr(src.avatarUrl ?? authorSrc?.avatarUrl),
@@ -160,6 +182,11 @@
       repostedBy,
       replyToAuthor,
       replyToPostId,
+      depth: thread.depth,
+      parentReplyId: thread.parentReplyId,
+      replyGroupId: thread.replyGroupId,
+      isSelfThread: thread.isSelfThread,
+      replyToUsername: thread.replyToUsername,
       metrics: {
         likesLabel,
         repliesLabel,
@@ -179,9 +206,15 @@
 
   function withThreadMeta(post, threadPatch) {
     if (!post || typeof post !== 'object') return post;
+    const thread = normalizeThread({ ...(post.thread || {}), ...(threadPatch || {}) });
     return {
       ...post,
-      thread: normalizeThread({ ...(post.thread || {}), ...(threadPatch || {}) })
+      depth: thread.depth,
+      parentReplyId: thread.parentReplyId,
+      replyGroupId: thread.replyGroupId,
+      isSelfThread: thread.isSelfThread,
+      replyToUsername: thread.replyToUsername,
+      thread
     };
   }
 
@@ -314,6 +347,11 @@
       prev.viewerState.isLiked !== next.viewerState.isLiked ||
       Boolean(prev.viewerState?.isSaved) !== Boolean(next.viewerState?.isSaved) ||
       prev.thread.depth !== next.thread.depth ||
+      prev.thread.parentReplyId !== next.thread.parentReplyId ||
+      prev.thread.replyGroupId !== next.thread.replyGroupId ||
+      Boolean(prev.thread.isSelfThread) !== Boolean(next.thread.isSelfThread) ||
+      (prev.thread.replyToUsername || '') !== (next.thread.replyToUsername || '') ||
+      Boolean(prev.thread.isOp) !== Boolean(next.thread.isOp) ||
       prev.thread.hasExpandReplies !== next.thread.hasExpandReplies
     );
   }

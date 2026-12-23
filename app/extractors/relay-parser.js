@@ -300,10 +300,13 @@
       appInfo.reply_to_post_id ||
       rawPost.reply_to_post_id ||
       rawPost.in_reply_to_post_id ||
+      rawPost.in_reply_to_id ||
+      appInfo.in_reply_to_id ||
       rawPost.in_reply_to?.pk ||
       rawPost.in_reply_to?.id ||
       '';
     const replyToPostId = String(rawReplyId || '').trim().split('_')[0];
+    const authorPk = String(rawPost.user?.pk || rawPost.user?.id || '').split('_')[0];
 
     if (depth === 0 && !quotedPost && !repostedPost && !replyToAuthor && !replyToPostId) {
       maybeLogParentShape(rawPost, appInfo);
@@ -316,6 +319,7 @@
     return TCO.Schema.createPostRecord({
       id: code,
       pk: rawPk,
+      authorPk,
       username,
       avatarUrl: rawPost.user?.profile_pic_url || '',
       topicTag: appInfo.related_tags?.tag_name || '',
@@ -332,6 +336,7 @@
       repostedPost,
       repostedBy,
       replyToAuthor,
+      replyToUsername: replyToAuthor,
       replyToPostId,
       likesLabel: formatApiCount(rawPost.like_count),
       repliesLabel: formatApiCount(appInfo.direct_reply_count),
@@ -751,41 +756,175 @@
           }
         }
 
+        const normUser = (u) => String(u || '').trim().replace(/^@+/, '').toLowerCase();
+        const opAuthorNorm = normUser(opAuthor);
+        const opAuthorPk = String(mainPost?.author?.pk || '').split('_')[0];
+        const isItemOp = (item) => Boolean(
+          (opAuthorNorm && normUser(item?.author?.username) === opAuthorNorm) ||
+          (opAuthorPk && String(item?.author?.pk || '').split('_')[0] === opAuthorPk)
+        );
         const replies = [];
-        const pushReply = (item, depth, parentAuthor) => {
-          if (!item?.id || isRootPost(item) || seenIds.has(item.id) || embeddedIds.has(item.id)) return;
+        const pushReply = (item, metaObj = {}) => {
+          if (!item?.id || isRootPost(item) || seenIds.has(item.id) || embeddedIds.has(item.id)) return null;
           seenIds.add(item.id);
-          const isOp = Boolean(opAuthor && item.author?.username === opAuthor);
+          const isOp = isItemOp(item);
+          const depthVal = Math.max(0, Math.min(2, Number(metaObj.depth) || 0));
+          const parentAuthor = String(metaObj.parentAuthor || '');
           const replyRec = TCO.Schema.withThreadMeta(item, {
             isOp,
-            depth,
-            parentAuthor
+            depth: depthVal,
+            parentAuthor,
+            parentReplyId: metaObj.parentReplyId || null,
+            replyGroupId: metaObj.replyGroupId || item.id,
+            isSelfThread: Boolean(metaObj.isSelfThread),
+            replyToUsername: String(metaObj.replyToUsername || item.replyToUsername || item.replyToAuthor || parentAuthor || '')
           });
           batch.entities.posts[replyRec.id] = replyRec;
           replies.push(replyRec);
           replyIds.add(replyRec.id);
+          return replyRec;
         };
 
         if (focalChain && focalIdx >= 0 && focalIdx + 1 < focalChain.length) {
           for (let i = focalIdx + 1; i < focalChain.length; i++) {
-            pushReply(focalChain[i], 0, '');
+            const fcItem = focalChain[i];
+            if (isItemOp(fcItem)) {
+              pushReply(fcItem, {
+                depth: 1,
+                parentAuthor: opAuthor,
+                parentReplyId: detailId,
+                replyGroupId: detailId,
+                isSelfThread: true,
+                replyToUsername: opAuthor
+              });
+            } else {
+              pushReply(fcItem, {
+                depth: 0,
+                parentAuthor: '',
+                parentReplyId: null,
+                replyGroupId: fcItem?.id || null,
+                isSelfThread: false,
+                replyToUsername: fcItem?.replyToAuthor || ''
+              });
+            }
           }
         }
 
         for (const chain of targetChains) {
+          const groupId = chain[0]?.id || null;
           const rootAuthor = chain[0]?.author?.username || '';
+          const chainByKey = new Map();
           for (let i = 0; i < chain.length; i++) {
-            pushReply(chain[i], i === 0 ? 0 : 1, i === 0 ? '' : rootAuthor);
+            const item = chain[i];
+            let pushed = null;
+            if (i === 0) {
+              pushed = pushReply(item, {
+                depth: 0,
+                parentAuthor: '',
+                parentReplyId: null,
+                replyGroupId: groupId,
+                isSelfThread: false,
+                replyToUsername: item?.replyToAuthor || ''
+              });
+            } else {
+              const explicitKey = String(item?.replyToPostId || '').split('_')[0];
+              const explicitParent = explicitKey ? chainByKey.get(explicitKey) : null;
+              const prevRec = chainByKey.get(String(chain[i - 1]?.id || '')) || chain[i - 1] || null;
+              const parentRec = explicitParent || prevRec;
+              const nextDepth = explicitParent
+                ? Math.min((explicitParent.thread?.depth || 0) + 1, 2)
+                : 1;
+              const nextParentId = explicitParent
+                ? explicitParent.id
+                : (prevRec?.id || groupId);
+              const nextParentAuthor = item?.replyToAuthor || parentRec?.author?.username || rootAuthor;
+              pushed = pushReply(item, {
+                depth: nextDepth,
+                parentAuthor: nextParentAuthor,
+                parentReplyId: nextParentId,
+                replyGroupId: groupId,
+                isSelfThread: false,
+                replyToUsername: item?.replyToAuthor || nextParentAuthor
+              });
+            }
+            if (pushed) {
+              chainByKey.set(pushed.id, pushed);
+              const itemPk = String(pushed.pk || '').split('_')[0];
+              if (itemPk) chainByKey.set(itemPk, pushed);
+            }
           }
         }
 
         if (isPermalink) {
           for (const fid of orderedFeedIds) {
             const rec = batch.entities.posts[fid];
-            if (rec) pushReply(rec, 0, '');
+            if (rec) pushReply(rec, { depth: 0, parentAuthor: '', parentReplyId: null, replyGroupId: rec.id });
           }
           for (const rec of Object.values(batch.entities.posts)) {
-            pushReply(rec, 0, '');
+            pushReply(rec, { depth: 0, parentAuthor: '', parentReplyId: null, replyGroupId: rec.id });
+          }
+        }
+
+        // Re-parent flat replies that explicitly point to another reply in the same list via reply_to_post_id
+        if (replies.length > 1) {
+          const replyByKey = new Map();
+          for (const r of replies) {
+            replyByKey.set(r.id, r);
+            const rPk = String(r.pk || '').split('_')[0];
+            if (rPk) replyByKey.set(rPk, r);
+          }
+          let reparented = false;
+          for (let i = 0; i < replies.length; i++) {
+            const r = replies[i];
+            if ((r.thread?.depth || 0) > 0 || r.thread?.parentReplyId) continue;
+            const refKey = String(r.replyToPostId || '').split('_')[0];
+            if (!refKey) continue;
+            const parent = replyByKey.get(refKey);
+            if (!parent || parent.id === r.id) continue;
+            const nextDepth = Math.min((parent.thread?.depth || 0) + 1, 2);
+            const nextParentAuthor = r.replyToAuthor || parent.author?.username || '';
+            const updated = TCO.Schema.withThreadMeta(r, {
+              depth: nextDepth,
+              parentReplyId: parent.id,
+              replyGroupId: parent.thread?.replyGroupId || parent.id,
+              parentAuthor: nextParentAuthor,
+              replyToUsername: r.replyToAuthor || nextParentAuthor
+            });
+            replies[i] = updated;
+            batch.entities.posts[updated.id] = updated;
+            replyByKey.set(updated.id, updated);
+            const uPk = String(updated.pk || '').split('_')[0];
+            if (uPk) replyByKey.set(uPk, updated);
+            reparented = true;
+          }
+          if (reparented) {
+            const byId = new Map(replies.map((r) => [r.id, r]));
+            const childrenByParent = new Map();
+            const roots = [];
+            for (const r of replies) {
+              const pid = r.thread?.parentReplyId;
+              if (pid && byId.has(pid) && pid !== r.id) {
+                if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
+                childrenByParent.get(pid).push(r);
+              } else {
+                roots.push(r);
+              }
+            }
+            const ordered = [];
+            const emitted = new Set();
+            const emit = (node) => {
+              if (!node || emitted.has(node.id)) return;
+              emitted.add(node.id);
+              ordered.push(node);
+              const kids = childrenByParent.get(node.id);
+              if (kids) {
+                for (const k of kids) emit(k);
+              }
+            };
+            for (const root of roots) emit(root);
+            for (const r of replies) emit(r);
+            replies.length = 0;
+            for (const r of ordered) replies.push(r);
           }
         }
 

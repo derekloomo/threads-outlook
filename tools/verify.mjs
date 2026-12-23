@@ -5237,6 +5237,109 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     );
   }
 
+  // 45. Indented nested replies (reply_threads, self-thread, explicit reply_to_post_id), store preservation & Author badge
+  casesRun++;
+  const nestBatch45 = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      data: {
+        containing_thread: {
+          thread_items: [
+            { post: { pk: '450000', code: 'ROOT_45', taken_at: 1730005000, user: { pk: '900', username: 'OpAuthor' }, caption: { text: 'Root post 45' } } },
+            { post: { pk: '450001', code: 'SELF_45', taken_at: 1730005010, user: { pk: '900', username: 'OpAuthor' }, caption: { text: 'Author self continuation' } } }
+          ]
+        },
+        reply_threads: [
+          {
+            thread_items: [
+              { post: { pk: '450010', code: 'R1_45', taken_at: 1730005020, user: { pk: '901', username: 'commenter1' }, caption: { text: 'Top level comment' } } },
+              { post: { pk: '450011', code: 'R2_45', taken_at: 1730005030, user: { pk: '900', username: 'opauthor' }, caption: { text: 'Author nested reply' }, text_post_app_info: { reply_to_author: { username: 'commenter1' }, reply_to_post_id: '450010' } } },
+              { post: { pk: '450012', code: 'R3_45', taken_at: 1730005040, user: { pk: '902', username: 'commenter2' }, caption: { text: 'Third level followup' }, text_post_app_info: { reply_to_author: { username: 'opauthor' }, reply_to_post_id: '450011' } } }
+            ]
+          },
+          {
+            thread_items: [
+              { post: { pk: '450020', code: 'FLAT_PARENT_45', taken_at: 1730005050, user: { pk: '903', username: 'other_top' }, caption: { text: 'Other top reply' } } }
+            ]
+          },
+          {
+            thread_items: [
+              { post: { pk: '450021', code: 'FLAT_CHILD_45', taken_at: 1730005060, user: { pk: '904', username: 'child_user' }, caption: { text: 'Explicit reply_to child' }, text_post_app_info: { reply_to_post_id: '450020', reply_to_author: { username: 'other_top' } } } }
+            ]
+          }
+        ]
+      }
+    }
+  }, { targetPostId: 'ROOT_45', targetPostPk: '450000', source: 'permalink_sjs' });
+  const rSelf45 = nestBatch45.entities.posts.SELF_45;
+  const r1_45 = nestBatch45.entities.posts.R1_45;
+  const r2_45 = nestBatch45.entities.posts.R2_45;
+  const r3_45 = nestBatch45.entities.posts.R3_45;
+  const rFlatChild45 = nestBatch45.entities.posts.FLAT_CHILD_45;
+  const order45 = nestBatch45.collections.repliesByPostId.ROOT_45 || [];
+  assert(
+    rSelf45?.isSelfThread === true && rSelf45?.depth === 1 && rSelf45?.parentReplyId === 'ROOT_45' && rSelf45?.replyGroupId === 'ROOT_45',
+    `45a containing_thread self-continuation must mark isSelfThread/depth=1, got ${JSON.stringify(rSelf45?.thread)}`
+  );
+  assert(
+    r1_45?.depth === 0 && r1_45?.parentReplyId === null && r1_45?.replyGroupId === 'R1_45' &&
+    r2_45?.depth === 1 && r2_45?.parentReplyId === 'R1_45' && r2_45?.replyGroupId === 'R1_45' && r2_45?.thread?.isOp === true &&
+    r3_45?.depth === 2 && r3_45?.parentReplyId === 'R2_45' && r3_45?.replyGroupId === 'R1_45',
+    `45a reply_threads nesting mismatch: r1=${JSON.stringify(r1_45?.thread)} r2=${JSON.stringify(r2_45?.thread)} r3=${JSON.stringify(r3_45?.thread)}`
+  );
+  assert(
+    rFlatChild45?.depth === 1 && rFlatChild45?.parentReplyId === 'FLAT_PARENT_45' &&
+    order45.indexOf('FLAT_CHILD_45') === order45.indexOf('FLAT_PARENT_45') + 1,
+    `45a explicit reply_to_post_id must reparent next to parent, order=${JSON.stringify(order45)}`
+  );
+
+  // 45b: Store merge must preserve nested hierarchy metadata against fallback depth=0 updates
+  const st45 = new tco.Store({ ...tco.DEFAULT_CONFIG, uiLang: 'en' });
+  st45.ingestBatch(nestBatch45, { commitFeed: false, detailId: 'ROOT_45' });
+  const fallbackR2_45 = tco.Schema.createPostRecord({
+    id: 'R2_45',
+    pk: '450011',
+    username: 'opauthor',
+    text: 'Author nested reply updated',
+    timestamp: 1730005030000
+  });
+  st45.upsertEntities({ posts: [fallbackR2_45] });
+  const mergedR2_45 = st45.entities.posts.R2_45;
+  assert(
+    mergedR2_45?.depth === 1 && mergedR2_45?.parentReplyId === 'R1_45' && mergedR2_45?.replyGroupId === 'R1_45' && mergedR2_45?.thread?.depth === 1,
+    `45b Store merge must preserve nested reply metadata, got ${JSON.stringify(mergedR2_45?.thread)}`
+  );
+
+  // 45c: Reading pane renders .is-nested, data-depth, .is-self-thread, and .tco-author-badge (EN & zh-Hant)
+  const root45 = st45.getPost('ROOT_45');
+  const repEn45 = tco.FeedView.renderRepliesHtml(st45.getReplies('ROOT_45'), false, false, 'ROOT_45', st45, root45);
+  assert(
+    repEn45.includes('class="tco-reply" data-depth="0"') &&
+    repEn45.includes('class="tco-reply is-nested nested is-author-reply" data-depth="1"') &&
+    repEn45.includes('class="tco-reply is-nested nested is-self-thread is-author-reply" data-depth="1"') &&
+    repEn45.includes('<span class="tco-author-badge tco-op-badge">Author</span>') &&
+    repEn45.includes('data-depth="2"'),
+    '45c EN renderRepliesHtml must output nested classes, data-depth levels, self-thread class, and Author badge'
+  );
+  const stZh45 = new tco.Store({ ...tco.DEFAULT_CONFIG, uiLang: 'zh-Hant' });
+  stZh45.ingestBatch(nestBatch45, { commitFeed: false, detailId: 'ROOT_45' });
+  const repZh45 = tco.FeedView.renderRepliesHtml(stZh45.getReplies('ROOT_45'), false, false, 'ROOT_45', stZh45, stZh45.getPost('ROOT_45'));
+  assert(
+    repZh45.includes('<span class="tco-author-badge tco-op-badge">作者</span>'),
+    '45c zh-Hant renderRepliesHtml must render 作者 badge'
+  );
+
+  // 45d: styles.css indentation, connector line, badge, and narrow-viewport rules
+  const css45 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
+  assert(
+    css45.includes('.tco-reply.is-nested[data-depth="1"]') &&
+    css45.includes('.tco-reply.is-nested[data-depth="2"]') &&
+    css45.includes('.tco-reply.is-nested::before') &&
+    css45.includes('.tco-author-badge') &&
+    css45.includes('margin-left: 18px;') &&
+    css45.includes('margin-left: 30px;'),
+    '45d styles.css must define indented depth rules, connector line, author badge, and narrow-viewport overrides'
+  );
+
   return casesRun;
 }
 

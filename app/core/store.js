@@ -675,6 +675,40 @@
             }
           };
         }
+        if (prev?.thread) {
+          const prevDepth = Number(prev.thread.depth ?? prev.depth ?? 0) || 0;
+          const mergedDepth = Number(merged.thread?.depth ?? merged.depth ?? 0) || 0;
+          const prevHasHierarchy = Boolean(
+            prevDepth > 0 ||
+            prev.thread.parentReplyId ||
+            prev.thread.replyGroupId ||
+            prev.thread.isSelfThread ||
+            prev.thread.replyToUsername ||
+            prev.thread.isOp
+          );
+          if (prevHasHierarchy && mergedDepth === 0 && !merged.thread?.parentReplyId) {
+            const threadPatch = {
+              depth: mergedDepth > 0 ? mergedDepth : prevDepth,
+              parentReplyId: merged.thread?.parentReplyId || prev.thread.parentReplyId || null,
+              replyGroupId: merged.thread?.replyGroupId || prev.thread.replyGroupId || null,
+              parentAuthor: merged.thread?.parentAuthor || prev.thread.parentAuthor || '',
+              replyToUsername: merged.thread?.replyToUsername || prev.thread.replyToUsername || '',
+              isSelfThread: Boolean(merged.thread?.isSelfThread || prev.thread.isSelfThread),
+              isOp: Boolean(merged.thread?.isOp || prev.thread.isOp)
+            };
+            merged = TCO.Schema?.withThreadMeta
+              ? TCO.Schema.withThreadMeta(merged, threadPatch)
+              : {
+                  ...merged,
+                  depth: threadPatch.depth,
+                  parentReplyId: threadPatch.parentReplyId,
+                  replyGroupId: threadPatch.replyGroupId,
+                  isSelfThread: threadPatch.isSelfThread,
+                  replyToUsername: threadPatch.replyToUsername,
+                  thread: { ...(merged.thread || {}), ...threadPatch }
+                };
+          }
+        }
         if (prev && prev.timestamp > 0 && (!merged.timestamp || merged.timestamp <= 0)) {
           merged = {
             ...merged,
