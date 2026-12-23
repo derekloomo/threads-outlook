@@ -313,19 +313,94 @@
     return media;
   }
 
+  function cleanPostTextPreserveSpaces(raw) {
+    if (typeof raw !== 'string' || !raw) return '';
+    return raw.replace(/[\uFFFC\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+  }
+
+  function extractFragmentsContent(rawPost) {
+    const frags = rawPost?.text_post_app_info?.text_fragments?.fragments;
+    if (!Array.isArray(frags) || !frags.length) {
+      return { text: '', inlineSegments: [], hasInlineStickers: false };
+    }
+    const textParts = [];
+    const segments = [];
+    let hasInlineStickers = false;
+
+    const pushTextSeg = (chunk) => {
+      if (!chunk) return;
+      const last = segments.length ? segments[segments.length - 1] : null;
+      if (last && last.type === 'text') {
+        last.text += chunk;
+      } else {
+        segments.push({ type: 'text', text: chunk });
+      }
+    };
+
+    for (const f of frags) {
+      if (!f || typeof f !== 'object') continue;
+      const stickerInfo = (f.inline_sticker_fragment && typeof f.inline_sticker_fragment === 'object')
+        ? f.inline_sticker_fragment
+        : null;
+      const stickerUrl = stickerInfo
+        ? ([stickerInfo.sticker_url, stickerInfo.webp_url, stickerInfo.url]
+            .map((u) => (isHttpUrl(u) ? u.trim() : ''))
+            .find(Boolean) || '')
+        : '';
+      if ((f.fragment_type === 'inline_sticker' || stickerInfo) && stickerUrl) {
+        hasInlineStickers = true;
+        segments.push({
+          type: 'sticker',
+          url: stickerUrl,
+          stickerId: String(stickerInfo?.sticker_id || stickerInfo?.community_inline_sticker_id || ''),
+          alt: 'Sticker'
+        });
+        continue;
+      }
+      const rawChunk =
+        f.plaintext ||
+        f.text_fragment?.plaintext ||
+        f.link_fragment?.display_text ||
+        f.mention_fragment?.plaintext ||
+        f.tag_fragment?.plaintext ||
+        f.text ||
+        '';
+      const cleaned = cleanPostTextPreserveSpaces(rawChunk);
+      if (cleaned) {
+        textParts.push(cleaned);
+        pushTextSeg(cleaned);
+      }
+    }
+
+    return {
+      text: cleanPostText(textParts.join('')),
+      inlineSegments: hasInlineStickers ? segments : [],
+      hasInlineStickers
+    };
+  }
+
   function extractTextFromFragments(frags) {
     if (!Array.isArray(frags) || !frags.length) return '';
     return cleanPostText(
       frags
-        .map((f) => (
-          f?.plaintext ||
-          f?.text_fragment?.plaintext ||
-          f?.link_fragment?.display_text ||
-          f?.mention_fragment?.plaintext ||
-          f?.tag_fragment?.plaintext ||
-          f?.text ||
-          ''
-        ))
+        .map((f) => {
+          const stickerInfo = (f?.inline_sticker_fragment && typeof f.inline_sticker_fragment === 'object')
+            ? f.inline_sticker_fragment
+            : null;
+          const hasStickerUrl = Boolean(
+            stickerInfo && [stickerInfo.sticker_url, stickerInfo.webp_url, stickerInfo.url].some(isHttpUrl)
+          );
+          if ((f?.fragment_type === 'inline_sticker' || stickerInfo) && hasStickerUrl) return '';
+          return (
+            f?.plaintext ||
+            f?.text_fragment?.plaintext ||
+            f?.link_fragment?.display_text ||
+            f?.mention_fragment?.plaintext ||
+            f?.tag_fragment?.plaintext ||
+            f?.text ||
+            ''
+          );
+        })
         .join('')
     );
   }
@@ -347,11 +422,12 @@
   }
 
   function extractTextFromRelayPost(rawPost) {
+    const fragInfo = extractFragmentsContent(rawPost);
+    if (fragInfo.hasInlineStickers) return fragInfo.text;
     const cap = typeof rawPost?.caption?.text === 'string' ? cleanPostText(rawPost.caption.text) : '';
-    const fragText = extractTextFromFragments(rawPost?.text_post_app_info?.text_fragments?.fragments);
-    if (!cap) return fragText;
-    if (fragText && hasBrokenOrMaskedChars(cap) && !hasBrokenOrMaskedChars(fragText)) {
-      return fragText;
+    if (!cap) return fragInfo.text;
+    if (fragInfo.text && hasBrokenOrMaskedChars(cap) && !hasBrokenOrMaskedChars(fragInfo.text)) {
+      return fragInfo.text;
     }
     return cap;
   }
@@ -462,6 +538,9 @@
     const replyCountNum = Number(appInfo.direct_reply_count);
     const repostCountNum = Number(appInfo.repost_count);
 
+    const fragInfo = extractFragmentsContent(rawPost);
+    const resolvedText = fragInfo.hasInlineStickers ? fragInfo.text : extractTextFromRelayPost(rawPost);
+
     return TCO.Schema.createPostRecord({
       id: code,
       pk: rawPk,
@@ -473,7 +552,8 @@
       postHref,
       timestamp: takenAt * 1000,
       rawTime: '',
-      text: extractTextFromRelayPost(rawPost),
+      text: resolvedText,
+      inlineSegments: fragInfo.inlineSegments,
       media: extractMediaFromRelayPost(rawPost),
       linkCards: extractLinkCardsFromRelayPost(rawPost),
       quotedPostId: quotedPost?.id || '',

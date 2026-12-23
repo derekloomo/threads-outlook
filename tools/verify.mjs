@@ -6133,6 +6133,220 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     `49b sticker/gif rendering or CSS failed`
   );
 
+  // Case 50: inline_sticker fragments (DhR90FdkhB8 fixture), order preservation, blur/unlock, subject/preview & store merge protection
+  casesRun += 1;
+  const stkUrl50 = 'https://media1.giphy.com/media/v1/200.gif';
+  const batch50 = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk: '5001',
+                    code: 'DhR90FdkhB8',
+                    taken_at: 1730003000,
+                    user: { pk: '50', username: 'stkposter' },
+                    caption: { text: '▓▓▓' },
+                    text_post_app_info: {
+                      giphy_media_info: null,
+                      text_fragments: {
+                        fragments: [
+                          {
+                            fragment_type: 'inline_sticker',
+                            plaintext: '□',
+                            inline_sticker_fragment: { community_inline_sticker_id: 'c1', sticker_id: 's1', sticker_url: stkUrl50 }
+                          },
+                          {
+                            fragment_type: 'inline_sticker',
+                            plaintext: '□',
+                            inline_sticker_fragment: { community_inline_sticker_id: 'c1', sticker_id: 's1', sticker_url: stkUrl50 }
+                          },
+                          {
+                            fragment_type: 'inline_sticker',
+                            plaintext: '□',
+                            inline_sticker_fragment: { community_inline_sticker_id: 'c1', sticker_id: 's1', sticker_url: stkUrl50 }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  post: {
+                    pk: '5002',
+                    code: 'MIXED_STK_50',
+                    taken_at: 1730003001,
+                    user: { pk: '51', username: 'replier50' },
+                    caption: { text: '笑死 ▓ 真的' },
+                    text_post_app_info: {
+                      text_fragments: {
+                        fragments: [
+                          { fragment_type: 'plaintext', plaintext: '笑死 ' },
+                          {
+                            fragment_type: 'inline_sticker',
+                            plaintext: '□',
+                            inline_sticker_fragment: { sticker_id: 's2', sticker_url: 'https://media1.giphy.com/media/v2/200.gif' }
+                          },
+                          { fragment_type: 'plaintext', plaintext: ' 真的' }
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk: '5003',
+                    code: 'USER_BOX_50',
+                    taken_at: 1730003002,
+                    user: { pk: '52', username: 'boxuser' },
+                    caption: { text: '勾選 □ 完成' },
+                    text_post_app_info: {
+                      text_fragments: {
+                        fragments: [
+                          { fragment_type: 'plaintext', plaintext: '勾選 □ 完成' }
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }, { friendlyName: 'HomeTimelineQuery' });
+
+  const pureStk50 = batch50.entities.posts.DhR90FdkhB8;
+  const mixedStk50 = batch50.entities.posts.MIXED_STK_50;
+  const userBox50 = batch50.entities.posts.USER_BOX_50;
+
+  assert(
+    pureStk50?.content?.text === '' &&
+    Array.isArray(pureStk50.content.inlineSegments) &&
+    pureStk50.content.inlineSegments.length === 3 &&
+    pureStk50.content.inlineSegments.every((s) => s.type === 'sticker' && s.url === stkUrl50) &&
+    pureStk50.content.media.length === 0 &&
+    pureStk50.hasMedia === true &&
+    !/[\u2593\u25A1]/.test(pureStk50.content.text),
+    `50a pure inline_sticker parsing failed: ${JSON.stringify(pureStk50?.content)}`
+  );
+
+  assert(
+    mixedStk50?.content?.text === '笑死  真的' &&
+    mixedStk50.content.inlineSegments.length === 3 &&
+    mixedStk50.content.inlineSegments[0].type === 'text' &&
+    mixedStk50.content.inlineSegments[0].text === '笑死 ' &&
+    mixedStk50.content.inlineSegments[1].type === 'sticker' &&
+    mixedStk50.content.inlineSegments[2].type === 'text' &&
+    mixedStk50.content.inlineSegments[2].text === ' 真的' &&
+    !mixedStk50.content.text.includes('□') &&
+    userBox50?.content?.text === '勾選 □ 完成',
+    `50b/d mixed inline_sticker or user-typed box failed: mixed=${JSON.stringify(mixedStk50?.content)} box=${JSON.stringify(userBox50?.content?.text)}`
+  );
+
+  // 50c: FeedView rendering pure sticker post (blurMedia locked + unlocked)
+  const st50 = new tco.Store({ ...tco.DEFAULT_CONFIG, theme: 'classic-mail', blurMedia: true });
+  st50.entities.posts.DhR90FdkhB8 = pureStk50;
+  st50.postsById.set('DhR90FdkhB8', pureStk50);
+  st50.selectedId = 'DhR90FdkhB8';
+  const mp50Locked = makeModernPane47();
+  tco.FeedView.resetReadingCache();
+  tco.FeedView.renderPostReading(
+    { store: st50, root: { dataset: { theme: 'classic-mail' }, querySelector: () => null }, videoMirror: { stop() {}, isActive() { return false; } }, render() {}, renderAll() {} },
+    mp50Locked.pane
+  );
+  const lockedHtml50 = mp50Locked.mainEl.innerHTML;
+  st50.unlockedMediaKeys.add('DhR90FdkhB8:is:0');
+  const mp50Unlocked = makeModernPane47();
+  tco.FeedView.resetReadingCache();
+  tco.FeedView.renderPostReading(
+    { store: st50, root: { dataset: { theme: 'classic-mail' }, querySelector: () => null }, videoMirror: { stop() {}, isActive() { return false; } }, render() {}, renderAll() {} },
+    mp50Unlocked.pane
+  );
+  const unlockedHtml50 = mp50Unlocked.mainEl.innerHTML;
+  assert(
+    lockedHtml50.includes('tco-text is-sticker-only') &&
+    (lockedHtml50.match(/tco-inline-sticker blurred/g) || []).length === 3 &&
+    (lockedHtml50.match(/referrerpolicy="no-referrer"/g) || []).length === 3 &&
+    !lockedHtml50.includes('▓▓▓') &&
+    !lockedHtml50.includes('□□□') &&
+    (unlockedHtml50.match(/tco-inline-sticker blurred/g) || []).length === 2,
+    `50c inline_sticker rendering/blur/unlock failed`
+  );
+
+  // 50e: deriveSubject & derivePreview for pure sticker post
+  const subjZh50 = tco.deriveSubject(pureStk50, { uiLang: 'zh-Hant' });
+  const prevZh50 = tco.derivePreview(pureStk50, 'zh-Hant');
+  const subjEn50 = tco.deriveSubject(pureStk50, { uiLang: 'en' });
+  const prevEn50 = tco.derivePreview(pureStk50, 'en');
+  assert(
+    subjZh50 === '貼圖 × 3' &&
+    prevZh50 === '傳送了 3 張貼圖' &&
+    subjEn50 === '3 stickers' &&
+    prevEn50 === 'Shared 3 sticker(s)',
+    `50e subject/preview mismatch: ${JSON.stringify({ subjZh50, prevZh50, subjEn50, prevEn50 })}`
+  );
+
+  // 50f: Store merge preserves inlineSegments when stripped update arrives, and never copies old ▓▓▓ text over pure sticker
+  const mergeStore50 = new tco.Store(tco.DEFAULT_CONFIG);
+  const oldMasked50 = tco.Schema.createPostRecord({
+    id: 'STK_MRG_50',
+    pk: '5010',
+    url: 'https://www.threads.com/@stk/post/STK_MRG_50',
+    author: { username: 'stk' },
+    text: '▓▓▓'
+  });
+  const bOld50 = tco.Schema.createStandardBatch('old', 'for_you');
+  bOld50.entities.posts.STK_MRG_50 = oldMasked50;
+  bOld50.collections.feedsByKey.for_you = ['STK_MRG_50'];
+  mergeStore50.ingestBatch(bOld50, { commitFeed: true, append: false });
+
+  const upgraded50 = tco.Schema.createPostRecord({
+    id: 'STK_MRG_50',
+    pk: '5010',
+    url: 'https://www.threads.com/@stk/post/STK_MRG_50',
+    author: { username: 'stk' },
+    text: '',
+    inlineSegments: [{ type: 'sticker', url: stkUrl50, alt: 'Sticker' }]
+  });
+  const bNew50 = tco.Schema.createStandardBatch('new', 'for_you');
+  bNew50.entities.posts.STK_MRG_50 = upgraded50;
+  mergeStore50.ingestBatch(bNew50, { commitFeed: false });
+  const afterUpgrade50 = mergeStore50.getPost('STK_MRG_50');
+
+  const stripped50 = tco.Schema.createPostRecord({
+    id: 'STK_MRG_50',
+    pk: '5010',
+    url: 'https://www.threads.com/@stk/post/STK_MRG_50',
+    author: { username: 'stk' },
+    text: '▓▓▓',
+    inlineSegments: []
+  });
+  const bStrip50 = tco.Schema.createStandardBatch('strip', 'for_you');
+  bStrip50.entities.posts.STK_MRG_50 = stripped50;
+  mergeStore50.ingestBatch(bStrip50, { commitFeed: false });
+  const afterStrip50 = mergeStore50.getPost('STK_MRG_50');
+  const css50 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
+  assert(
+    afterUpgrade50.content.text === '' &&
+    afterUpgrade50.content.inlineSegments.length === 1 &&
+    afterStrip50.content.text === '' &&
+    afterStrip50.content.inlineSegments.length === 1 &&
+    css50.includes('.tco-inline-sticker') &&
+    css50.includes('.tco-text.is-sticker-only'),
+    `50f Store merge protection or CSS failed: up=${JSON.stringify(afterUpgrade50?.content)} strip=${JSON.stringify(afterStrip50?.content)}`
+  );
+
   return casesRun;
 }
 

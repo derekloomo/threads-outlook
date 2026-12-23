@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.2.2';
-  TCO.VERSION_DISPLAY = '1.8.2-dev.2 (1223-1438)';
+  TCO.VERSION = '1.8.2.3';
+  TCO.VERSION_DISPLAY = '1.8.2-dev.3 (1223-1456)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -186,8 +186,14 @@
     }
     const vidCount = (post.content?.media || []).filter((m) => m.type === 'video').length;
     const imgCount = (post.content?.media || []).filter((m) => m.type === 'image').length;
+    const stickerCount = (post.content?.inlineSegments || []).filter((s) => s && s.type === 'sticker').length;
     if (!base && vidCount) base = zh ? `傳送了 ${vidCount} 段影片附件` : `Shared ${vidCount} video attachment(s)`;
     if (!base && imgCount) base = zh ? `傳送了 ${imgCount} 張圖片附件` : `Shared ${imgCount} image attachment(s)`;
+    if (!base && stickerCount) {
+      base = zh
+        ? (stickerCount > 1 ? `貼圖 × ${stickerCount}` : '貼圖')
+        : (stickerCount > 1 ? `${stickerCount} stickers` : 'Sticker');
+    }
     if (!base && post.content?.quotedPost) {
       const qa = post.content.quotedPost.author?.username || 'user';
       base = zh ? `轉寄：${qa} 的訊息` : `FW: Message from ${qa}`;
@@ -217,6 +223,10 @@
     }
     if ((post.content?.media || []).length) {
       return zh ? '（此郵件包含多媒體附件）' : '(This message contains media attachments)';
+    }
+    const stickerCount = (post.content?.inlineSegments || []).filter((s) => s && s.type === 'sticker').length;
+    if (stickerCount) {
+      return zh ? `傳送了 ${stickerCount} 張貼圖` : `Shared ${stickerCount} sticker(s)`;
     }
     return zh ? '點擊以檢視完整內容' : 'Click to view full message';
   };

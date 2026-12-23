@@ -267,6 +267,46 @@
     };
   }
 
+  function hasInlineStickers(content) {
+    return Array.isArray(content?.inlineSegments) && content.inlineSegments.some((s) => s && s.type === 'sticker');
+  }
+
+  function inlineSegmentsSig(content) {
+    const segs = content?.inlineSegments;
+    if (!Array.isArray(segs) || !segs.length) return '';
+    return `${segs.length}:${segs.map((s) => (s.type === 'sticker' ? `s:${s.url}` : `t:${s.text}`)).join('\x1f')}`;
+  }
+
+  function renderRichTextHtml(content, itemId, revealed, store, fallbackHtml = '') {
+    if (!hasInlineStickers(content)) {
+      return `<div class="tco-text">${content?.text ? TCO.linkify(content.text) : fallbackHtml}</div>`;
+    }
+    const rd = store.t().reading;
+    const esc = TCO.escapeHtml;
+    const segs = content.inlineSegments;
+    const stickerOnly = !segs.some((s) => s && s.type === 'text' && String(s.text || '').trim());
+    const inner = segs.map((seg, segIdx) => {
+      if (!seg || typeof seg !== 'object') return '';
+      if (seg.type === 'text') {
+        return seg.text ? TCO.linkify(seg.text) : '';
+      }
+      if (seg.type === 'sticker') {
+        const url = String(seg.url || '').trim();
+        if (!/^https?:\/\//i.test(url)) return '';
+        const mKey = `${itemId}:is:${segIdx}`;
+        const tempUnlocked = !revealed && Boolean(store.unlockedMediaKeys?.has(mKey));
+        const itemRevealed = revealed || tempUnlocked;
+        const blurCls = itemRevealed ? '' : `blurred${store.config.hoverPeek ? ' peek' : ''}`;
+        const actionAttr = itemRevealed
+          ? (tempUnlocked ? ` data-act="unlock-media" data-mkey="${esc(mKey)}" title="${esc(rd.clickToHideImg)}"` : '')
+          : ` data-act="unlock-media" data-mkey="${esc(mKey)}" title="${esc(rd.clickToViewImg)}"`;
+        return `<span class="tco-inline-sticker${blurCls ? ` ${blurCls}` : ''}"${actionAttr}><img src="${esc(url)}" alt="${esc(seg.alt || 'Sticker')}" referrerpolicy="no-referrer" loading="lazy" decoding="async" /></span>`;
+      }
+      return '';
+    }).join('');
+    return `<div class="tco-text${stickerOnly ? ' is-sticker-only' : ''}">${inner || fallbackHtml}</div>`;
+  }
+
   function computeReadingSnapSig(store) {
     if (!store?.selectedId || (store.config?.theme !== 'modern-inbox' && store.readingOverlay === 'compose')) return '';
     const post = store.getPost(store.selectedId);
@@ -277,21 +317,24 @@
     const quote = post.content?.quotedPost || (post.quotedPostId ? store.getPost(post.quotedPostId) : null);
     const pageInfo = store.getReplyPageInfo?.(post.id);
     const replySig = replies
-      .map((r) => [r.id, r.content?.text || '', r.metrics?.likesLabel || '', r.viewerState?.isLiked ? '1' : '0'].join(':'))
+      .map((r) => [r.id, r.content?.text || '', inlineSegmentsSig(r.content), r.metrics?.likesLabel || '', r.viewerState?.isLiked ? '1' : '0'].join(':'))
       .join('|');
     const ancSig = ancestors
-      .map((a) => [a.id, a.content?.text || '', a.content?.media?.length || 0].join(':'))
+      .map((a) => [a.id, a.content?.text || '', inlineSegmentsSig(a.content), a.content?.media?.length || 0].join(':'))
       .join('|');
     return [
       post.id,
       post.content?.text || '',
+      inlineSegmentsSig(post.content),
       store.readingHistory?.length || 0,
       post.replyToAuthor || '',
       post.replyToPostId || '',
       repost?.id || '',
       repost?.content?.text || '',
+      inlineSegmentsSig(repost?.content),
       quote?.id || '',
       quote?.content?.text || '',
+      inlineSegmentsSig(quote?.content),
       post.metrics?.likesLabel || '',
       post.metrics?.repostsLabel || '',
       post.viewerState?.isLiked ? '1' : '0',
@@ -683,7 +726,7 @@
           <button type="button" class="tco-embedded-open-btn" data-act="open-related-post" data-id="${esc(q.id)}" data-url="${esc(q.url)}">${esc(rd.viewOriginalPost)} ↗</button>
         </div>
         ${renderTagRow(q.content, esc)}
-        <div class="tco-text">${TCO.linkify(q.content.text || fallbackText)}</div>
+        ${renderRichTextHtml(q.content, q.id, revealed, store, TCO.escapeHtml(fallbackText))}
         ${renderMediaHtml(q.content.media, q.id, revealed, revealKey, store)}
         ${renderLinkCardsHtml(q.content.linkCards, revealed, store)}
       </div>
@@ -713,7 +756,7 @@
                 <button type="button" class="tco-embedded-open-btn" data-act="open-related-post" data-id="${esc(anc.id)}" data-url="${esc(anc.url)}">${esc(rd.viewOriginalPost)} ↗</button>
               </div>
               ${renderTagRow(anc.content, esc)}
-              <div class="tco-text">${anc.content.text ? TCO.linkify(anc.content.text) : `<span class="tco-muted-text">${rd.noText}</span>`}</div>
+              ${renderRichTextHtml(anc.content, anc.id, revealed, store, `<span class="tco-muted-text">${rd.noText}</span>`)}
               ${renderMediaHtml(anc.content.media, anc.id, revealed, revealKey, store)}
               ${renderQuotedHtml(anc.content.quotedPost, revealed, revealKey, store)}
               ${renderLinkCardsHtml(anc.content.linkCards, revealed, store)}
@@ -800,7 +843,7 @@
         </div>
         <div class="tco-reply-body">
           ${renderTagRow(r.content, esc)}
-          <div class="tco-text">${TCO.linkify(r.content.text || rd.noText)}</div>
+          ${renderRichTextHtml(r.content, r.id, revealed, store, `<span class="tco-muted-text">${rd.noText}</span>`)}
           ${renderMediaHtml(r.content.media, r.id, revealed, rootId, store)}
           ${renderQuotedHtml(r.content.quotedPost, revealed, rootId, store)}
           ${renderLinkCardsHtml(r.content.linkCards, revealed, store)}
@@ -1466,6 +1509,7 @@
       r.replyToUsername || r.thread?.replyToUsername || r.thread?.parentAuthor || '',
       isReplyByPostAuthor(r, rootPost),
       r.content.text,
+      inlineSegmentsSig(r.content),
       r.content.firstThread,
       r.content.topicTag,
       r.content.media.length,
@@ -1527,6 +1571,7 @@
     const repostedPost = post.content?.repostedPost || (post.repostedPostId ? store.getPost(post.repostedPostId) : null);
     const hasOuterBody = Boolean(
       String(post.content?.text || '').trim() ||
+      hasInlineStickers(post.content) ||
       post.content?.media?.length ||
       post.content?.linkCards?.length
     );
@@ -1561,22 +1606,27 @@
       Boolean(!isPureRepost && repostedPost?.content?.linkCards?.some((c) => c.thumb)) ||
       Boolean(displayPost.content.quotedPost?.content?.linkCards?.some((c) => c.thumb)) ||
       ancestors.some((a) => a.content?.linkCards?.some((c) => c.thumb));
-    const replyHasVisual = replies.some((r) => r.hasMedia || r.content.linkCards.some((c) => c.thumb));
-    const showInfo = imgs.length > 0 || vids.length > 0 || hasLinkThumbs || (repliesOpen && replyHasVisual);
+    const hasInlineVisual =
+      hasInlineStickers(displayPost.content) ||
+      Boolean(!isPureRepost && hasInlineStickers(repostedPost?.content)) ||
+      hasInlineStickers(displayPost.content?.quotedPost?.content) ||
+      ancestors.some((a) => hasInlineStickers(a.content) || hasInlineStickers(a.content?.quotedPost?.content));
+    const replyHasVisual = replies.some((r) => r.hasMedia || hasInlineStickers(r.content) || r.content.linkCards.some((c) => c.thumb));
+    const showInfo = imgs.length > 0 || vids.length > 0 || hasInlineVisual || hasLinkThumbs || (repliesOpen && replyHasVisual);
 
     const activeListKey = resolveFeedRenderKey(store);
     const visibleList = TCO.Nav?.getVisiblePosts?.(store, activeListKey) || [];
     const curIdx = visibleList.findIndex((p) => p.id === post.id);
     const mainFp = [
-      lang, post.id, subject, recipient, post.content.text, post.content.topicTag, post.content.firstThread,
+      lang, post.id, subject, recipient, post.content.text, inlineSegmentsSig(post.content), post.content.topicTag, post.content.firstThread,
       store.readingHistory?.length || 0,
       curIdx, visibleList.length,
       post.repostedPostId || '', post.repostedBy || '',
-      repostedPost?.id || '', repostedPost?.content?.text || '',
+      repostedPost?.id || '', repostedPost?.content?.text || '', inlineSegmentsSig(repostedPost?.content),
       post.replyToAuthor || '', post.replyToPostId || '',
-      ancestors.map((a) => `${a.id}:${a.content?.text || ''}:${a.content?.media?.length || 0}`).join('|'),
+      ancestors.map((a) => `${a.id}:${a.content?.text || ''}:${inlineSegmentsSig(a.content)}:${a.content?.media?.length || 0}`).join('|'),
       post.content.media.length, post.content.linkCards.length,
-      post.content.quotedPost?.id || '', post.content.quotedPost?.content?.text || '',
+      post.content.quotedPost?.id || '', post.content.quotedPost?.content?.text || '', inlineSegmentsSig(post.content.quotedPost?.content),
       post.metrics.likesLabel, post.metrics.repliesLabel, post.metrics.repostsLabel,
       post.viewerState.isLiked, Boolean(post.viewerState?.isReposted), isSaved, revealed, store.config.hoverPeek,
       summaryOpen, flagged, showInfo, Boolean(TCO.isBetaActive?.(store.config)),
@@ -1664,7 +1714,7 @@
       const parts = [];
       if (imgs.length) parts.push(rd.imgUnit(imgs.length));
       if (vids.length) parts.push(rd.vidUnit(vids.length));
-      if (hasLinkThumbs || (repliesOpen && replyHasVisual)) parts.push(rd.extraMedia);
+      if (hasLinkThumbs || (hasInlineVisual && !imgs.length && !vids.length) || (repliesOpen && replyHasVisual)) parts.push(rd.extraMedia);
       const sep = lang === 'zh-Hant' ? '、' : ', ';
 
       if (modernBarEl) {
@@ -1727,14 +1777,14 @@
       const bodyMarkup = isPureRepost
         ? `
             ${renderTagRow(repostedPost.content, esc)}
-            <div class="tco-text">${repostedPost.content.text ? TCO.linkify(repostedPost.content.text) : `<span class="tco-muted-text">${rd.repostFallback}</span>`}</div>
+            ${renderRichTextHtml(repostedPost.content, repostedPost.id, revealed, store, `<span class="tco-muted-text">${rd.repostFallback}</span>`)}
             ${renderMediaHtml(repostedPost.content.media, repostedPost.id, revealed, post.id, store)}
             ${renderQuotedHtml(repostedPost.content.quotedPost, revealed, post.id, store)}
             ${renderLinkCardsHtml(repostedPost.content.linkCards, revealed, store)}
           `
         : `
             ${renderTagRow(post.content, esc)}
-            <div class="tco-text">${post.content.text ? TCO.linkify(post.content.text) : `<span class="tco-muted-text">${rd.noText}</span>`}</div>
+            ${renderRichTextHtml(post.content, post.id, revealed, store, `<span class="tco-muted-text">${rd.noText}</span>`)}
             ${renderMediaHtml(post.content.media, post.id, revealed, post.id, store)}
             ${repostedPost ? renderQuotedHtml(repostedPost, revealed, post.id, store, { label: rd.originalPost, fallbackText: rd.repostFallback }) : ''}
             ${renderQuotedHtml(post.content.quotedPost, revealed, post.id, store)}
@@ -2413,11 +2463,12 @@
         const quote = post.content?.quotedPost || (post.quotedPostId ? store.getPost(post.quotedPostId) : null);
         const hasVisual =
           post.hasMedia ||
+          hasInlineStickers(post.content) ||
           post.content.linkCards.some((c) => c.thumb) ||
-          Boolean(repost && (repost.hasMedia || repost.content?.linkCards?.some((c) => c.thumb))) ||
-          Boolean(quote && (quote.hasMedia || quote.content?.linkCards?.some((c) => c.thumb))) ||
-          ancestors.some((a) => a.hasMedia || a.content?.linkCards?.some((c) => c.thumb)) ||
-          replies.some((r) => r.hasMedia || r.content.linkCards.some((c) => c.thumb));
+          Boolean(repost && (repost.hasMedia || hasInlineStickers(repost.content) || repost.content?.linkCards?.some((c) => c.thumb))) ||
+          Boolean(quote && (quote.hasMedia || hasInlineStickers(quote.content) || quote.content?.linkCards?.some((c) => c.thumb))) ||
+          ancestors.some((a) => a.hasMedia || hasInlineStickers(a.content) || a.content?.linkCards?.some((c) => c.thumb)) ||
+          replies.some((r) => r.hasMedia || hasInlineStickers(r.content) || r.content.linkCards.some((c) => c.thumb));
         if (hasVisual) {
           e.preventDefault();
           if (store.revealedIds.has(post.id)) store.revealedIds.delete(post.id);

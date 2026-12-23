@@ -717,11 +717,30 @@
             rawTime: merged.rawTime || prev.rawTime
           };
         }
-        if (prev && !merged.content?.text && prev.content?.text) {
+        const prevInline = Array.isArray(prev?.content?.inlineSegments) ? prev.content.inlineSegments : [];
+        const mergedInline = Array.isArray(merged.content?.inlineSegments) ? merged.content.inlineSegments : [];
+        const prevHasStickers = prevInline.some((s) => s && s.type === 'sticker');
+        const mergedHasStickers = mergedInline.some((s) => s && s.type === 'sticker');
+        if (prev && !merged.content?.text && prev.content?.text && !mergedHasStickers) {
           merged = {
             ...merged,
             content: { ...merged.content, text: prev.content.text }
           };
+        }
+        if (prev && prevHasStickers && !mergedHasStickers) {
+          const incomingTxt = String(merged.content?.text || '');
+          const canPreserveInline = !incomingTxt || incomingTxt === String(prev.content?.text || '') || /^[\u2591-\u2593\u25A1\s]+$/.test(incomingTxt);
+          if (canPreserveInline) {
+            merged = {
+              ...merged,
+              hasMedia: true,
+              content: {
+                ...merged.content,
+                text: String(prev.content?.text || ''),
+                inlineSegments: prevInline
+              }
+            };
+          }
         }
         if (prev && !merged.author?.avatarUrl && prev.author?.avatarUrl) {
           merged = {

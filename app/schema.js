@@ -36,6 +36,34 @@
     };
   }
 
+  function normalizeInlineSegments(raw) {
+    if (!Array.isArray(raw) || !raw.length) return [];
+    const out = [];
+    for (const seg of raw) {
+      if (!seg || typeof seg !== 'object') continue;
+      if (seg.type === 'sticker') {
+        const url = asStr(seg.url).trim();
+        if (!/^https?:\/\//i.test(url)) continue;
+        out.push({
+          type: 'sticker',
+          url,
+          stickerId: asStr(seg.stickerId),
+          alt: asStr(seg.alt) || 'Sticker'
+        });
+      } else if (seg.type === 'text') {
+        const text = asStr(seg.text);
+        if (text) out.push({ type: 'text', text });
+      }
+    }
+    return out;
+  }
+
+  function inlineSegmentsSig(post) {
+    const segs = post?.content?.inlineSegments;
+    if (!Array.isArray(segs) || !segs.length) return '';
+    return `${segs.length}|${segs.map((s) => (s.type === 'sticker' ? `s:${s.url}` : `t:${s.text}`)).join('\x1f')}`;
+  }
+
   function normalizeLinkCard(card) {
     if (!card || typeof card !== 'object') return null;
     return {
@@ -94,6 +122,9 @@
     const media = rawMedia.map(normalizeMediaItem).filter(Boolean);
     const rawCards = Array.isArray(src.linkCards) ? src.linkCards : (Array.isArray(contentSrc?.linkCards) ? contentSrc.linkCards : []);
     const linkCards = rawCards.map(normalizeLinkCard).filter(Boolean);
+    const rawInline = Array.isArray(src.inlineSegments) ? src.inlineSegments : (Array.isArray(contentSrc?.inlineSegments) ? contentSrc.inlineSegments : []);
+    const inlineSegments = normalizeInlineSegments(rawInline);
+    const hasInlineStickers = inlineSegments.some((s) => s.type === 'sticker');
 
     const rawQuoted = src.quotedPost !== undefined ? src.quotedPost : contentSrc?.quotedPost;
     const quotedPost =
@@ -174,6 +205,7 @@
         text: asStr(src.text ?? contentSrc?.text),
         topicTag: asStr(src.topicTag ?? contentSrc?.topicTag),
         firstThread: String(src.firstThread ?? contentSrc?.firstThread ?? ''),
+        inlineSegments,
         media,
         linkCards,
         quotedPostId,
@@ -205,7 +237,7 @@
         isSaved: Boolean(src.isSaved ?? viewerSrc?.isSaved)
       },
       thread,
-      hasMedia: media.length > 0 || Boolean(repostedPost?.hasMedia)
+      hasMedia: media.length > 0 || hasInlineStickers || Boolean(repostedPost?.hasMedia)
     };
   }
 
@@ -339,6 +371,7 @@
     return (
       prev.timestamp !== next.timestamp ||
       prev.content.text !== next.content.text ||
+      inlineSegmentsSig(prev) !== inlineSegmentsSig(next) ||
       prev.content.firstThread !== next.content.firstThread ||
       prev.content.media.length !== next.content.media.length ||
       prev.content.linkCards.length !== next.content.linkCards.length ||
