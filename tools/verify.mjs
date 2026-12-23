@@ -5193,12 +5193,12 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     .replace(badgeLogoRe43, '')
     .replace(repoSlugRe43, '');
   assert(
-    readme43.includes('v1.8.0') &&
+    /v1\.8\.\d+/.test(readme43) &&
     readme43.includes('Modern Inbox') &&
     readme43.includes('Classic Mail') &&
     readme43.includes('Dark') &&
     !tmRe43.test(readmeClean43),
-    '43d README.md must highlight v1.8.0 features with zero third-party trademarks'
+    '43d README.md must highlight v1.8.x features with zero third-party trademarks'
   );
 
   // 44. Popup collapsible Keyboard Shortcuts guide card & STRINGS parity

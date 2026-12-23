@@ -14,22 +14,38 @@
 
 ---
 
-## Key Features (v1.7.0)
+## Screenshots
 
-- **Read Threads Like Email**: Clean three-pane layout supporting **For You**, **Following**, **Liked**, **Saved** (keeping your original save/like order), search results, and direct links to shared posts.
+| Classic Mail Theme | Modern Inbox Theme |
+|---|---|
+| ![Classic Mail theme](./docs/screenshots/classic-mail-v1.8.1.png) | ![Modern Inbox theme](./docs/screenshots/modern-inbox-v1.8.1.png) |
 
-- **Original Post Context & Quick Return**: Displays reposted sources and parent thread chains so you never lose context—click any original post to read it in place and jump back with **Back to previous post**.
+---
 
-- **Inline Replies & Smooth Interactions**: Expand replies and load more comments right inside the reading pane without leaving the page or losing your scroll position; likes and reposts respond right away.
+## Key Features (v1.8.1)
 
-- **Built-In Privacy Controls**:
-  - **Blank Reading Pane on Start**: Keeps the reading area empty until you click a post.
-  - **Media Blur by Default**: Blurs photos, link thumbnails, and videos automatically; hover to peek slightly, or press `Space` / click a single image to temporarily reveal it (re-blurs when switching posts), with full-size image viewing and inline video playback.
-  - **Low-Key Tab Disguise**: Masks your browser tab title and icon to look like a regular mail tab.
+- **Dual Themes (Light & Dark)**:
+  - **Classic Mail**: Familiar three-pane desktop mail layout supporting **For You**, **Following**, **Liked**, **Saved**, and search tabs.
+  - **Modern Inbox**: Single-line inbox list (`Primary / Other`) ↔ full-page reading view, floating bottom-right compose/reply dock, and quick previous/next post navigation while keeping DM split-pane.
 
-- **Direct Messages (Beta)**: Off by default and opt-in from the extension popup—adds a three-pane inbox with quick reply, clickable reply quotes, emoji reactions, GIFs/stickers, photo/video support, auto-loading older messages on scroll, and unread badges.
+- **Full Light / Dark Mode**: Synchronized Light and Dark palettes across the main workspace and toolbar Popup with flicker-free page loading.
 
-- **Bilingual UI & Shortcuts**: Switch between **English** and **繁體中文** anytime from the toolbar popup, browse posts with `J` / `K`, or press `N` to compose in native Threads.
+- **Real Threads Sync & Multi-Page Pagination**: Save/Unsave and Like/Unlike sync directly with Threads, removing unliked/unsaved items right away with stale-cache protection; `Saved` and `Liked` support cursor-based multi-page loading while preserving native order.
+
+- **Nested Reply Indentation & Manual Feed Refresh (v1.8.1)**:
+  - **Nested Replies & Author Badge**: Preserves nested reply threads and author self-threads with indentation, vertical connector lines, and a subtle **Author** badge across both themes (Light & Dark).
+  - **Manual Active Refresh**: Click the `↻` toolbar button, re-click the active sidebar folder, or press `Shift + R` to fetch fresh posts directly from the server (`For You`, `Following`, `Saved`, `Liked`, and `DM`) with spinning progress and toast feedback.
+
+- **Native Forward via DM (v1.8.1)**: The reading pane paper-plane share menu now combines **Forward via DM** and **Copy link**—sending native post cards with contact search, multi-recipient selection, optional notes, and on-demand DM conversation loading.
+
+- **Search, Navigation & Post Context**: Press `/` to focus search with keyword highlighting, filter unread items in one click, keep per-folder scroll positions, inspect reposted sources and parent thread chains in place, and jump back with **Back to previous post**.
+
+- **Built-In Privacy Controls & Compact Popup**:
+  - **Blank Reading Pane on Start** and **Media Blur by Default** (hover to peek slightly, press `Space` or click to temporarily reveal, with Lightbox viewing and inline video playback).
+  - **Dynamic Tab Disguise**: Masks your browser tab title and icon as a low-key mail tab.
+  - **Compact Popup**: Quick language, appearance, theme, privacy toggles, and collapsible Identity and Keyboard Shortcuts cards.
+
+- **Direct Messages (Beta)**: Off by default and opt-in from Settings—adds a three-pane inbox with quick reply, clickable reply quotes, emoji reactions, GIFs/stickers, photo/video support, auto-loading older messages on scroll, and unread badges.
 
 ---
 
@@ -37,12 +53,12 @@
 
 ### Chrome Web Store One-Click Install (Recommended)
 
-1. Open **[Chrome Web Store — Working with Threads](https://chromewebstore.google.com/detail/working-with-threads/naimijgbnpollekohkcjfcohkndjokeo)** and click **Add to Chrome** (also works on Microsoft Edge and other Chromium browsers).
+1. Open **[Chrome Web Store — Working with Threads](https://chromewebstore.google.com/detail/working-with-threads/naimijgbnpollekohkcjfcohkndjokeo)** and click **Add to Chrome** (also works on Edge and other Chromium browsers).
 2. Sign in normally on [threads.com](https://www.threads.com/) and press `F5` to activate (press `Alt+Shift+O` or click the toolbar icon anytime to toggle).
 
 ### Manual / Developer Installation
 
-1. Download the latest `threads-outlook-v1.7.0.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
+1. Download the latest `threads-outlook-v1.8.1.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
 2. Unzip the archive into a **permanent folder that you will not move or delete** (e.g., `C:\Extensions\working-with-threads`).
 3. Open `chrome://extensions/` (Chrome) or `edge://extensions/` (Edge) and enable **Developer mode**.
 4. Click **Load unpacked**, select the unzipped root folder (the folder containing `manifest.json`), and refresh [threads.com](https://www.threads.com/) (`F5`).
@@ -54,10 +70,12 @@
 | Shortcut | Action |
 |---|---|
 | `Alt+Shift+O` (`MacCtrl+Shift+O` on macOS) | Toggle Classic Mail workspace overlay globally |
-| `J` / `K` or `↑` / `↓` | Select previous / next item |
+| `J` / `K` or `↑` / `↓` | Select previous / next item (list & reading) |
+| `/` | Focus search box |
+| `Shift + R` | Refresh current feed |
 | `Space` | Reveal or hide blurred media in the current item |
-| `N` | Temporarily switch to native Threads to compose a new post |
-| `Esc` | Close lightbox, dialog, or dropdown menu |
+| `N` | Switch to native Threads composer (or open compose dock) |
+| `Esc` | Clear search / close share menu, modal, compose, or return to list |
 
 ---
 
