@@ -6000,6 +6000,139 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     `48d color emoji font fallback missing in CSS (app count=${emojiFontCount48})`
   );
 
+  // Case 49: giphy_media_info GIF & Sticker parsing, \uFFFC cleanup, blur/unlock rendering & CSS
+  casesRun += 1;
+  const batch49 = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk: '4901',
+                    code: 'GIF_49',
+                    taken_at: 1730002000,
+                    user: { pk: '49', username: 'gifuser' },
+                    caption: { text: 'Reaction \uFFFC🔥' },
+                    text_post_app_info: {
+                      giphy_media_info: {
+                        is_sticker: false,
+                        title: 'Excited wave',
+                        first_party_cdn_proxied_images: {
+                          fixed_height: { webp: 'https://proxied.example.com/gif.webp', width: '320', height: '200' }
+                        },
+                        images: {
+                          fixed_height: { webp: 'https://media.example.com/gif.webp', width: '320', height: '200' }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk: '4902',
+                    code: 'STICKER_ONLY_49',
+                    taken_at: 1730002001,
+                    user: { pk: '49', username: 'gifuser' },
+                    caption: { text: '\uFFFC\uFFFC' },
+                    text_post_app_info: {
+                      giphy_media_info: {
+                        is_sticker: true,
+                        title: 'Thumbs sticker',
+                        first_party_cdn_proxied_images: {
+                          fixed_height: { webp: 'https://proxied.example.com/stk.webp', width: '160', height: '160' }
+                        },
+                        images: {
+                          fixed_height: { webp: 'https://media.example.com/stk.webp', width: '160', height: '160' }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  post: {
+                    pk: '4903',
+                    code: 'STICKER_REPLY_49',
+                    taken_at: 1730002002,
+                    user: { pk: '50', username: 'repuser' },
+                    caption: { text: '\uFFFCReply 👨‍👩‍👧‍👦❤️' },
+                    text_post_app_info: {
+                      giphy_media_info: {
+                        is_sticker: true,
+                        title: 'Reply sticker',
+                        images: {
+                          original: { url: 'https://media.example.com/rep.gif', width: '150', height: '150' }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }, { friendlyName: 'HomeTimelineQuery' });
+
+  const gifPost49 = batch49.entities.posts.GIF_49;
+  const stkPost49 = batch49.entities.posts.STICKER_ONLY_49;
+  const repPost49 = batch49.entities.posts.STICKER_REPLY_49;
+  const gifM49 = gifPost49?.content?.media?.[0];
+  const stkM49 = stkPost49?.content?.media?.[0];
+  const repM49 = repPost49?.content?.media?.[0];
+  const stkSubj49 = tco.deriveSubject(stkPost49, { uiLang: 'en' });
+  assert(
+    gifPost49?.content?.text === 'Reaction 🔥' &&
+    gifPost49.content.media.length === 1 &&
+    gifM49?.url === 'https://proxied.example.com/gif.webp' &&
+    gifM49?.fallbackUrl === 'https://media.example.com/gif.webp' &&
+    gifM49?.isGif === true &&
+    gifM49?.isSticker === false &&
+    stkPost49?.content?.text === '' &&
+    !/[\uFFFC\u25A1\u2591-\u2593]/.test(stkSubj49) &&
+    stkSubj49.includes('image attachment') &&
+    stkM49?.url === 'https://proxied.example.com/stk.webp' &&
+    stkM49?.fallbackUrl === 'https://media.example.com/stk.webp' &&
+    stkM49?.isSticker === true &&
+    stkM49?.isGif === true &&
+    repPost49?.content?.text === 'Reply 👨‍👩‍👧‍👦❤️' &&
+    repM49?.url === 'https://media.example.com/rep.gif' &&
+    repM49?.isSticker === true,
+    `49a giphy_media_info parsing/cleanup failed: gif=${JSON.stringify(gifM49)} stk=${JSON.stringify(stkM49)} subj=${JSON.stringify(stkSubj49)} rep=${JSON.stringify(repPost49?.content)}`
+  );
+
+  // 49b: Sticker blurMedia locked vs unlocked rendering + referrerpolicy + fallback attr
+  const stLocked49 = new tco.Store({ ...tco.DEFAULT_CONFIG, blurMedia: true });
+  const lockedHtml49 = tco.FeedView.renderMediaHtml(stkPost49.content.media, stkPost49.id, false, stkPost49.id, stLocked49);
+  const stUnlocked49 = new tco.Store({ ...tco.DEFAULT_CONFIG, blurMedia: true });
+  stUnlocked49.unlockedMediaKeys.add(`${stkPost49.id}:0`);
+  const unlockedHtml49 = tco.FeedView.renderMediaHtml(stkPost49.content.media, stkPost49.id, false, stkPost49.id, stUnlocked49);
+  const gifHtml49 = tco.FeedView.renderMediaHtml(gifPost49.content.media, gifPost49.id, true, gifPost49.id, stLocked49);
+  const css49 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
+  assert(
+    lockedHtml49.includes('is-sticker') &&
+    lockedHtml49.includes('blurred') &&
+    lockedHtml49.includes('data-act="unlock-media"') &&
+    lockedHtml49.includes('referrerpolicy="no-referrer"') &&
+    lockedHtml49.includes('data-fallback-src="https://media.example.com/stk.webp"') &&
+    unlockedHtml49.includes('is-sticker') &&
+    unlockedHtml49.includes('data-act="lightbox"') &&
+    gifHtml49.includes('is-gif') &&
+    !gifHtml49.includes('is-sticker') &&
+    css49.includes('.tco-media-box.is-sticker') &&
+    css49.includes('.tco-media-box.is-gif img'),
+    `49b sticker/gif rendering or CSS failed`
+  );
+
   return casesRun;
 }
 

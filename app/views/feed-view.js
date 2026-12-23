@@ -356,10 +356,17 @@
     container.addEventListener('error', (e) => {
       const img = e?.target;
       if (!img || img.tagName !== 'IMG') return;
-      if (img.dataset?.tcoFallbackApplied === '1') return;
-      const thumbSrc = img.dataset?.thumbSrc || '';
+      const step = Number(img.dataset?.tcoFallbackStep || (img.dataset?.tcoFallbackApplied === '1' ? 2 : 0));
       const curSrc = img.getAttribute?.('src') || img.src || '';
-      if (thumbSrc && thumbSrc !== curSrc) {
+      const fallbackSrc = img.dataset?.fallbackSrc || '';
+      const thumbSrc = img.dataset?.thumbSrc || '';
+      if (step < 1 && fallbackSrc && fallbackSrc !== curSrc) {
+        img.dataset.tcoFallbackStep = '1';
+        img.setAttribute('src', fallbackSrc);
+        return;
+      }
+      if (step < 2 && thumbSrc && thumbSrc !== curSrc) {
+        img.dataset.tcoFallbackStep = '2';
         img.dataset.tcoFallbackApplied = '1';
         img.setAttribute('src', thumbSrc);
       }
@@ -620,10 +627,14 @@
         const i = imgIdx++;
         const fullSrc = String(m.url || '');
         const thumbSrc = String(m.thumbUrl || m.url || '');
+        const fallbackSrc = String(m.fallbackUrl || '');
         const activeSrc = itemRevealed ? fullSrc : thumbSrc;
+        const kindCls = m.isSticker ? ' is-sticker' : (m.isGif ? ' is-gif' : '');
+        const blurPart = blurCls ? ` ${blurCls}` : '';
+        const refAttr = (m.isGif || m.isSticker) ? ' referrerpolicy="no-referrer"' : '';
         return `
-          <div class="tco-media-box ${blurCls}" data-act="${itemRevealed ? 'lightbox' : 'unlock-media'}" data-id="${esc(itemId)}" data-key="${esc(revealKey)}" data-mkey="${esc(mKey)}" data-idx="${i}">
-            <img src="${esc(activeSrc)}" data-full-src="${esc(fullSrc)}" data-thumb-src="${esc(thumbSrc)}" alt="${esc(m.alt || '')}" loading="lazy" decoding="async" />
+          <div class="tco-media-box${kindCls}${blurPart}" data-act="${itemRevealed ? 'lightbox' : 'unlock-media'}" data-id="${esc(itemId)}" data-key="${esc(revealKey)}" data-mkey="${esc(mKey)}" data-idx="${i}">
+            <img src="${esc(activeSrc)}" data-full-src="${esc(fullSrc)}" data-thumb-src="${esc(thumbSrc)}" data-fallback-src="${esc(fallbackSrc)}"${refAttr} alt="${esc(m.alt || '')}" loading="lazy" decoding="async" />
             ${itemRevealed ? reblurBtn : `<div class="tco-media-mask"><span>${esc(rd.clickToViewImg)}</span></div>`}
           </div>
         `;

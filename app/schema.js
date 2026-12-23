@@ -24,9 +24,14 @@
       type: asStr(item.type) || 'image',
       url,
       thumbUrl,
+      fallbackUrl: asStr(item.fallbackUrl),
       poster: asStr(item.poster),
       liveKey: asStr(item.liveKey),
       isLiveStream: Boolean(item.isLiveStream),
+      isGif: Boolean(item.isGif),
+      isSticker: Boolean(item.isSticker),
+      width: asFiniteNum(item.width, 0),
+      height: asFiniteNum(item.height, 0),
       alt: asStr(item.alt)
     };
   }

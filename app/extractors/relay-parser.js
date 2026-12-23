@@ -154,6 +154,115 @@
     return { url, thumbUrl };
   }
 
+  const GIPHY_VARIANT_ORDER = ['fixed_height', 'original', 'downsized', 'fixed_width'];
+
+  function cleanPostText(raw) {
+    if (typeof raw !== 'string' || !raw) return '';
+    return raw.replace(/[\uFFFC\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
+  }
+
+  function isHttpUrl(val) {
+    return typeof val === 'string' && /^https?:\/\//i.test(val.trim());
+  }
+
+  function pickGiphyVariant(bucket) {
+    if (!bucket || typeof bucket !== 'object') return null;
+    const keys = [];
+    for (const k of GIPHY_VARIANT_ORDER) {
+      if (bucket[k] && typeof bucket[k] === 'object') keys.push(k);
+    }
+    for (const [k, v] of Object.entries(bucket)) {
+      if (!keys.includes(k) && v && typeof v === 'object') keys.push(k);
+    }
+    for (const k of keys) {
+      const v = bucket[k];
+      const img = isHttpUrl(v.webp) ? v.webp.trim()
+        : (isHttpUrl(v.url) ? v.url.trim()
+          : (isHttpUrl(v.gif_url) ? v.gif_url.trim() : ''));
+      const mp4 = isHttpUrl(v.mp4) ? v.mp4.trim() : '';
+      if (img || mp4) {
+        return {
+          url: img,
+          mp4,
+          width: Number(v.width) || 0,
+          height: Number(v.height) || 0
+        };
+      }
+    }
+    return null;
+  }
+
+  function extractGiphyMedia(rawPost) {
+    if (!rawPost || typeof rawPost !== 'object') return [];
+    const sources = [
+      rawPost.text_post_app_info?.giphy_media_info,
+      rawPost.giphy_media_info,
+      rawPost.gif_media_info,
+      rawPost.media?.giphy_media_info,
+      rawPost.media?.gif_media_info
+    ];
+    const frags = rawPost.text_post_app_info?.text_fragments?.fragments;
+    if (Array.isArray(frags)) {
+      for (const f of frags) {
+        if (!f || typeof f !== 'object') continue;
+        sources.push(
+          f.giphy_media_info,
+          f.gif_media_info,
+          f.sticker_fragment?.giphy_media_info,
+          f.media?.giphy_media_info
+        );
+      }
+    }
+    const out = [];
+    const seenInfo = new Set();
+    for (const info of sources) {
+      if (!info || typeof info !== 'object' || seenInfo.has(info)) continue;
+      seenInfo.add(info);
+      const proxied = pickGiphyVariant(info.first_party_cdn_proxied_images);
+      const regular = pickGiphyVariant(info.images);
+      const topImg = [info.webp, info.url, info.gif_url, info.sticker_url]
+        .map((u) => (isHttpUrl(u) ? u.trim() : ''))
+        .find(Boolean) || '';
+      const isSticker = Boolean(info.is_sticker);
+      const alt = cleanPostText(String(info.title || info.accessibility_caption || '')) || (isSticker ? 'Sticker' : 'GIF');
+
+      const primaryImg = proxied?.url || regular?.url || topImg;
+      const altImg = [proxied?.url, regular?.url, topImg].find((u) => u && u !== primaryImg) || '';
+      const mp4Url = proxied?.mp4 || regular?.mp4 || (isHttpUrl(info.mp4) ? info.mp4.trim() : '');
+      const width = proxied?.width || regular?.width || Number(info.width) || 0;
+      const height = proxied?.height || regular?.height || Number(info.height) || 0;
+
+      if (primaryImg) {
+        out.push({
+          type: 'image',
+          url: primaryImg,
+          thumbUrl: primaryImg,
+          fallbackUrl: altImg,
+          isGif: true,
+          isSticker,
+          width,
+          height,
+          alt
+        });
+      } else if (mp4Url) {
+        out.push({
+          type: 'video',
+          url: mp4Url,
+          poster: '',
+          fallbackUrl: '',
+          liveKey: '',
+          isLiveStream: false,
+          isGif: true,
+          isSticker,
+          width,
+          height,
+          alt
+        });
+      }
+    }
+    return out;
+  }
+
   function extractMediaFromRelayPost(rawPost) {
     const items = Array.isArray(rawPost?.carousel_media) && rawPost.carousel_media.length
       ? rawPost.carousel_media
@@ -194,23 +303,31 @@
         }
       }
     }
+    for (const gm of extractGiphyMedia(rawPost)) {
+      const key = gm.url || gm.poster || '';
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        media.push(gm);
+      }
+    }
     return media;
   }
 
   function extractTextFromFragments(frags) {
     if (!Array.isArray(frags) || !frags.length) return '';
-    return frags
-      .map((f) => (
-        f?.plaintext ||
-        f?.text_fragment?.plaintext ||
-        f?.link_fragment?.display_text ||
-        f?.mention_fragment?.plaintext ||
-        f?.tag_fragment?.plaintext ||
-        f?.text ||
-        ''
-      ))
-      .join('')
-      .trim();
+    return cleanPostText(
+      frags
+        .map((f) => (
+          f?.plaintext ||
+          f?.text_fragment?.plaintext ||
+          f?.link_fragment?.display_text ||
+          f?.mention_fragment?.plaintext ||
+          f?.tag_fragment?.plaintext ||
+          f?.text ||
+          ''
+        ))
+        .join('')
+    );
   }
 
   function hasBrokenOrMaskedChars(s) {
@@ -230,7 +347,7 @@
   }
 
   function extractTextFromRelayPost(rawPost) {
-    const cap = typeof rawPost?.caption?.text === 'string' ? rawPost.caption.text.trim() : '';
+    const cap = typeof rawPost?.caption?.text === 'string' ? cleanPostText(rawPost.caption.text) : '';
     const fragText = extractTextFromFragments(rawPost?.text_post_app_info?.text_fragments?.fragments);
     if (!cap) return fragText;
     if (fragText && hasBrokenOrMaskedChars(cap) && !hasBrokenOrMaskedChars(fragText)) {
@@ -1447,9 +1564,15 @@
       const defaultAlt = String(a.accessibility_caption || (a.is_sticker ? 'Sticker' : ((webpUrl || mp4Url) ? 'GIF' : '')));
 
       if (webpUrl && /^https?:/i.test(webpUrl)) {
+        const fbUrl = [previewCdn, a.preview_url, a.attachment_cdn_fallback_url, a.image_uri, a.image_url]
+          .find((u) => typeof u === 'string' && /^https?:/i.test(u.trim()) && u.trim() !== webpUrl);
         pushMediaItem({
           type: 'image',
           url: webpUrl,
+          thumbUrl: webpUrl,
+          fallbackUrl: fbUrl ? fbUrl.trim() : '',
+          isGif: true,
+          isSticker: Boolean(a.is_sticker),
           alt: defaultAlt
         });
         return;
@@ -1668,7 +1791,7 @@
       text = /video|photo|image|media|gif|sticker|audio|voice/i.test(typeStr) ? '[Media]' : '[Attachment]';
     }
 
-    return { text, media, sharedPosts, isUnavailable };
+    return { text: cleanPostText(text), media, sharedPosts, isUnavailable };
   }
 
   function resolveSlideActorName(senderObj, rObj, participantMap) {
@@ -2115,9 +2238,12 @@
       let { text, media, sharedPosts, isUnavailable } = extractSlideMessageContent(mi, m);
       if (!text && !media.length && !sharedPosts.length) {
         for (const c of [m?.text, m?.message, m?.action_log?.description, m?.link?.text]) {
-          if (typeof c === 'string' && c.trim()) {
-            text = c.trim();
-            break;
+          if (typeof c === 'string') {
+            const cleanedC = cleanPostText(c);
+            if (cleanedC) {
+              text = cleanedC;
+              break;
+            }
           }
         }
         media = extractDmItemMedia(m);

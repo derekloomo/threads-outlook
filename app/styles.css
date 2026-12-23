@@ -1542,6 +1542,35 @@ html.tco-dark.tco-ready::before {
   filter: blur(4px) brightness(0.95);
 }
 
+.tco-media-box.is-sticker {
+  width: fit-content;
+  max-width: 180px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.tco-media-box.is-sticker.blurred {
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.tco-media-box.is-sticker img {
+  max-width: 180px;
+  max-height: 180px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  background: transparent;
+}
+
+.tco-media-box.is-gif img {
+  max-height: 340px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
 .tco-media-mask {
   position: absolute;
   inset: 0;
