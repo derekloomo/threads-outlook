@@ -2216,20 +2216,37 @@ html.tco-dark.tco-ready::before {
   border-radius: 10px;
 }
 
+.tco-dm-msg-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  pointer-events: none;
+}
+
+.tco-dm-msg-row.self {
+  justify-content: flex-end;
+}
+
+.tco-dm-msg-row.other {
+  justify-content: flex-start;
+}
+
 .tco-dm-msg {
-  max-width: 82%;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 74%;
   padding: 10px 14px;
   border-radius: 6px;
   border: 1px solid var(--tco-border);
   background: var(--tco-surface);
   color: var(--tco-ink);
-  align-self: flex-start;
+  align-self: auto;
+  pointer-events: auto;
   word-break: break-word;
   transition: background-color 0.2s, border-color 0.2s, box-shadow 0.2s;
 }
 
 .tco-dm-msg.self {
-  align-self: flex-end;
   background: var(--tco-selected-soft);
   border-color: var(--tco-accent-border);
 }
@@ -2237,8 +2254,6 @@ html.tco-dark.tco-ready::before {
 .tco-dm-msg-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
   margin-bottom: 4px;
 }
 
@@ -2248,7 +2263,32 @@ html.tco-dark.tco-ready::before {
   color: var(--tco-accent);
 }
 
-.tco-dm-msg-actions,
+.tco-dm-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.tco-dm-msg-row.self .tco-dm-msg-actions {
+  padding-right: 6px;
+}
+
+.tco-dm-msg-row.other .tco-dm-msg-actions {
+  padding-left: 6px;
+}
+
+.tco-dm-msg-row:hover .tco-dm-msg-actions,
+.tco-dm-msg-row:focus-within .tco-dm-msg-actions,
+.tco-dm-msg-actions.is-armed {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .tco-dm-unsend-confirm-wrap {
   display: inline-flex;
   align-items: center;
@@ -2262,18 +2302,13 @@ html.tco-dark.tco-ready::before {
   padding: 2px 5px !important;
   border-radius: var(--tco-radius-sm);
   color: var(--tco-ink-muted) !important;
-  opacity: 0;
-  transition: opacity 0.12s, background 0.12s, color 0.12s;
+  opacity: 1;
+  transition: background 0.12s, color 0.12s;
 }
 
 .tco-dm-reply-btn svg {
   width: 13px;
   height: 13px;
-}
-
-.tco-dm-msg:hover .tco-dm-reply-btn,
-.tco-dm-reply-btn:focus-visible {
-  opacity: 1;
 }
 
 .tco-dm-reply-btn:hover {
@@ -2286,14 +2321,8 @@ html.tco-dark.tco-ready::before {
   padding: 1px 6px !important;
   border-radius: 3px;
   color: var(--tco-ink-muted) !important;
-  opacity: 0;
-  transition: opacity 0.12s, background 0.12s, color 0.12s;
-}
-
-.tco-dm-msg:hover .tco-unsend-btn,
-.tco-unsend-btn:focus-visible,
-.tco-unsend-btn.confirm {
   opacity: 1;
+  transition: background 0.12s, color 0.12s;
 }
 
 .tco-unsend-btn:hover {
@@ -3008,6 +3037,10 @@ input.tco-dm-file-input {
   #tco-app-root {
     --tco-sidebar-w: 175px;
     --tco-list-w: 285px;
+  }
+
+  .tco-dm-msg {
+    max-width: 72%;
   }
 }
 

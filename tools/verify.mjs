@@ -7390,6 +7390,98 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     tco.DmView.resetReadingCache();
   }
 
+  // 56. DM message action buttons moved outside bubble into .tco-dm-msg-row (no size jump on confirm)
+  casesRun++;
+  const origPatchDm56 = tco.Dom.patchKeyedChildren;
+  const dmItems56 = new Map();
+  tco.Dom.patchKeyedChildren = (_el, items) => {
+    dmItems56.clear();
+    for (const it of items || []) dmItems56.set(it.key, it.html);
+  };
+  try {
+    const dmStore56 = new tco.Store({ ...tco.DEFAULT_CONFIG, enableBetaFeatures: true, uiLang: 'en' });
+    dmStore56.dmActiveThreadId = 'T56';
+    dmStore56.dmUnsendingId = 'mid.$armed';
+    const msgSelf56 = tco.Schema.createDmMessageRecord({ id: 'mid.$abc', isSelf: true, text: 'Hi', timestamp: 1730000001000 });
+    const msgOther56 = tco.Schema.createDmMessageRecord({ id: 'mid.$def', isSelf: false, text: 'Hello', timestamp: 1730000002000 });
+    const msgOpt56 = tco.Schema.createDmMessageRecord({ id: 'opt-1730000099999', isSelf: true, text: 'Sending', timestamp: 1730000003000 });
+    const msgArmed56 = tco.Schema.createDmMessageRecord({ id: 'mid.$armed', isSelf: true, text: 'Unsend me', timestamp: 1730000004000 });
+    dmStore56.dmChat = { threadId: 'T56', partnerName: 'Alex', canReply: true, messages: [msgSelf56, msgOther56, msgOpt56, msgArmed56] };
+    dmStore56.upsertDmData({ messagesByThreadId: { T56: [msgSelf56, msgOther56, msgOpt56, msgArmed56] }, activeThreadId: 'T56' });
+    const dmListEl56 = { innerHTML: '', children: [], childNodes: [], appendChild() {}, insertBefore() {}, querySelectorAll() { return []; }, querySelector() { return null; } };
+    const dmViewEl56 = {
+      dataset: { tid: 'T56' },
+      classList: { add() {}, remove() {}, contains(c) { return c === 'tco-dm-view'; } },
+      querySelector(sel) {
+        if (sel === '.tco-dm-list') return dmListEl56;
+        if (sel === '.tco-dm-scroll') return null;
+        if (sel === '.tco-dm-banner') return { innerHTML: '' };
+        if (sel === '.tco-dm-older-slot') return { innerHTML: '' };
+        if (sel === '.tco-subject-text') return { textContent: '' };
+        return null;
+      },
+      querySelectorAll() { return []; }
+    };
+    const dmPane56 = {
+      innerHTML: '',
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      addEventListener() {},
+      querySelector(sel) { return sel === '.tco-dm-view' ? dmViewEl56 : null; }
+    };
+    tco.DmView.resetReadingCache();
+    tco.DmView.module.renderReading(
+      { store: dmStore56, root: { querySelector: () => null }, videoMirror: { stop() {}, isActive() { return false; } }, render() {}, renderAll() {} },
+      dmPane56
+    );
+    const htmlSelf56 = dmItems56.get('msg:mid.$abc') || '';
+    const htmlOther56 = dmItems56.get('msg:mid.$def') || '';
+    const htmlOpt56 = dmItems56.get('msg:opt-1730000099999') || '';
+    const htmlArmed56 = dmItems56.get('msg:mid.$armed') || '';
+    const extractHead56 = (html) => (html.match(/<div class="tco-dm-msg-head">([\s\S]*?)<\/div>/)?.[1] || '').trim();
+    const selfHead56 = extractHead56(htmlSelf56);
+    const optHead56 = extractHead56(htmlOpt56);
+    assert(
+      htmlSelf56.includes('tco-dm-msg-row self') &&
+      htmlSelf56.indexOf('tco-dm-msg-actions') >= 0 &&
+      htmlSelf56.indexOf('tco-dm-msg-actions') < htmlSelf56.indexOf('class="tco-dm-msg ') &&
+      !selfHead56.includes('tco-dm-msg-actions') &&
+      !selfHead56.includes('dm-reply-arm') &&
+      !selfHead56.includes('dm-unsend-arm'),
+      `56a self message actions must sit left of bubble outside .tco-dm-msg-head, got ${htmlSelf56}`
+    );
+    assert(
+      htmlOther56.includes('tco-dm-msg-row other') &&
+      htmlOther56.indexOf('tco-dm-msg-actions') > htmlOther56.indexOf('class="tco-dm-msg '),
+      `56b other message actions must sit right of bubble, got ${htmlOther56}`
+    );
+    assert(
+      htmlOpt56.includes('tco-dm-msg-row self') &&
+      optHead56 === selfHead56 &&
+      !htmlOpt56.includes('tco-dm-msg-actions') &&
+      !htmlOpt56.includes('dm-reply-arm') &&
+      !htmlOpt56.includes('dm-unsend-arm'),
+      `56c opt-* bubble header must match confirmed self message without actions, got ${htmlOpt56}`
+    );
+    assert(
+      htmlArmed56.includes('tco-dm-msg-actions is-armed') &&
+      htmlArmed56.includes('dm-unsend-confirm'),
+      `56d armed unsend message must add is-armed class on .tco-dm-msg-actions, got ${htmlArmed56}`
+    );
+    const css56 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
+    const rowBlock56 = css56.match(/\.tco-dm-msg-row\s*\{[^}]*\}/)?.[0] || '';
+    assert(
+      Boolean(rowBlock56) &&
+      !rowBlock56.includes('position: relative') &&
+      css56.includes('.tco-dm-msg-row:hover .tco-dm-msg-actions') &&
+      css56.includes('.tco-dm-msg-row:focus-within .tco-dm-msg-actions') &&
+      css56.includes('.tco-dm-msg-actions.is-armed'),
+      '56e CSS .tco-dm-msg-row rules missing or contain forbidden position: relative'
+    );
+  } finally {
+    tco.Dom.patchKeyedChildren = origPatchDm56;
+    tco.DmView.resetReadingCache();
+  }
+
   return casesRun;
 }
 

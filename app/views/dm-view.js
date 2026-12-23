@@ -1134,7 +1134,7 @@
                 : `<button type="button" class="tco-unsend-btn" data-act="dm-unsend-arm" data-mid="${esc(m.id)}">${rd.unsend}</button>`)
             : '';
           const actionsHtml = (replyBtnHtml || unsendHtml)
-            ? `<span class="tco-dm-msg-actions">${replyBtnHtml}${unsendHtml}</span>`
+            ? `<span class="tco-dm-msg-actions${isArmed ? ' is-armed' : ''}">${replyBtnHtml}${unsendHtml}</span>`
             : '';
 
           const audioMedia = (m.media || []).filter((x) => x && x.type === 'audio' && x.url);
@@ -1176,22 +1176,23 @@
             reactionsHtml = `<div class="tco-dm-reactions">${pills}</div>`;
           }
 
+          const bubbleHtml = `
+            <div class="tco-dm-msg ${m.isSelf ? 'self' : 'other'}${isUnavailable ? ' is-unavailable' : ''}" data-mid="${esc(m.id)}">
+              <div class="tco-dm-msg-head">
+                <span class="tco-dm-sender">${esc(who)}</span>
+              </div>
+              ${replyRefHtml}
+              ${bodyHtml}
+              ${audioMarkup}
+              ${mediaMarkup}
+              ${shared}
+              ${reactionsHtml}
+            </div>
+          `;
+          const rowCls = `tco-dm-msg-row ${m.isSelf ? 'self' : 'other'}${isUnavailable ? ' is-unavailable' : ''}`;
           return {
             key: `msg:${m.id}`,
-            html: `
-              <div class="tco-dm-msg ${m.isSelf ? 'self' : 'other'}${isUnavailable ? ' is-unavailable' : ''}" data-mid="${esc(m.id)}">
-                <div class="tco-dm-msg-head">
-                  <span class="tco-dm-sender">${esc(who)}</span>
-                  ${actionsHtml}
-                </div>
-                ${replyRefHtml}
-                ${bodyHtml}
-                ${audioMarkup}
-                ${mediaMarkup}
-                ${shared}
-                ${reactionsHtml}
-              </div>
-            `
+            html: `<div class="${rowCls}">${m.isSelf ? `${actionsHtml}${bubbleHtml}` : `${bubbleHtml}${actionsHtml}`}</div>`
           };
         });
       };
