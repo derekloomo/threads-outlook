@@ -273,8 +273,12 @@
     for (const item of items) {
       if (!item || typeof item !== 'object') continue;
       if (Array.isArray(item.video_versions) && item.video_versions.length) {
-        const vidUrl = item.video_versions[0]?.url || '';
-        const poster = item.image_versions2?.candidates?.[0]?.url || '';
+        const firstVid = item.video_versions[0] || null;
+        const firstPoster = item.image_versions2?.candidates?.[0] || null;
+        const vidUrl = firstVid?.url || '';
+        const poster = firstPoster?.url || '';
+        const width = Number(item.original_width || firstVid?.width || firstPoster?.width || 0) || 0;
+        const height = Number(item.original_height || firstVid?.height || firstPoster?.height || 0) || 0;
         const key = vidUrl || poster;
         if (key && !seen.has(key)) {
           seen.add(key);
@@ -282,6 +286,8 @@
             type: 'video',
             url: vidUrl,
             poster,
+            width,
+            height,
             liveKey: '',
             isLiveStream: !vidUrl,
             alt: item.accessibility_caption || rawPost.accessibility_caption || ''
@@ -291,13 +297,18 @@
       }
       const candidates = item.image_versions2?.candidates;
       if (Array.isArray(candidates) && candidates.length) {
+        const firstCand = candidates[0] || null;
         const { url: imgUrl, thumbUrl } = pickImageUrls(candidates);
+        const width = Number(item.original_width || firstCand?.width || 0) || 0;
+        const height = Number(item.original_height || firstCand?.height || 0) || 0;
         if (imgUrl && !seen.has(imgUrl)) {
           seen.add(imgUrl);
           media.push({
             type: 'image',
             url: imgUrl,
             thumbUrl,
+            width,
+            height,
             alt: item.accessibility_caption || rawPost.accessibility_caption || ''
           });
         }

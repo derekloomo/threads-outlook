@@ -1273,6 +1273,7 @@ html.tco-dark.tco-ready::before {
   min-height: 0;
   overflow-y: auto;
   overflow-anchor: none;
+  scrollbar-gutter: stable;
   padding: 12px 20px 24px;
 }
 
@@ -1519,6 +1520,8 @@ html.tco-dark.tco-ready::before {
 
 .tco-media-box img {
   display: block;
+  width: auto;
+  height: auto;
   max-width: 100%;
   max-height: 350px;
   object-fit: cover;
@@ -1527,6 +1530,8 @@ html.tco-dark.tco-ready::before {
 
 .tco-media-box video {
   display: block;
+  width: auto;
+  height: auto;
   max-width: 100%;
   max-height: 360px;
   background: #000000;
@@ -1989,6 +1994,12 @@ html.tco-dark.tco-ready::before {
   margin-left: auto;
 }
 
+.tco-thread-bar .tco-btn,
+.tco-replies-more .tco-btn {
+  min-height: 28px;
+  box-sizing: border-box;
+}
+
 .tco-reply-sort-pill {
   border: 1px solid var(--tco-border);
   background: var(--tco-surface-subtle);
@@ -2114,6 +2125,7 @@ html.tco-dark.tco-ready::before {
   flex-direction: column;
   padding: 14px 20px 18px;
   overflow-anchor: none;
+  scrollbar-gutter: stable;
 }
 
 .tco-dm-top-sentinel {

@@ -6,6 +6,18 @@ This document defines the exact architecture, module contracts, invariants, and 
 
 ---
 
+## 0. Core Product Principle — Native Threads Parity First / 核心產品原則：跟貼原生 Threads（最高優先級）
+
+1. **Native Threads Parity First (`跟貼原生 Threads`)**: Every functional behavior — Relay/GraphQL payload parsing, mutations (Like, Repost, Save, Reply, Forward), pagination, feed ordering (`/saved`, `/liked`, replies), nested reply hierarchy, media/GIF/sticker rendering, and DM features — **MUST** follow real native Threads server APIs and observed production behavior as the authoritative source of truth.
+2. **Presentation-Only Disguise (`外觀層偽裝`)**: Mail-workspace styling (`classic-mail` / `modern-inbox`) applies strictly to the UI/presentation layer. Never guess undocumented endpoints, fake frontend-only mutations without server sync, or silently reorder/strip native Threads semantics without explicit user opt-in.
+3. **Payload-First Investigation (`封包優先排查`)**: Whenever Threads changes a response shape or behavior, inspect real captured payloads first, then update `app/extractors/relay-parser.js` / `app/extractors/feed-adapter.js` / `app/extractors/dm-adapter.js` together with offline regression fixtures in `tools/verify.mjs`.
+
+1. **跟貼原生 Threads 為最高原則**：所有功能行為——包括 Relay／GraphQL 封包解析、互動寫入（讚好／轉發／收藏／回覆／轉寄）、分頁游標、列表排序（`/saved`、`/liked`、回覆）、巢狀回覆層級、媒體／GIF／貼圖渲染與私訊（DM）——**必須**以真實原生 Threads 伺服器 API 與實測行為作為唯一權威依據。
+2. **僅於介面層套用郵件風格**：工作區主題（`classic-mail`／`modern-inbox`）只負責視覺呈現；嚴禁猜測未驗證端點、以純前端假狀態取代伺服器同步，或在使用者未主動選擇下擅自改寫原生排序與語意。
+3. **實測封包優先**：每當 Threads 調整回傳結構或行為時，先檢查實際攔截封包，再同步更新解析器／轉接器並補上 `tools/verify.mjs` 離線回歸測試。
+
+---
+
 ## 1. Module Map, Script Load Order & Data Pipeline / 模組對應表、載入順序與資料管線
 
 All extension code lives at the repository root (`manifest.json`, `app/`, `popup/`, `assets/`) with **zero bundler and zero external dependencies**. Content scripts attach to the shared `window.TCO` namespace via IIFE wrappers and load in a strict 21-file DAG order under `content_scripts[1].js`.

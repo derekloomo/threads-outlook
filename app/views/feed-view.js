@@ -298,7 +298,7 @@
         const itemRevealed = revealed || tempUnlocked;
         const blurCls = itemRevealed ? '' : `blurred${store.config.hoverPeek ? ' peek' : ''}`;
         const actionAttr = itemRevealed
-          ? (tempUnlocked ? ` data-act="unlock-media" data-mkey="${esc(mKey)}" title="${esc(rd.clickToHideImg)}"` : '')
+          ? (tempUnlocked ? ` data-act="unlock-media" data-mkey="${esc(mKey)}" title="${esc(rd.clickToHideImg)}"` : ` data-mkey="${esc(mKey)}"`)
           : ` data-act="unlock-media" data-mkey="${esc(mKey)}" title="${esc(rd.clickToViewImg)}"`;
         return `<span class="tco-inline-sticker${blurCls ? ` ${blurCls}` : ''}"${actionAttr}><img src="${esc(url)}" alt="${esc(seg.alt || 'Sticker')}" referrerpolicy="no-referrer" loading="lazy" decoding="async" /></span>`;
       }
@@ -359,21 +359,62 @@
     ctx.renderAll?.();
   }
 
-  function preserveReadingScroll(ctx, postId, fn) {
-    const prevScroller = ctx.root?.querySelector('.tco-reading-scroll, .tco-dm-scroll');
-    const savedTop = prevScroller ? prevScroller.scrollTop : 0;
-    const result = typeof fn === 'function' ? fn() : undefined;
-    const restore = () => {
-      if (postId && ctx.store?.selectedId !== postId) return;
-      const curScroller = ctx.root?.querySelector('.tco-reading-scroll, .tco-dm-scroll') || prevScroller;
-      if (curScroller && curScroller.isConnected) {
+  let readingScrollGuardDepth = 0;
+  let pendingReadingRestoreRaf = 0;
+
+  function bindReadingUserScrollTracker(scroller) {
+    if (!scroller || scroller.__tcoUserScrollBound || typeof scroller.addEventListener !== 'function') return;
+    scroller.__tcoUserScrollBound = true;
+    const markUserScroll = () => {
+      scroller.__tcoLastUserScrollAt = Date.now();
+    };
+    scroller.addEventListener('wheel', markUserScroll, { passive: true });
+    scroller.addEventListener('touchstart', markUserScroll, { passive: true });
+    scroller.addEventListener('pointerdown', markUserScroll, { passive: true });
+  }
+
+  function scheduleReadingScrollRestore(getScroller, savedTop, startUserScrollAt, isStillValid) {
+    if (pendingReadingRestoreRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(pendingReadingRestoreRaf);
+      pendingReadingRestoreRaf = 0;
+    }
+    if (savedTop <= 0 || typeof requestAnimationFrame !== 'function') return;
+    pendingReadingRestoreRaf = requestAnimationFrame(() => {
+      pendingReadingRestoreRaf = 0;
+      if (typeof isStillValid === 'function' && !isStillValid()) return;
+      const curScroller = getScroller();
+      if (!curScroller || !curScroller.isConnected) return;
+      if ((curScroller.__tcoLastUserScrollAt || 0) !== startUserScrollAt) return;
+      if (Math.abs((curScroller.scrollTop || 0) - savedTop) > 1) {
         curScroller.scrollTop = savedTop;
       }
-    };
-    restore();
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(restore);
+    });
+  }
+
+  function preserveReadingScroll(ctx, postId, fn) {
+    const prevScroller = ctx.root?.querySelector?.('.tco-reading-scroll, .tco-dm-scroll');
+    bindReadingUserScrollTracker(prevScroller);
+    const savedTop = prevScroller ? prevScroller.scrollTop : 0;
+    const startUserScrollAt = prevScroller?.__tcoLastUserScrollAt || 0;
+    let result;
+    readingScrollGuardDepth++;
+    try {
+      result = typeof fn === 'function' ? fn() : undefined;
+    } finally {
+      readingScrollGuardDepth = Math.max(0, readingScrollGuardDepth - 1);
     }
+    const getCurScroller = () => ctx.root?.querySelector?.('.tco-reading-scroll, .tco-dm-scroll') || prevScroller;
+    const isValid = () => !postId || ctx.store?.selectedId === postId;
+    if (isValid()) {
+      const curScroller = getCurScroller();
+      if (curScroller && curScroller.isConnected) {
+        bindReadingUserScrollTracker(curScroller);
+        if (Math.abs((curScroller.scrollTop || 0) - savedTop) > 1) {
+          curScroller.scrollTop = savedTop;
+        }
+      }
+    }
+    scheduleReadingScrollRestore(getCurScroller, savedTop, startUserScrollAt, isValid);
     return result;
   }
 
@@ -436,17 +477,32 @@
       const h = mkey ? heightMap.get(mkey) : 0;
       if (!h) return;
       box.style.minHeight = `${h}px`;
-      const img = box.querySelector('img');
-      if (!img || img.complete) {
-        box.style.minHeight = '';
-        return;
-      }
       const clear = () => {
         if (box.isConnected) box.style.minHeight = '';
       };
-      img.addEventListener('load', clear, { once: true });
-      img.addEventListener('error', clear, { once: true });
-      setTimeout(clear, 1200);
+      const img = box.querySelector('img');
+      if (img) {
+        if (img.complete) {
+          box.style.minHeight = '';
+          return;
+        }
+        img.addEventListener('load', clear, { once: true });
+        img.addEventListener('error', clear, { once: true });
+        setTimeout(clear, 1200);
+        return;
+      }
+      const video = box.querySelector('video');
+      if (video) {
+        if (Number(video.readyState || 0) >= 1 && Number(video.videoHeight || 0) > 0) {
+          box.style.minHeight = '';
+          return;
+        }
+        video.addEventListener?.('loadedmetadata', clear, { once: true });
+        video.addEventListener?.('error', clear, { once: true });
+        setTimeout(clear, 800);
+        return;
+      }
+      box.style.minHeight = '';
     });
   }
 
@@ -663,6 +719,10 @@
       const tempUnlocked = !revealed && Boolean(store.unlockedMediaKeys?.has(mKey));
       const itemRevealed = revealed || tempUnlocked;
       const blurCls = itemRevealed ? '' : `blurred ${store.config.hoverPeek ? 'peek' : ''}`;
+      const blurPart = blurCls ? ` ${blurCls}` : '';
+      const mw = Math.round(Number(m.width || 0));
+      const mh = Math.round(Number(m.height || 0));
+      const dimAttrs = (mw > 0 && mh > 0) ? ` width="${mw}" height="${mh}" style="aspect-ratio:${mw}/${mh}"` : '';
       const reblurBtn = tempUnlocked
         ? `<button type="button" class="tco-media-reblur-btn" data-act="unlock-media" data-mkey="${esc(mKey)}" title="${esc(rd.clickToHideImg)}">${esc(rd.clickToHideImg)}</button>`
         : '';
@@ -674,11 +734,10 @@
         const fallbackSrc = String(m.fallbackUrl || '');
         const activeSrc = itemRevealed ? fullSrc : thumbSrc;
         const kindCls = m.isSticker ? ' is-sticker' : (m.isGif ? ' is-gif' : '');
-        const blurPart = blurCls ? ` ${blurCls}` : '';
         const refAttr = (m.isGif || m.isSticker) ? ' referrerpolicy="no-referrer"' : '';
         return `
           <div class="tco-media-box${kindCls}${blurPart}" data-act="${itemRevealed ? 'lightbox' : 'unlock-media'}" data-id="${esc(itemId)}" data-key="${esc(revealKey)}" data-mkey="${esc(mKey)}" data-idx="${i}">
-            <img src="${esc(activeSrc)}" data-full-src="${esc(fullSrc)}" data-thumb-src="${esc(thumbSrc)}" data-fallback-src="${esc(fallbackSrc)}"${refAttr} alt="${esc(m.alt || '')}" loading="lazy" decoding="async" />
+            <img src="${esc(activeSrc)}" data-full-src="${esc(fullSrc)}" data-thumb-src="${esc(thumbSrc)}" data-fallback-src="${esc(fallbackSrc)}"${dimAttrs}${refAttr} alt="${esc(m.alt || '')}" loading="lazy" decoding="async" />
             ${itemRevealed ? reblurBtn : `<div class="tco-media-mask"><span>${esc(rd.clickToViewImg)}</span></div>`}
           </div>
         `;
@@ -686,16 +745,16 @@
       const v = vidIdx++;
       if (m.url && !m.isLiveStream) {
         return `
-          <div class="tco-media-box ${blurCls}" ${itemRevealed ? '' : `data-act="unlock-media" data-key="${esc(revealKey)}" data-mkey="${esc(mKey)}"`}>
-            <video src="${esc(m.url)}" ${m.poster ? `poster="${esc(m.poster)}"` : ''} controls muted playsinline preload="metadata"></video>
+          <div class="tco-media-box${blurPart}" ${itemRevealed ? '' : `data-act="unlock-media" `}data-key="${esc(revealKey)}" data-mkey="${esc(mKey)}" data-vnum="${v + 1}">
+            <video src="${esc(m.url)}" ${m.poster ? `poster="${esc(m.poster)}"` : ''}${dimAttrs} controls muted playsinline preload="metadata"></video>
             ${itemRevealed ? reblurBtn : `<div class="tco-media-mask"><span>${rd.vidBadge(v + 1)}</span></div>`}
           </div>
         `;
       }
       const vk = esc(m.liveKey || '');
       return `
-        <div class="tco-media-box tco-live-video ${blurCls}" data-vkey="${vk}" ${itemRevealed ? '' : `data-act="unlock-media" data-key="${esc(revealKey)}" data-mkey="${esc(mKey)}"`}>
-          <video class="tco-live-video-el" autoplay muted playsinline ${m.poster ? `poster="${esc(m.poster)}"` : ''} ${itemRevealed ? `data-act="vid-toggle" data-vkey="${vk}"` : ''}></video>
+        <div class="tco-media-box tco-live-video${blurPart}" data-vkey="${vk}" ${itemRevealed ? '' : `data-act="unlock-media" `}data-key="${esc(revealKey)}" data-mkey="${esc(mKey)}" data-vnum="${v + 1}">
+          <video class="tco-live-video-el" autoplay muted playsinline ${m.poster ? `poster="${esc(m.poster)}"` : ''}${dimAttrs} ${itemRevealed ? `data-act="vid-toggle" data-vkey="${vk}"` : ''}></video>
           ${itemRevealed ? `
             ${reblurBtn}
             <div class="tco-live-bar">
@@ -1618,6 +1677,261 @@
     ].join('§');
   }
 
+  function buildReadingMainContext(store, post, revealedOverride) {
+    const lang = store.lang();
+    const subject = TCO.deriveSubject(post, store.config);
+    const rawName = (store.config.displayName || '').trim();
+    const recipient = TCO.escapeHtml(rawName || (lang === 'zh-Hant' ? '目前使用者' : 'Current User'));
+    const revealed = typeof revealedOverride === 'boolean'
+      ? revealedOverride
+      : (!store.config.blurMedia || store.revealedIds.has(post.id));
+    const summaryOpen = store.summaryIds.has(post.id);
+    const flagged = store.flaggedIds.has(post.id);
+    const isSaved = Boolean(post.viewerState?.isSaved);
+    const replies = (store.selectedId && post.id === store.selectedId) ? store.getReplies(post.id) : [];
+    const ancestors = store.getAncestors?.(post.id) || [];
+    const repostedPost = post.content?.repostedPost || (post.repostedPostId ? store.getPost(post.repostedPostId) : null);
+    const hasOuterBody = Boolean(
+      String(post.content?.text || '').trim() ||
+      hasInlineStickers(post.content) ||
+      post.content?.media?.length ||
+      post.content?.linkCards?.length
+    );
+    const isPureRepost = Boolean(repostedPost && !hasOuterBody);
+    const displayPost = isPureRepost ? repostedPost : post;
+    const repliesOpen = store.repliesOpenIds.has(post.id);
+    const loadingRep = store.loadingReplyId === post.id;
+
+    const visualMedia = [];
+    const pushPost = (p) => {
+      if (!p) return;
+      for (const m of p.content?.media || []) visualMedia.push(m);
+    };
+    pushPost(displayPost);
+    if (!isPureRepost && repostedPost) pushPost(repostedPost);
+    pushPost(displayPost.content?.quotedPost);
+    for (const anc of ancestors) {
+      pushPost(anc);
+      pushPost(anc.content?.quotedPost);
+    }
+    const imgs = visualMedia.filter((m) => m.type === 'image');
+    const vids = visualMedia.filter((m) => m.type === 'video');
+    const hasLinkThumbs =
+      displayPost.content.linkCards.some((c) => c.thumb) ||
+      Boolean(!isPureRepost && repostedPost?.content?.linkCards?.some((c) => c.thumb)) ||
+      Boolean(displayPost.content.quotedPost?.content?.linkCards?.some((c) => c.thumb)) ||
+      ancestors.some((a) => a.content?.linkCards?.some((c) => c.thumb));
+    const hasInlineVisual =
+      hasInlineStickers(displayPost.content) ||
+      Boolean(!isPureRepost && hasInlineStickers(repostedPost?.content)) ||
+      hasInlineStickers(displayPost.content?.quotedPost?.content) ||
+      ancestors.some((a) => hasInlineStickers(a.content) || hasInlineStickers(a.content?.quotedPost?.content));
+    const replyHasVisual = replies.some((r) => r.hasMedia || hasInlineStickers(r.content) || r.content.linkCards.some((c) => c.thumb));
+    const showInfo = imgs.length > 0 || vids.length > 0 || hasInlineVisual || hasLinkThumbs || (repliesOpen && replyHasVisual);
+
+    const replySort = store.replySortOrder || 'default';
+    const showReplySort = Boolean(repliesOpen && replies.length > 1);
+    const activeListKey = resolveFeedRenderKey(store);
+    const visibleList = TCO.Nav?.getVisiblePosts?.(store, activeListKey) || [];
+    const curIdx = visibleList.findIndex((p) => p.id === post.id);
+    const mainFp = [
+      lang, post.id, subject, recipient, post.content.text, inlineSegmentsSig(post.content), post.content.topicTag, post.content.firstThread,
+      store.readingHistory?.length || 0,
+      curIdx, visibleList.length,
+      post.repostedPostId || '', post.repostedBy || '',
+      repostedPost?.id || '', repostedPost?.content?.text || '', inlineSegmentsSig(repostedPost?.content),
+      post.replyToAuthor || '', post.replyToPostId || '',
+      ancestors.map((a) => `${a.id}:${a.content?.text || ''}:${inlineSegmentsSig(a.content)}:${a.content?.media?.length || 0}`).join('|'),
+      post.content.media.length, post.content.linkCards.length,
+      post.content.quotedPost?.id || '', post.content.quotedPost?.content?.text || '', inlineSegmentsSig(post.content.quotedPost?.content),
+      post.metrics.likesLabel, post.metrics.repliesLabel, post.metrics.repostsLabel,
+      post.viewerState.isLiked, Boolean(post.viewerState?.isReposted), isSaved, revealed, store.config.hoverPeek,
+      summaryOpen, flagged, showInfo, Boolean(TCO.isBetaActive?.(store.config)),
+      repliesOpen, showReplySort, replySort,
+      Array.from(store.unlockedMediaKeys || []).join(',')
+    ].join('§');
+
+    return {
+      lang, subject, recipient, revealed, summaryOpen, flagged, isSaved,
+      replies, ancestors, repostedPost, isPureRepost, displayPost,
+      repliesOpen, loadingRep, imgs, vids, hasLinkThumbs, hasInlineVisual,
+      replyHasVisual, showInfo, replySort, showReplySort, visibleList, curIdx, mainFp
+    };
+  }
+
+  function buildRepliesFingerprint(store, post, replies, revealed, replySort) {
+    if (!replies.length) return '';
+    const lang = store.lang();
+    const rd = store.t().reading;
+    const pageInfo = store.getReplyPageInfo?.(post.id);
+    const hasCursorMore = Boolean(pageInfo?.hasNextPage && pageInfo?.endCursor);
+    const isLoadingMoreReplies = Boolean(pageInfo?.loadingMore);
+    const onNativeDetail = TCO.Extractor?.getPostDetailId?.() === post.id;
+    const fpParts = [
+      post.id,
+      lang,
+      replySort,
+      revealed ? '1' : '0',
+      store.config.hoverPeek ? '1' : '0',
+      rd.loadMoreReplies,
+      hasCursorMore ? '1' : '0',
+      isLoadingMoreReplies ? '1' : '0',
+      pageInfo?.endCursor || '',
+      onNativeDetail ? '1' : '0'
+    ];
+    const sortedReplies = sortRepliesGrouped(replies, replySort);
+    for (const r of sortedReplies) {
+      fpParts.push(computeReplyFp(r, revealed, store, lang, post));
+    }
+    return {
+      repliesFp: fpParts.join('\n'),
+      sortedReplies,
+      hasCursorMore,
+      isLoadingMoreReplies
+    };
+  }
+
+  function applyRevealStateInPlace(ctx, postId, revealed) {
+    const store = ctx?.store;
+    if (!store) return false;
+    const targetId = postId || store.selectedId;
+    const pane = ctx.readingPane || ctx.root?.querySelector?.('#tco-reading') || ctx.root?.querySelector?.('.tco-reading-pane');
+    const shell = pane?.querySelector?.('.tco-detail-shell');
+    if (!shell || (targetId && shell.dataset?.postId !== targetId)) return false;
+
+    const liveBox = shell.querySelector?.('.tco-live-video');
+    if (revealed && liveBox && !liveBox.querySelector?.('.tco-live-bar')) {
+      return false;
+    }
+
+    const rd = store.t().reading;
+    const hoverPeek = Boolean(store.config?.hoverPeek);
+
+    const mediaBoxes = Array.from(shell.querySelectorAll?.('.tco-media-box') || []);
+    for (const box of mediaBoxes) {
+      const mKey = box.dataset?.mkey || '';
+      const tempUnlocked = !revealed && Boolean(mKey && store.unlockedMediaKeys?.has(mKey));
+      const itemRevealed = revealed || tempUnlocked;
+      box.classList?.toggle?.('blurred', !itemRevealed);
+      box.classList?.toggle?.('peek', !itemRevealed && hoverPeek);
+
+      const img = box.querySelector?.('img');
+      const video = !img ? box.querySelector?.('video') : null;
+      if (img) {
+        const nextAct = itemRevealed ? 'lightbox' : 'unlock-media';
+        box.setAttribute?.('data-act', nextAct);
+        if (box.dataset) box.dataset.act = nextAct;
+        const fullSrc = img.dataset?.fullSrc || img.getAttribute?.('data-full-src') || '';
+        const thumbSrc = img.dataset?.thumbSrc || img.getAttribute?.('data-thumb-src') || fullSrc;
+        if (fullSrc && thumbSrc && fullSrc !== thumbSrc) {
+          const desiredSrc = itemRevealed ? fullSrc : thumbSrc;
+          const curSrc = img.getAttribute?.('src') || img.src || '';
+          if (curSrc !== desiredSrc) {
+            img.setAttribute?.('src', desiredSrc);
+            if (!img.setAttribute) img.src = desiredSrc;
+          }
+        }
+      } else if (video) {
+        if (itemRevealed) {
+          box.removeAttribute?.('data-act');
+          if (box.dataset) delete box.dataset.act;
+        } else {
+          box.setAttribute?.('data-act', 'unlock-media');
+          if (box.dataset) box.dataset.act = 'unlock-media';
+        }
+      }
+
+      const mask = box.querySelector?.('.tco-media-mask');
+      const reblur = box.querySelector?.('.tco-media-reblur-btn');
+      if (itemRevealed) {
+        mask?.remove?.();
+        if (tempUnlocked) {
+          if (!reblur && typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof box.appendChild === 'function') {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'tco-media-reblur-btn';
+            btn.setAttribute('data-act', 'unlock-media');
+            btn.setAttribute('data-mkey', mKey);
+            btn.title = rd.clickToHideImg;
+            btn.textContent = rd.clickToHideImg;
+            box.appendChild(btn);
+          }
+        } else {
+          reblur?.remove?.();
+        }
+      } else {
+        reblur?.remove?.();
+        if (!mask && typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof box.appendChild === 'function') {
+          const maskEl = document.createElement('div');
+          maskEl.className = 'tco-media-mask';
+          const span = document.createElement('span');
+          span.textContent = video ? rd.vidBadge(Number(box.dataset?.vnum || 1)) : rd.clickToViewImg;
+          maskEl.appendChild(span);
+          box.appendChild(maskEl);
+        }
+      }
+    }
+
+    const linkThumbs = Array.from(shell.querySelectorAll?.('.tco-link-thumb') || []);
+    for (const thumb of linkThumbs) {
+      thumb.classList?.toggle?.('blurred', !revealed);
+      thumb.classList?.toggle?.('peek', !revealed && hoverPeek);
+    }
+
+    const inlineStickers = Array.from(shell.querySelectorAll?.('.tco-inline-sticker') || []);
+    for (const st of inlineStickers) {
+      const mKey = st.dataset?.mkey || '';
+      const tempUnlocked = !revealed && Boolean(mKey && store.unlockedMediaKeys?.has(mKey));
+      const itemRevealed = revealed || tempUnlocked;
+      st.classList?.toggle?.('blurred', !itemRevealed);
+      st.classList?.toggle?.('peek', !itemRevealed && hoverPeek);
+      if (itemRevealed) {
+        if (tempUnlocked) {
+          st.setAttribute?.('data-act', 'unlock-media');
+          if (st.dataset) st.dataset.act = 'unlock-media';
+          st.setAttribute?.('title', rd.clickToHideImg);
+          if ('title' in st) st.title = rd.clickToHideImg;
+        } else {
+          st.removeAttribute?.('data-act');
+          if (st.dataset) delete st.dataset.act;
+          st.removeAttribute?.('title');
+          if ('title' in st) st.title = '';
+        }
+      } else {
+        st.setAttribute?.('data-act', 'unlock-media');
+        if (st.dataset) st.dataset.act = 'unlock-media';
+        st.setAttribute?.('title', rd.clickToViewImg);
+        if ('title' in st) st.title = rd.clickToViewImg;
+      }
+    }
+
+    const infoBar = shell.querySelector?.('.tco-info-bar');
+    if (infoBar) {
+      const summary = infoBar.dataset?.mediaSummary || infoBar.getAttribute?.('data-media-summary') || '';
+      const infoSpan = infoBar.querySelector?.('.tco-info-left span');
+      if (infoSpan && summary) {
+        infoSpan.textContent = revealed ? rd.shownMsg(summary) : rd.blockedMsg(summary);
+      }
+      const revealBtn = infoBar.querySelector?.('[data-act="reveal"]');
+      if (revealBtn) {
+        revealBtn.textContent = revealed ? rd.hideContent : rd.downloadPics;
+      }
+    }
+
+    const post = targetId ? store.getPost?.(targetId) : null;
+    if (post) {
+      const meta = buildReadingMainContext(store, post, revealed);
+      lastMainFp = meta.mainFp;
+      lastRenderedId = post.id;
+      if (meta.repliesOpen && meta.replies.length) {
+        const repInfo = buildRepliesFingerprint(store, post, meta.replies, meta.revealed, meta.replySort);
+        if (repInfo?.repliesFp) lastRepliesFp = repInfo.repliesFp;
+      }
+    }
+    lastRenderedReadingSig = computeReadingSnapSig(store);
+    return true;
+  }
+
   function renderPostReading(ctx, pane) {
     if (!pane) return;
     ensureMediaImageFallback(pane);
@@ -1649,65 +1963,16 @@
       `;
       return;
     }
-    const subject = TCO.deriveSubject(post, store.config);
     const ts = TCO.formatTimestamp(post.timestamp, lang, post.rawTime);
-    const rawName = (store.config.displayName || '').trim();
-    const recipient = esc(rawName || (lang === 'zh-Hant' ? '目前使用者' : 'Current User'));
-
-    const revealed = !store.config.blurMedia || store.revealedIds.has(post.id);
-    const summaryOpen = store.summaryIds.has(post.id);
-    const flagged = store.flaggedIds.has(post.id);
-    const isSaved = Boolean(post.viewerState?.isSaved);
-    const replies = (store.selectedId && post.id === store.selectedId) ? store.getReplies(post.id) : [];
-    const ancestors = store.getAncestors?.(post.id) || [];
-    const repostedPost = post.content?.repostedPost || (post.repostedPostId ? store.getPost(post.repostedPostId) : null);
-    const hasOuterBody = Boolean(
-      String(post.content?.text || '').trim() ||
-      hasInlineStickers(post.content) ||
-      post.content?.media?.length ||
-      post.content?.linkCards?.length
-    );
-    const isPureRepost = Boolean(repostedPost && !hasOuterBody);
-    const displayPost = isPureRepost ? repostedPost : post;
+    const {
+      subject, recipient, revealed, summaryOpen, flagged, isSaved,
+      replies, ancestors, repostedPost, isPureRepost, displayPost,
+      repliesOpen, loadingRep, imgs, vids, hasLinkThumbs, hasInlineVisual,
+      replyHasVisual, showInfo, replySort, showReplySort, visibleList, curIdx, mainFp
+    } = buildReadingMainContext(store, post);
     const displayTs = isPureRepost
       ? TCO.formatTimestamp(repostedPost.timestamp, lang, repostedPost.rawTime)
       : ts;
-    const repliesOpen = store.repliesOpenIds.has(post.id);
-    const loadingRep = store.loadingReplyId === post.id;
-
-    const collectVisualMedia = () => {
-      const list = [];
-      const pushPost = (p) => {
-        if (!p) return;
-        for (const m of p.content?.media || []) list.push(m);
-      };
-      pushPost(displayPost);
-      if (!isPureRepost && repostedPost) pushPost(repostedPost);
-      pushPost(displayPost.content?.quotedPost);
-      for (const anc of ancestors) {
-        pushPost(anc);
-        pushPost(anc.content?.quotedPost);
-      }
-      return list;
-    };
-    const visualMedia = collectVisualMedia();
-    const imgs = visualMedia.filter((m) => m.type === 'image');
-    const vids = visualMedia.filter((m) => m.type === 'video');
-    const hasLinkThumbs =
-      displayPost.content.linkCards.some((c) => c.thumb) ||
-      Boolean(!isPureRepost && repostedPost?.content?.linkCards?.some((c) => c.thumb)) ||
-      Boolean(displayPost.content.quotedPost?.content?.linkCards?.some((c) => c.thumb)) ||
-      ancestors.some((a) => a.content?.linkCards?.some((c) => c.thumb));
-    const hasInlineVisual =
-      hasInlineStickers(displayPost.content) ||
-      Boolean(!isPureRepost && hasInlineStickers(repostedPost?.content)) ||
-      hasInlineStickers(displayPost.content?.quotedPost?.content) ||
-      ancestors.some((a) => hasInlineStickers(a.content) || hasInlineStickers(a.content?.quotedPost?.content));
-    const replyHasVisual = replies.some((r) => r.hasMedia || hasInlineStickers(r.content) || r.content.linkCards.some((c) => c.thumb));
-    const showInfo = imgs.length > 0 || vids.length > 0 || hasInlineVisual || hasLinkThumbs || (repliesOpen && replyHasVisual);
-
-    const replySort = store.replySortOrder || 'default';
-    const showReplySort = Boolean(repliesOpen && replies.length > 1);
     const replySortLabel = replySort === 'newest'
       ? rd.replySortNewest
       : replySort === 'oldest'
@@ -1715,25 +1980,6 @@
         : replySort === 'likes'
           ? rd.replySortLikes
           : rd.replySortDefault;
-    const activeListKey = resolveFeedRenderKey(store);
-    const visibleList = TCO.Nav?.getVisiblePosts?.(store, activeListKey) || [];
-    const curIdx = visibleList.findIndex((p) => p.id === post.id);
-    const mainFp = [
-      lang, post.id, subject, recipient, post.content.text, inlineSegmentsSig(post.content), post.content.topicTag, post.content.firstThread,
-      store.readingHistory?.length || 0,
-      curIdx, visibleList.length,
-      post.repostedPostId || '', post.repostedBy || '',
-      repostedPost?.id || '', repostedPost?.content?.text || '', inlineSegmentsSig(repostedPost?.content),
-      post.replyToAuthor || '', post.replyToPostId || '',
-      ancestors.map((a) => `${a.id}:${a.content?.text || ''}:${inlineSegmentsSig(a.content)}:${a.content?.media?.length || 0}`).join('|'),
-      post.content.media.length, post.content.linkCards.length,
-      post.content.quotedPost?.id || '', post.content.quotedPost?.content?.text || '', inlineSegmentsSig(post.content.quotedPost?.content),
-      post.metrics.likesLabel, post.metrics.repliesLabel, post.metrics.repostsLabel,
-      post.viewerState.isLiked, Boolean(post.viewerState?.isReposted), isSaved, revealed, store.config.hoverPeek,
-      summaryOpen, flagged, showInfo, Boolean(TCO.isBetaActive?.(store.config)),
-      repliesOpen, showReplySort, replySort,
-      Array.from(store.unlockedMediaKeys || []).join(',')
-    ].join('§');
 
     pane.classList.remove('empty');
     lastReadingFp = `detail:${post.id}`;
@@ -1768,29 +2014,26 @@
     const modernBarEl = shell.querySelector('.tco-modern-read-toolbar');
     const subjectEl = shell.querySelector('.tco-subject-bar');
     const scroller = shell.querySelector('.tco-reading-scroll');
+    bindReadingUserScrollTracker(scroller);
+    const startUserScrollAt = scroller?.__tcoLastUserScrollAt || 0;
     const mainEl = shell.querySelector('.tco-detail-main');
     const repliesEl = shell.querySelector('.tco-replies-list');
     const targetTop = samePost ? prevScrollTop : 0;
     const restoreReadingScroll = () => {
-      if (!scroller) return;
-      scroller.scrollTop = targetTop;
-      const syncLater = () => {
-        const curShell = pane.querySelector('.tco-detail-shell');
-        const curScroller = curShell?.querySelector('.tco-reading-scroll');
-        if (
-          ctx.store?.selectedId === post.id &&
-          curScroller &&
-          curScroller.isConnected &&
-          curShell?.dataset?.postId === post.id
-        ) {
-          curScroller.scrollTop = targetTop;
-        }
-      };
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(syncLater);
-      } else {
-        setTimeout(syncLater, 0);
+      if (readingScrollGuardDepth > 0 || !scroller) return;
+      if (Math.abs((scroller.scrollTop || 0) - targetTop) > 1) {
+        scroller.scrollTop = targetTop;
       }
+      if (!samePost || targetTop <= 0) return;
+      scheduleReadingScrollRestore(
+        () => {
+          const curShell = pane.querySelector('.tco-detail-shell');
+          return curShell?.dataset?.postId === post.id ? curShell.querySelector('.tco-reading-scroll') : null;
+        },
+        targetTop,
+        startUserScrollAt,
+        () => ctx.store?.selectedId === post.id
+      );
     };
     const threadLabel = loadingRep
       ? rd.loadingReplies
@@ -1929,7 +2172,7 @@
           </div>
 
           ${showInfo ? `
-            <div class="tco-info-bar">
+            <div class="tco-info-bar" data-media-summary="${esc(parts.join(sep))}">
               <div class="tco-info-left">${TCO.Icons.get('info')}<span>${revealed ? rd.shownMsg(parts.join(sep)) : rd.blockedMsg(parts.join(sep))}</span></div>
               <div class="tco-info-btns">
                 <button type="button" class="tco-btn" data-act="reveal" data-key="${esc(post.id)}">${revealed ? rd.hideContent : rd.downloadPics}</button>
@@ -2012,26 +2255,10 @@
       }];
     } else {
       const nextKeys = new Set();
-      const pageInfo = store.getReplyPageInfo?.(post.id);
-      const hasCursorMore = Boolean(pageInfo?.hasNextPage && pageInfo?.endCursor);
-      const isLoadingMoreReplies = Boolean(pageInfo?.loadingMore);
-      const onNativeDetail = TCO.Extractor?.getPostDetailId?.() === post.id;
-      const fpParts = [
-        post.id,
-        lang,
-        replySort,
-        revealed ? '1' : '0',
-        store.config.hoverPeek ? '1' : '0',
-        rd.loadMoreReplies,
-        hasCursorMore ? '1' : '0',
-        isLoadingMoreReplies ? '1' : '0',
-        pageInfo?.endCursor || '',
-        onNativeDetail ? '1' : '0'
-      ];
-      const sortedReplies = sortRepliesGrouped(replies, replySort);
+      const repInfo = buildRepliesFingerprint(store, post, replies, revealed, replySort);
+      const { sortedReplies, hasCursorMore, isLoadingMoreReplies } = repInfo;
       items = sortedReplies.map((r) => {
         const rFp = computeReplyFp(r, revealed, store, lang, post);
-        fpParts.push(rFp);
         nextKeys.add(r.id);
         const cached = replyRenderCache.get(r.id);
         let html;
@@ -2053,7 +2280,7 @@
           html: `<div class="tco-replies-more"><button type="button" class="tco-btn" data-act="load-more-replies" data-action="load-more-replies" data-id="${esc(post.id)}" ${isLoadingMoreReplies ? 'disabled' : ''}>${esc(moreLabel)}</button></div>`
         });
       }
-      repliesFp = fpParts.join('\n');
+      repliesFp = repInfo.repliesFp;
     }
 
     if (lastRepliesFp !== repliesFp) {
@@ -2564,6 +2791,7 @@
         return true;
       }
       if (e.key === ' ') {
+        if (!store.config?.blurMedia) return false;
         const post = store.getSelectedPost();
         if (!post) return false;
         const replies = (store.selectedId && post.id === store.selectedId) ? store.getReplies(post.id) : [];
@@ -2582,9 +2810,12 @@
           e.preventDefault();
           if (store.revealedIds.has(post.id)) store.revealedIds.delete(post.id);
           else store.revealedIds.add(post.id);
-          preserveReadingScroll(ctx, post.id, () => {
-            renderParts(ctx, ['reading']);
-          });
+          const nextRevealed = store.revealedIds.has(post.id);
+          if (!applyRevealStateInPlace(ctx, post.id, nextRevealed)) {
+            preserveReadingScroll(ctx, post.id, () => {
+              renderParts(ctx, ['reading']);
+            });
+          }
           return true;
         }
       }
@@ -2881,16 +3112,13 @@
           store.unlockedMediaKeys.add(mkey);
           unlocked = true;
         }
-        const box = el.closest?.('.tco-media-box') || el;
-        box.querySelectorAll?.('img[data-full-src]')?.forEach((img) => {
-          const nextSrc = unlocked ? img.dataset.fullSrc : (img.dataset.thumbSrc || img.dataset.fullSrc);
-          if (nextSrc && img.getAttribute('src') !== nextSrc) {
-            img.setAttribute('src', nextSrc);
-          }
-        });
-        preserveReadingScroll(ctx, store.selectedId, () => {
-          renderParts(ctx, ['reading']);
-        });
+        const targetPostId = store.selectedId;
+        const effectiveRevealed = !store.config?.blurMedia || Boolean(targetPostId && store.revealedIds.has(targetPostId));
+        if (!applyRevealStateInPlace(ctx, targetPostId, effectiveRevealed)) {
+          preserveReadingScroll(ctx, targetPostId, () => {
+            renderParts(ctx, ['reading']);
+          });
+        }
         ctx.toast?.(unlocked ? store.t().status.mediaUnlocked : store.t().status.mediaReblurred);
       },
 
@@ -3019,9 +3247,13 @@
           store.revealedIds.add(key);
           isRevealed = true;
         }
-        preserveReadingScroll(ctx, store.selectedId || key, () => {
-          renderParts(ctx, ['reading']);
-        });
+        const targetPostId = store.selectedId || key;
+        const effectiveRevealed = !store.config?.blurMedia || store.revealedIds.has(targetPostId);
+        if (!applyRevealStateInPlace(ctx, targetPostId, effectiveRevealed)) {
+          preserveReadingScroll(ctx, targetPostId, () => {
+            renderParts(ctx, ['reading']);
+          });
+        }
         const btn = el?.isConnected ? el : ctx.root?.querySelector('[data-act="reveal"]');
         TCO.Dom?.flashButtonState?.(
           btn,
@@ -3390,8 +3622,6 @@
         if (!postId) return;
         const tr = store.t();
         const rd = tr.reading;
-        const scroller = ctx.root?.querySelector('.tco-reading-scroll');
-        const savedTop = scroller ? scroller.scrollTop : 0;
         const pageInfo = store.getReplyPageInfo?.(postId);
         TCO.Dom?.flashButtonState?.(el, rd.loadingMoreReplies, {
           sticky: true,
@@ -3428,14 +3658,6 @@
             preserveReadingScroll(ctx, postId, () => {
               renderParts(ctx, ['reading']);
             });
-            if (scroller && scroller.isConnected && store.selectedId === postId) {
-              scroller.scrollTop = savedTop;
-              requestAnimationFrame(() => {
-                if (scroller.isConnected && store.selectedId === postId) {
-                  scroller.scrollTop = savedTop;
-                }
-              });
-            }
           });
       },
 
@@ -3630,6 +3852,7 @@
     renderListHeader,
     renderPostList,
     renderPostReading,
+    applyRevealStateInPlace,
     selectPost,
     stepSelection,
     cancelReadTimer,

@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Working with Threads",
   "short_name": "work threads",
-  "version": "1.8.2.4",
-  "version_name": "1.8.2-dev.4 (1223-1500)",
+  "version": "1.8.2.5",
+  "version_name": "1.8.2-dev.5 (1223-1528)",
   "description": "Transforms Threads into a classic desktop mail reading workspace with media blur privacy, keyboard navigation, and bilingual UI.",
   "icons": {
     "16": "assets/icon-16.png",

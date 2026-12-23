@@ -6421,6 +6421,312 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     '51d/e reply-sort pill visibility, I18N keys, or CSS check failed'
   );
 
+  // 52. Spacebar blur passthrough, in-place reveal DOM preservation, media dimensions & scrollbar-gutter
+  casesRun++;
+  const mkClassList52 = (initial = []) => {
+    const set = new Set(initial.filter(Boolean));
+    return {
+      contains(c) { return set.has(c); },
+      add(c) { if (c) set.add(c); },
+      remove(c) { set.delete(c); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (set.has(c)) { set.delete(c); return false; }
+          set.add(c); return true;
+        }
+        if (force) { set.add(c); return true; }
+        set.delete(c); return false;
+      },
+      toArray() { return Array.from(set); }
+    };
+  };
+  const mkEl52 = (tag, opts = {}) => {
+    const attrs = new Map(Object.entries(opts.attrs || {}));
+    const dataset = Object.assign({}, opts.dataset || {});
+    for (const [k, v] of attrs.entries()) {
+      if (k.startsWith('data-')) {
+        const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        if (!(camel in dataset)) dataset[camel] = String(v);
+      }
+    }
+    const el = {
+      tagName: String(tag || 'DIV').toUpperCase(),
+      classList: mkClassList52(opts.classes || []),
+      dataset,
+      style: {},
+      children: [],
+      parentNode: null,
+      isConnected: true,
+      textContent: opts.textContent || '',
+      title: opts.title || '',
+      get src() { return attrs.get('src') || ''; },
+      set src(v) { attrs.set('src', String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      setAttribute(k, v) {
+        const sv = String(v);
+        attrs.set(k, sv);
+        if (k.startsWith('data-')) {
+          const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+          dataset[camel] = sv;
+        }
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+        if (k.startsWith('data-')) {
+          const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+          delete dataset[camel];
+        }
+      },
+      appendChild(child) {
+        if (!child) return child;
+        child.parentNode = el;
+        el.children.push(child);
+        return child;
+      },
+      remove() {
+        if (!el.parentNode) return;
+        const idx = el.parentNode.children.indexOf(el);
+        if (idx >= 0) el.parentNode.children.splice(idx, 1);
+        el.parentNode = null;
+      },
+      matches(sel) {
+        if (!sel) return false;
+        if (sel === 'img') return el.tagName === 'IMG';
+        if (sel === 'video') return el.tagName === 'VIDEO';
+        if (sel === '.tco-info-left span') return el.tagName === 'SPAN' && Boolean(el.parentNode?.classList?.contains('tco-info-left'));
+        if (sel === '.tco-live-video .tco-live-bar') return el.classList.contains('tco-live-bar');
+        const attrMatch = sel.match(/^\[([a-z0-9-]+)="([^"]+)"\]$/i);
+        if (attrMatch) return el.getAttribute(attrMatch[1]) === attrMatch[2];
+        if (sel.startsWith('#')) return el.id === sel.slice(1);
+        if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
+        return false;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (node) => {
+          for (const ch of node.children || []) {
+            if (ch.matches?.(sel)) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(el);
+        return out;
+      },
+      querySelector(sel) {
+        return el.querySelectorAll(sel)[0] || null;
+      }
+    };
+    for (const ch of opts.children || []) el.appendChild(ch);
+    return el;
+  };
+
+  // 52a: blurMedia: false -> Spacebar must NOT intercept or call preventDefault
+  const store52a = new tco.Store({ ...tco.DEFAULT_CONFIG, blurMedia: false, uiLang: 'en' });
+  const post52 = tco.Schema.createPostRecord({
+    id: 'P52',
+    pk: '520001',
+    username: 'user52',
+    text: 'Check media',
+    hasMedia: true,
+    media: [
+      { type: 'image', url: 'https://cdn.example.com/52-full.jpg', thumbUrl: 'https://cdn.example.com/52-thumb.jpg', width: 800, height: 600 },
+      { type: 'video', url: 'https://cdn.example.com/52.mp4', width: 720, height: 1280 }
+    ],
+    linkCards: [{ url: 'https://example.com/a', title: 'A', thumb: 'https://cdn.example.com/52-link.jpg' }],
+    inlineSegments: [
+      { type: 'text', text: 'hi ' },
+      { type: 'sticker', url: 'https://media1.giphy.com/media/s52/200.gif', alt: 'Sticker' }
+    ]
+  });
+  store52a.upsertEntities({ posts: [post52] });
+  store52a.selectedId = post52.id;
+  store52a.hasUserSelectedPost = true;
+  let prevented52a = false;
+  let renderCount52a = 0;
+  const handled52a = tco.FeedView.module.onKeydown(
+    { key: ' ', preventDefault() { prevented52a = true; } },
+    { store: store52a, root: { querySelector: () => null }, render() { renderCount52a++; } }
+  );
+  assert(
+    handled52a === false && !prevented52a && store52a.revealedIds.size === 0 && renderCount52a === 0,
+    `52a Spacebar must pass through when blurMedia is false (handled=${handled52a}, prevented=${prevented52a}, renders=${renderCount52a})`
+  );
+
+  // 52b: blurMedia: true -> Spacebar & reveal toggle in place without replacing .tco-msg-card or <video>
+  const store52b = new tco.Store({ ...tco.DEFAULT_CONFIG, blurMedia: true, hoverPeek: true, uiLang: 'en' });
+  store52b.upsertEntities({ posts: [post52] });
+  store52b.selectedId = post52.id;
+  store52b.hasUserSelectedPost = true;
+  const imgNode52 = mkEl52('img', {
+    attrs: {
+      src: 'https://cdn.example.com/52-thumb.jpg',
+      'data-full-src': 'https://cdn.example.com/52-full.jpg',
+      'data-thumb-src': 'https://cdn.example.com/52-thumb.jpg'
+    }
+  });
+  const imgMask52 = mkEl52('div', { classes: ['tco-media-mask'] });
+  const imgBox52 = mkEl52('div', {
+    classes: ['tco-media-box', 'blurred', 'peek'],
+    attrs: { 'data-act': 'unlock-media', 'data-key': 'P52', 'data-mkey': 'P52:0' },
+    children: [imgNode52, imgMask52]
+  });
+  const vidNode52 = mkEl52('video', { attrs: { src: 'https://cdn.example.com/52.mp4' } });
+  const vidMask52 = mkEl52('div', { classes: ['tco-media-mask'] });
+  const vidBox52 = mkEl52('div', {
+    classes: ['tco-media-box', 'blurred', 'peek'],
+    attrs: { 'data-act': 'unlock-media', 'data-key': 'P52', 'data-mkey': 'P52:1', 'data-vnum': '1' },
+    children: [vidNode52, vidMask52]
+  });
+  const linkThumb52 = mkEl52('div', { classes: ['tco-link-thumb', 'blurred', 'peek'] });
+  const sticker52 = mkEl52('span', {
+    classes: ['tco-inline-sticker', 'blurred', 'peek'],
+    attrs: { 'data-act': 'unlock-media', 'data-mkey': 'P52:is:1' }
+  });
+  const infoText52 = mkEl52('span', { textContent: 'blocked' });
+  const infoLeft52 = mkEl52('div', { classes: ['tco-info-left'], children: [infoText52] });
+  const revealBtn52 = mkEl52('button', {
+    classes: ['tco-btn'],
+    attrs: { 'data-act': 'reveal', 'data-key': 'P52' },
+    textContent: store52b.t().reading.downloadPics
+  });
+  const infoBar52 = mkEl52('div', {
+    classes: ['tco-info-bar'],
+    attrs: { 'data-media-summary': '1 image(s), 1 video(s)' },
+    children: [infoLeft52, revealBtn52]
+  });
+  const msgCard52 = mkEl52('div', {
+    classes: ['tco-msg-card'],
+    children: [infoBar52, imgBox52, vidBox52, linkThumb52, sticker52]
+  });
+  const detailShell52 = mkEl52('div', {
+    classes: ['tco-detail-shell'],
+    attrs: { 'data-post-id': 'P52' },
+    children: [msgCard52]
+  });
+  const scroller52 = mkEl52('div', {
+    classes: ['tco-reading-scroll'],
+    children: [detailShell52]
+  });
+  scroller52.scrollTop = 240;
+  const readingPane52 = mkEl52('div', {
+    classes: ['tco-reading-pane'],
+    children: [scroller52]
+  });
+  readingPane52.id = 'tco-reading';
+  const root52 = mkEl52('div', { children: [readingPane52] });
+  let renderCount52b = 0;
+  let prevented52b = false;
+  const ctx52b = {
+    store: store52b,
+    root: root52,
+    readingPane: readingPane52,
+    render() { renderCount52b++; }
+  };
+  const handled52b = tco.FeedView.module.onKeydown(
+    { key: ' ', preventDefault() { prevented52b = true; } },
+    ctx52b
+  );
+  assert(
+    handled52b === true &&
+    prevented52b === true &&
+    renderCount52b === 0 &&
+    detailShell52.querySelector('.tco-msg-card') === msgCard52 &&
+    detailShell52.querySelector('video') === vidNode52 &&
+    !imgBox52.classList.contains('blurred') &&
+    !vidBox52.classList.contains('blurred') &&
+    imgBox52.getAttribute('data-act') === 'lightbox' &&
+    vidBox52.getAttribute('data-act') === null &&
+    imgNode52.src === 'https://cdn.example.com/52-full.jpg' &&
+    !linkThumb52.classList.contains('blurred') &&
+    !sticker52.classList.contains('blurred') &&
+    revealBtn52.textContent === store52b.t().reading.hideContent &&
+    scroller52.scrollTop === 240,
+    `52b Spacebar reveal must toggle in place without replacing msg-card/video or re-rendering (renders=${renderCount52b}, act=${imgBox52.getAttribute('data-act')}, src=${imgNode52.src}, top=${scroller52.scrollTop})`
+  );
+  tco.FeedView.module.actions.reveal(ctx52b, revealBtn52, null);
+  assert(
+    renderCount52b === 0 &&
+    detailShell52.querySelector('video') === vidNode52 &&
+    imgBox52.classList.contains('blurred') &&
+    vidBox52.classList.contains('blurred') &&
+    imgBox52.getAttribute('data-act') === 'unlock-media' &&
+    vidBox52.getAttribute('data-act') === 'unlock-media' &&
+    imgNode52.src === 'https://cdn.example.com/52-thumb.jpg' &&
+    linkThumb52.classList.contains('blurred') &&
+    sticker52.classList.contains('blurred') &&
+    infoText52.textContent === store52b.t().reading.blockedMsg('1 image(s), 1 video(s)') &&
+    (revealBtn52.textContent === store52b.t().reading.downloadPics || revealBtn52.textContent === store52b.t().feedback.reblurred) &&
+    scroller52.scrollTop === 240,
+    '52b reveal action must re-blur in place without rebuilding DOM or moving scrollTop'
+  );
+
+  // 52c: relay-parser preserves image/video width & height and renderMediaHtml emits aspect-ratio attrs
+  const mediaBatch52 = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      feedData: {
+        edges: [{
+          node: {
+            thread_items: [{
+              post: {
+                id: '520002_1',
+                pk: '520002',
+                code: 'DIM52',
+                taken_at: 1730000200,
+                user: { pk: '9952', username: 'dimuser' },
+                caption: { text: 'dims test' },
+                carousel_media: [
+                  {
+                    original_width: 1080,
+                    original_height: 1350,
+                    image_versions2: {
+                      candidates: [{ url: 'https://cdn.example.com/dim-img.jpg', width: 1080, height: 1350 }]
+                    }
+                  },
+                  {
+                    video_versions: [{ url: 'https://cdn.example.com/dim-vid.mp4', width: 720, height: 1280 }],
+                    image_versions2: {
+                      candidates: [{ url: 'https://cdn.example.com/dim-poster.jpg', width: 720, height: 1280 }]
+                    }
+                  }
+                ]
+              }
+            }]
+          }
+        }]
+      }
+    }
+  }, { friendlyName: 'HomeTimelineQuery' });
+  const parsed52 = mediaBatch52.entities.posts.DIM52 || Object.values(mediaBatch52.entities.posts || {})[0];
+  assert(
+    parsed52 &&
+    parsed52.content.media[0]?.width === 1080 &&
+    parsed52.content.media[0]?.height === 1350 &&
+    parsed52.content.media[1]?.width === 720 &&
+    parsed52.content.media[1]?.height === 1280,
+    `52c relay-parser must preserve width/height on image and video items, got ${JSON.stringify(parsed52?.content?.media)}`
+  );
+  const mediaHtml52 = tco.FeedView.renderMediaHtml(parsed52.content.media, parsed52.id, false, parsed52.id, store52b);
+  assert(
+    mediaHtml52.includes('width="1080" height="1350"') &&
+    mediaHtml52.includes('aspect-ratio:1080/1350') &&
+    mediaHtml52.includes('width="720" height="1280"') &&
+    mediaHtml52.includes('aspect-ratio:720/1280') &&
+    !mediaHtml52.includes('tco-media-box  '),
+    `52c renderMediaHtml must emit dimension & aspect-ratio attributes without double spaces, got ${mediaHtml52}`
+  );
+
+  // 52d: CSS scrollbar-gutter: stable & AGENTS.md Native Threads Parity principle
+  const css52 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
+  const readingScrollBlock52 = css52.match(/\.tco-reading-scroll\s*\{[^}]*\}/)?.[0] || '';
+  const dmScrollBlock52 = css52.match(/\.tco-dm-scroll\s*\{[^}]*\}/)?.[0] || '';
+  const agents52 = fs.readFileSync(path.join(ROOT_DIR, 'AGENTS.md'), 'utf8');
+  assert(
+    readingScrollBlock52.includes('scrollbar-gutter: stable') &&
+    dmScrollBlock52.includes('scrollbar-gutter: stable') &&
+    agents52.includes('Native Threads Parity'),
+    '52d CSS scrollbar-gutter: stable or AGENTS.md Native Threads Parity principle missing'
+  );
+
   return casesRun;
 }
 
