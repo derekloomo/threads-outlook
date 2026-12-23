@@ -1980,9 +1980,26 @@ html.tco-dark.tco-ready::before {
   padding-top: 12px;
   border-top: 1px solid var(--tco-border-subtle);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
+}
+
+.tco-thread-bar .tco-thread-link {
+  margin-left: auto;
+}
+
+.tco-reply-sort-pill {
+  border: 1px solid var(--tco-border);
+  background: var(--tco-surface-subtle);
+  color: var(--tco-ink-secondary);
+  white-space: nowrap;
+}
+
+.tco-reply-sort-pill:hover {
+  background: var(--tco-hover);
+  border-color: var(--tco-border-strong);
+  color: var(--tco-ink);
 }
 
 .tco-replies {

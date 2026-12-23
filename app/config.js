@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.2.3';
-  TCO.VERSION_DISPLAY = '1.8.2-dev.3 (1223-1456)';
+  TCO.VERSION = '1.8.2.4';
+  TCO.VERSION_DISPLAY = '1.8.2-dev.4 (1223-1500)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -441,7 +441,12 @@
         shareMenuForward: 'Forward via DM',
         shareMenuCopyLink: 'Copy link',
         clickToViewImg: 'Click to view image (auto-hides when switching posts)',
-        clickToHideImg: 'Re-blur'
+        clickToHideImg: 'Re-blur',
+        replySortBtn: 'Sort replies',
+        replySortDefault: 'Top (Default)',
+        replySortNewest: 'Newest',
+        replySortOldest: 'Oldest',
+        replySortLikes: 'Most liked'
       },
       forward: {
         title: 'Forward Post',
@@ -785,7 +790,12 @@
         shareMenuForward: '轉寄至私訊',
         shareMenuCopyLink: '複製貼文連結',
         clickToViewImg: '按一下檢視圖片（切換貼文時自動重新模糊）',
-        clickToHideImg: '重新模糊'
+        clickToHideImg: '重新模糊',
+        replySortBtn: '留言排序',
+        replySortDefault: '預設（熱門）',
+        replySortNewest: '最新優先',
+        replySortOldest: '最舊優先',
+        replySortLikes: '最多讚好'
       },
       forward: {
         title: '轉寄貼文',

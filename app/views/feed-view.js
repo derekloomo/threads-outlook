@@ -342,6 +342,7 @@
       post.viewerState?.isSaved ? '1' : '0',
       store.loadingReplyId || '',
       store.repliesOpenIds.has(post.id) ? '1' : '0',
+      store.replySortOrder || 'default',
       pageInfo?.hasNextPage ? '1' : '0',
       pageInfo?.endCursor || '',
       pageInfo?.loadingMore ? '1' : '0',
@@ -851,6 +852,97 @@
         </div>
       </div>
     `;
+  }
+
+  function parseReplyLikes(reply) {
+    const rawNum = reply?.metrics?.likes;
+    const rawLabel = typeof reply?.metrics?.likesLabel === 'string' ? reply.metrics.likesLabel.trim() : '';
+    const numVal = (rawNum !== null && rawNum !== undefined && rawNum !== '') ? Number(rawNum) : NaN;
+    if (Number.isFinite(numVal) && numVal > 0) return numVal;
+    if (rawLabel) {
+      const parsed = typeof TCO.parseCompactCount === 'function'
+        ? TCO.parseCompactCount(rawLabel)
+        : (() => {
+            const clean = rawLabel.replace(/,/g, '').trim();
+            const m = clean.match(/^(\d+(?:\.\d+)?)\s*([kKmM])?$/);
+            if (!m) return 0;
+            const n = parseFloat(m[1]);
+            const mult = m[2] ? (m[2].toLowerCase() === 'm' ? 1000000 : 1000) : 1;
+            return Math.round(n * mult);
+          })();
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    return Number.isFinite(numVal) ? Math.max(0, numVal) : 0;
+  }
+
+  function sortRepliesGrouped(replies, sortOrder) {
+    if (!Array.isArray(replies) || replies.length <= 1 || !sortOrder || sortOrder === 'default') {
+      return Array.isArray(replies) ? replies.slice() : [];
+    }
+    const selfThreadReplies = [];
+    const regularReplies = [];
+    for (const r of replies) {
+      if (!r) continue;
+      if (Boolean(r.isSelfThread ?? r.thread?.isSelfThread)) {
+        selfThreadReplies.push(r);
+      } else {
+        regularReplies.push(r);
+      }
+    }
+    if (regularReplies.length <= 1) {
+      return [...selfThreadReplies, ...regularReplies];
+    }
+
+    const byId = new Map();
+    for (const r of regularReplies) {
+      if (r.id) byId.set(String(r.id), r);
+    }
+    const resolveGroupKey = (r) => {
+      const explicitGroup = String(r.replyGroupId ?? r.thread?.replyGroupId ?? '').trim();
+      if (explicitGroup) return explicitGroup;
+      let cur = r;
+      const visited = new Set();
+      while (cur && cur.id && !visited.has(String(cur.id))) {
+        visited.add(String(cur.id));
+        const pid = String(cur.parentReplyId ?? cur.thread?.parentReplyId ?? '').trim();
+        if (!pid || !byId.has(pid)) break;
+        cur = byId.get(pid);
+      }
+      return String(cur?.id || r.id || '');
+    };
+
+    const groupMap = new Map();
+    const groups = [];
+    regularReplies.forEach((r, idx) => {
+      const key = resolveGroupKey(r);
+      let grp = groupMap.get(key);
+      if (!grp) {
+        grp = { key, origIdx: idx, root: r, items: [] };
+        groupMap.set(key, grp);
+        groups.push(grp);
+      }
+      grp.items.push(r);
+    });
+
+    const rootTs = (g) => {
+      const t = Number(g?.root?.timestamp ?? g?.root?.ts ?? 0);
+      return Number.isFinite(t) ? t : 0;
+    };
+
+    groups.sort((a, b) => {
+      if (sortOrder === 'newest') {
+        return (rootTs(b) - rootTs(a)) || (a.origIdx - b.origIdx);
+      }
+      if (sortOrder === 'oldest') {
+        return (rootTs(a) - rootTs(b)) || (a.origIdx - b.origIdx);
+      }
+      if (sortOrder === 'likes') {
+        return (parseReplyLikes(b.root) - parseReplyLikes(a.root)) || (rootTs(b) - rootTs(a)) || (a.origIdx - b.origIdx);
+      }
+      return a.origIdx - b.origIdx;
+    });
+
+    return [...selfThreadReplies, ...groups.flatMap((g) => g.items)];
   }
 
   function renderRepliesHtml(replies, loading, revealed, rootId, store, rootPost = null) {
@@ -1614,6 +1706,15 @@
     const replyHasVisual = replies.some((r) => r.hasMedia || hasInlineStickers(r.content) || r.content.linkCards.some((c) => c.thumb));
     const showInfo = imgs.length > 0 || vids.length > 0 || hasInlineVisual || hasLinkThumbs || (repliesOpen && replyHasVisual);
 
+    const replySort = store.replySortOrder || 'default';
+    const showReplySort = Boolean(repliesOpen && replies.length > 1);
+    const replySortLabel = replySort === 'newest'
+      ? rd.replySortNewest
+      : replySort === 'oldest'
+        ? rd.replySortOldest
+        : replySort === 'likes'
+          ? rd.replySortLikes
+          : rd.replySortDefault;
     const activeListKey = resolveFeedRenderKey(store);
     const visibleList = TCO.Nav?.getVisiblePosts?.(store, activeListKey) || [];
     const curIdx = visibleList.findIndex((p) => p.id === post.id);
@@ -1630,6 +1731,7 @@
       post.metrics.likesLabel, post.metrics.repliesLabel, post.metrics.repostsLabel,
       post.viewerState.isLiked, Boolean(post.viewerState?.isReposted), isSaved, revealed, store.config.hoverPeek,
       summaryOpen, flagged, showInfo, Boolean(TCO.isBetaActive?.(store.config)),
+      repliesOpen, showReplySort, replySort,
       Array.from(store.unlockedMediaKeys || []).join(',')
     ].join('§');
 
@@ -1850,6 +1952,11 @@
                   <span>${rd.replyAction}</span>
                 </button>
               ` : ''}
+              ${showReplySort ? `
+                <button type="button" class="tco-sort-pill tco-reply-sort-pill" data-act="reply-sort" data-dd="1" title="${esc(rd.replySortBtn)}">
+                  <span>${esc(replySortLabel)}</span>${TCO.Icons.get('chevDown')}
+                </button>
+              ` : ''}
               <a class="tco-thread-link" href="${esc(displayPost.url || post.url)}" target="_blank" rel="noopener noreferrer">${rd.openOriginal}</a>
             </div>
           </div>
@@ -1912,6 +2019,7 @@
       const fpParts = [
         post.id,
         lang,
+        replySort,
         revealed ? '1' : '0',
         store.config.hoverPeek ? '1' : '0',
         rd.loadMoreReplies,
@@ -1920,7 +2028,8 @@
         pageInfo?.endCursor || '',
         onNativeDetail ? '1' : '0'
       ];
-      items = replies.map((r) => {
+      const sortedReplies = sortRepliesGrouped(replies, replySort);
+      items = sortedReplies.map((r) => {
         const rFp = computeReplyFp(r, revealed, store, lang, post);
         fpParts.push(rFp);
         nextKeys.add(r.id);
@@ -2588,6 +2697,24 @@
             label: `${store.sortOrder === 'replies' ? '✓ ' : ''}${tr.menus.sReplies}`,
             run: () => { store.sortOrder = 'replies'; renderParts(ctx, ['list']); }
           }
+        ]);
+      },
+
+      'reply-sort'(ctx, el) {
+        const store = ctx.store;
+        const rd = store.t().reading;
+        const cur = store.replySortOrder || 'default';
+        const setSort = (next) => {
+          store.replySortOrder = next;
+          preserveReadingScroll(ctx, store.selectedId, () => {
+            renderParts(ctx, ['reading']);
+          });
+        };
+        ctx.openMenu?.(el, [
+          { label: `${cur === 'default' ? '✓ ' : ''}${rd.replySortDefault}`, run: () => setSort('default') },
+          { label: `${cur === 'newest' ? '✓ ' : ''}${rd.replySortNewest}`, run: () => setSort('newest') },
+          { label: `${cur === 'oldest' ? '✓ ' : ''}${rd.replySortOldest}`, run: () => setSort('oldest') },
+          { label: `${cur === 'likes' ? '✓ ' : ''}${rd.replySortLikes}`, run: () => setSort('likes') }
         ]);
       },
 
@@ -3486,6 +3613,8 @@
     ensureMediaImageFallback,
     renderQuotedHtml,
     renderLinkCardsHtml,
+    parseReplyLikes,
+    sortRepliesGrouped,
     renderRepliesHtml,
     renderCompose,
     renderComposeDock,

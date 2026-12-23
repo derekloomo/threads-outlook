@@ -6347,6 +6347,80 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     `50f Store merge protection or CSS failed: up=${JSON.stringify(afterUpgrade50?.content)} strip=${JSON.stringify(afterStrip50?.content)}`
   );
 
+  // Case 51: Grouped Reply Sorting (default / newest / oldest / likes) + self-thread pinning + reading UI pill
+  casesRun += 1;
+  const mkRep51 = (id, ts, likes, likesLabel, opts = {}) => tco.Schema.createPostRecord({
+    id,
+    pk: String(Math.floor(ts / 1000)),
+    url: `https://www.threads.com/@u/post/${id}`,
+    author: { username: opts.username || 'u' },
+    timestamp: ts,
+    text: `Reply ${id}`,
+    likes,
+    likesLabel,
+    depth: opts.depth || 0,
+    parentReplyId: opts.parentReplyId || null,
+    replyGroupId: opts.replyGroupId || null,
+    isSelfThread: Boolean(opts.isSelfThread)
+  });
+
+  const selfRep51 = mkRep51('SELF_1', 1000, 1, '1', { isSelfThread: true, username: 'op' });
+  const grpA_root = mkRep51('A_ROOT', 3000, 50, '50', { replyGroupId: 'grpA' });
+  const grpA_child = mkRep51('A_CHILD', 9000, 999, '999', { depth: 1, parentReplyId: 'A_ROOT', replyGroupId: 'grpA' });
+  const grpB_root = mkRep51('B_ROOT', 5000, 0, '1.2K', { replyGroupId: 'grpB' });
+  const grpC_root = mkRep51('C_ROOT', 2000, 1200, '1,200', { replyGroupId: 'grpC' });
+  const grpD_root = mkRep51('D_ROOT', 4000, 50, '50', { replyGroupId: 'grpD' });
+  const replies51 = [grpA_root, grpA_child, grpB_root, grpC_root, grpD_root, selfRep51];
+  const idsOf51 = (arr) => arr.map((r) => r.id).join(',');
+
+  assert(
+    tco.FeedView.parseReplyLikes(grpB_root) === 1200 &&
+    tco.FeedView.parseReplyLikes(grpC_root) === 1200 &&
+    tco.FeedView.parseReplyLikes(grpA_root) === 50 &&
+    idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'default')) === 'A_ROOT,A_CHILD,B_ROOT,C_ROOT,D_ROOT,SELF_1' &&
+    idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'newest')) === 'SELF_1,B_ROOT,D_ROOT,A_ROOT,A_CHILD,C_ROOT' &&
+    idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'oldest')) === 'SELF_1,C_ROOT,A_ROOT,A_CHILD,D_ROOT,B_ROOT' &&
+    idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'likes')) === 'SELF_1,B_ROOT,C_ROOT,D_ROOT,A_ROOT,A_CHILD',
+    `51a-c sortRepliesGrouped order mismatch: newest=${idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'newest'))} oldest=${idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'oldest'))} likes=${idsOf51(tco.FeedView.sortRepliesGrouped(replies51, 'likes'))}`
+  );
+
+  // 51d: Reading pane shows data-act="reply-sort" only when repliesOpen && replies.length > 1
+  const renderSortPillCheck51 = (repList) => {
+    const st = new tco.Store({ ...tco.DEFAULT_CONFIG, theme: 'classic-mail' });
+    const rootPost = tco.Schema.createPostRecord({
+      id: 'POST_51',
+      pk: '5100',
+      url: 'https://www.threads.com/@op/post/POST_51',
+      author: { username: 'op' },
+      text: 'Root post 51'
+    });
+    st.entities.posts.POST_51 = rootPost;
+    st.postsById.set('POST_51', rootPost);
+    st.selectedId = 'POST_51';
+    st.repliesOpenIds.add('POST_51');
+    st.repliesById.set('POST_51', repList);
+    const mp = makeModernPane47();
+    tco.FeedView.resetReadingCache();
+    tco.FeedView.renderPostReading(
+      { store: st, root: { dataset: { theme: 'classic-mail' }, querySelector: () => null }, videoMirror: { stop() {}, isActive() { return false; } }, render() {}, renderAll() {} },
+      mp.pane
+    );
+    return mp.mainEl.innerHTML;
+  };
+  const html0_51 = renderSortPillCheck51([]);
+  const html1_51 = renderSortPillCheck51([grpA_root]);
+  const html2_51 = renderSortPillCheck51([grpA_root, grpB_root]);
+  const css51 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
+  assert(
+    !html0_51.includes('data-act="reply-sort"') &&
+    !html1_51.includes('data-act="reply-sort"') &&
+    html2_51.includes('data-act="reply-sort"') &&
+    html2_51.includes('tco-reply-sort-pill') &&
+    Boolean(tco.I18N.en.reading?.replySortBtn && tco.I18N['zh-Hant'].reading?.replySortBtn) &&
+    css51.includes('.tco-reply-sort-pill'),
+    '51d/e reply-sort pill visibility, I18N keys, or CSS check failed'
+  );
+
   return casesRun;
 }
 

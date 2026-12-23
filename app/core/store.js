@@ -225,6 +225,7 @@
 
       this.searchQuery = '';
       this.sortOrder = 'default';
+      this.replySortOrder = 'default';
       this.unreadOnly = false;
       this.filterMode = 'all';
       this.authorScope = '';
