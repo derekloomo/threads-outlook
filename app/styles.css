@@ -4543,3 +4543,126 @@ input.tco-dm-file-input {
 #tco-app-root[data-theme="modern-inbox"] .tco-share-menu-item {
   border-radius: 6px;
 }
+
+/* ---------- Update & Stale Context Banner / Version Pill ---------- */
+.tco-update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  padding: 4px 12px;
+  background: var(--tco-selected-soft);
+  border-bottom: 1px solid var(--tco-accent-border);
+  color: var(--tco-ink);
+  font-size: 12px;
+  line-height: 1.35;
+  flex-shrink: 0;
+}
+
+.tco-update-banner.is-stale {
+  background: var(--tco-warn-bg);
+  border-bottom-color: var(--tco-warn-border);
+}
+
+.tco-update-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tco-update-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tco-update-btn {
+  appearance: none;
+  border: 1px solid var(--tco-accent-border);
+  border-radius: 4px;
+  background: var(--tco-surface);
+  color: var(--tco-accent);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 3px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tco-update-btn:hover {
+  background: var(--tco-accent-soft-hover);
+}
+
+.tco-update-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.tco-update-banner.is-stale .tco-update-btn {
+  border-color: var(--tco-beta-border);
+  color: var(--tco-beta-ink);
+}
+
+.tco-update-dismiss {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--tco-ink-muted);
+  font-size: 12px;
+  line-height: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tco-update-dismiss:hover {
+  background: var(--tco-hover);
+  color: var(--tco-ink);
+}
+
+.tco-folder-ver {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tco-ver-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tco-ver-update-pill {
+  appearance: none;
+  border: 1px solid var(--tco-accent-border);
+  border-radius: 999px;
+  background: var(--tco-selected-soft);
+  color: var(--tco-accent);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 1px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tco-ver-update-pill:hover {
+  background: var(--tco-accent-soft-hover);
+}
+
+.tco-ver-update-pill:disabled {
+  opacity: 0.65;
+  cursor: default;
+}

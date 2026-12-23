@@ -4,8 +4,44 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.3.2';
-  TCO.VERSION_DISPLAY = '1.8.3-dev.2 (1223-1705)';
+  TCO.UPDATE_PENDING_KEY = 'tco_pending_update_version';
+  TCO.VERSION = '1.8.3.3';
+  TCO.VERSION_DISPLAY = '1.8.3-dev.3 (1223-1713)';
+
+  TCO.compareVersions = (a, b) => {
+    const parse = (raw) => {
+      const clean = String(raw || '').trim().replace(/^v/i, '').replace(/\s*\(.*\)\s*$/, '').trim();
+      const dashIdx = clean.indexOf('-');
+      const mainStr = dashIdx >= 0 ? clean.slice(0, dashIdx) : clean;
+      const preStr = dashIdx >= 0 ? clean.slice(dashIdx + 1) : '';
+      const nums = mainStr ? mainStr.split('.').map((p) => {
+        const n = parseInt(p, 10);
+        return Number.isFinite(n) && n >= 0 ? n : 0;
+      }) : [0];
+      return { nums, pre: preStr };
+    };
+    const pa = parse(a);
+    const pb = parse(b);
+    const len = Math.max(pa.nums.length, pb.nums.length);
+    for (let i = 0; i < len; i++) {
+      const na = pa.nums[i] || 0;
+      const nb = pb.nums[i] || 0;
+      if (na !== nb) return na > nb ? 1 : -1;
+    }
+    if (!pa.pre && !pb.pre) return 0;
+    if (pa.pre && !pb.pre) return -1;
+    if (!pa.pre && pb.pre) return 1;
+    const devA = pa.pre.match(/^(?:dev|alpha|beta|rc)\.(\d+)$/i);
+    const devB = pb.pre.match(/^(?:dev|alpha|beta|rc)\.(\d+)$/i);
+    if (devA && devB) {
+      const na = parseInt(devA[1], 10);
+      const nb = parseInt(devB[1], 10);
+      if (na !== nb) return na > nb ? 1 : -1;
+      return 0;
+    }
+    if (pa.pre === pb.pre) return 0;
+    return pa.pre > pb.pre ? 1 : -1;
+  };
 
   TCO.getBuildVersion = () => {
     try {
@@ -625,6 +661,18 @@
         reblurred: 'Hidden ✓',
         revealed: 'Shown ✓',
         loadingReplies: 'Loading replies…'
+      },
+      update: {
+        availableBanner: 'Extension v{ver} is ready to apply.',
+        applyBtn: 'Apply update',
+        applyingBtn: 'Applying…',
+        badgeShort: 'Update',
+        staleBanner: 'Extension was updated. Refresh this tab to restore all features.',
+        refreshTabBtn: 'Refresh tab',
+        dismissTitle: 'Dismiss',
+        applyFailed: 'Could not reload extension. Please restart your browser or update manually.',
+        popupTitle: 'Update available',
+        popupApplied: 'Update applied — please refresh open tabs.'
       }
     },
     'zh-Hant': {
@@ -976,6 +1024,18 @@
         reblurred: '已隱藏 ✓',
         revealed: '已顯示 ✓',
         loadingReplies: '載入回覆中…'
+      },
+      update: {
+        availableBanner: '擴充功能 v{ver} 已就緒，套用後即可使用最新功能。',
+        applyBtn: '立即套用',
+        applyingBtn: '套用中…',
+        badgeShort: '可更新',
+        staleBanner: '擴充功能已更新，請重新整理此分頁以套用新版並恢復完整功能。',
+        refreshTabBtn: '重新整理分頁',
+        dismissTitle: '暫時關閉',
+        applyFailed: '無法自動套用更新，請稍後重開瀏覽器或手動更新。',
+        popupTitle: '有新版本可套用',
+        popupApplied: '已套用更新，請重新整理已開啟的分頁。'
       }
     }
   };

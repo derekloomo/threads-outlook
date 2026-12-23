@@ -20,6 +20,9 @@
   };
   const SCHEME_CACHE_KEY = 'tco-color-scheme';
   const UNREAD_PREFIX_RE = /^\(\d+\+?\)\s*/;
+  const UPDATE_PENDING_KEY = TCO.UPDATE_PENDING_KEY || 'tco_pending_update_version';
+  const CONTEXT_INVALIDATED_RE = /extension context invalidated|cannot read properties of undefined.*(sendMessage|getURL|storage)/i;
+  const hadChromeRuntime = typeof chrome !== 'undefined' && typeof chrome.runtime?.id === 'string' && chrome.runtime.id.length > 0;
 
   let config = { ...TCO.DEFAULT_CONFIG };
   let view = null;
@@ -28,6 +31,12 @@
   let pollTimer = null;
   let hrefTimer = null;
   let visibilityBound = false;
+  let globalErrBound = false;
+  let contextInvalidated = false;
+  let pendingUpdateVersion = '';
+  let dismissedPendingVersion = '';
+  let staleDismissed = false;
+  let applyingUpdate = false;
   let sliceUnsubs = [];
   let sliceFlushTimer = null;
   const dirtySlices = new Set();
@@ -43,7 +52,163 @@
   const isMessagesPath = () => /^\/messages(\/|$)/i.test(location.pathname || '');
   const shouldSuspendForMessages = () => Boolean(config.enabled && !TCO.isBetaActive?.(config) && isMessagesPath());
 
-  const hasSyncStorage = () => typeof chrome !== 'undefined' && Boolean(chrome.storage?.sync);
+  function isContextInvalidatedError(err) {
+    const raw = String(err?.message || err?.reason?.message || err?.reason || err || '');
+    return CONTEXT_INVALIDATED_RE.test(raw);
+  }
+
+  function isExtensionContextAlive() {
+    if (contextInvalidated) return false;
+    if (!hadChromeRuntime) return true;
+    try {
+      return typeof chrome !== 'undefined' && typeof chrome.runtime?.id === 'string' && chrome.runtime.id.length > 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function getCurrentManifestVersion() {
+    if (isExtensionContextAlive()) {
+      try {
+        const mv = chrome?.runtime?.getManifest?.()?.version;
+        if (mv) return String(mv).trim();
+      } catch (_) {}
+    }
+    return String(TCO.VERSION || '').trim();
+  }
+
+  function markContextInvalidated() {
+    if (contextInvalidated) return false;
+    contextInvalidated = true;
+    applyingUpdate = false;
+    if (view?.root && document.contains(view.root)) {
+      view.render(['updateBanner', 'folders', 'modal']);
+    }
+    return true;
+  }
+
+  function setPendingUpdateVersion(ver) {
+    const clean = String(ver || '').trim();
+    const cur = getCurrentManifestVersion();
+    const next = clean && (!cur || !TCO.compareVersions || TCO.compareVersions(clean, cur) > 0) ? clean : '';
+    if (next === pendingUpdateVersion) return false;
+    pendingUpdateVersion = next;
+    if (next && next !== dismissedPendingVersion) {
+      dismissedPendingVersion = '';
+    }
+    if (view?.root && document.contains(view.root)) {
+      view.render(['updateBanner', 'folders', 'modal']);
+    }
+    return true;
+  }
+
+  function safeSendMessage(msg) {
+    if (contextInvalidated) return Promise.resolve(null);
+    if (!isExtensionContextAlive()) {
+      markContextInvalidated();
+      return Promise.resolve(null);
+    }
+    if (typeof chrome === 'undefined' || typeof chrome.runtime?.sendMessage !== 'function') {
+      return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+      try {
+        const maybePromise = chrome.runtime.sendMessage(msg, (resp) => {
+          try {
+            const le = chrome.runtime?.lastError;
+            if (le) {
+              if (isContextInvalidatedError(le)) markContextInvalidated();
+              resolve(null);
+              return;
+            }
+            resolve(resp ?? null);
+          } catch (err) {
+            if (isContextInvalidatedError(err)) markContextInvalidated();
+            resolve(null);
+          }
+        });
+        if (maybePromise && typeof maybePromise.then === 'function') {
+          maybePromise
+            .then((resp) => resolve(resp ?? null))
+            .catch((err) => {
+              if (isContextInvalidatedError(err)) markContextInvalidated();
+              resolve(null);
+            });
+        }
+      } catch (err) {
+        if (isContextInvalidatedError(err)) markContextInvalidated();
+        resolve(null);
+      }
+    });
+  }
+
+  function readPendingUpdateFromLocal() {
+    if (contextInvalidated || !isExtensionContextAlive()) return Promise.resolve('');
+    if (typeof chrome === 'undefined' || typeof chrome.storage?.local?.get !== 'function') {
+      return Promise.resolve('');
+    }
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.get([UPDATE_PENDING_KEY], (data) => {
+          try {
+            const le = chrome.runtime?.lastError;
+            if (le) {
+              if (isContextInvalidatedError(le)) markContextInvalidated();
+              resolve('');
+              return;
+            }
+            const ver = String(data?.[UPDATE_PENDING_KEY] || '').trim();
+            setPendingUpdateVersion(ver);
+            resolve(pendingUpdateVersion);
+          } catch (err) {
+            if (isContextInvalidatedError(err)) markContextInvalidated();
+            resolve('');
+          }
+        });
+      } catch (err) {
+        if (isContextInvalidatedError(err)) markContextInvalidated();
+        resolve('');
+      }
+    });
+  }
+
+  function applyPendingUpdate() {
+    if (applyingUpdate || contextInvalidated) return Promise.resolve(false);
+    applyingUpdate = true;
+    view?.render?.(['updateBanner', 'folders', 'modal']);
+    return safeSendMessage({ type: 'TCO_APPLY_UPDATE' }).then((res) => {
+      if (res?.ok === true) {
+        markContextInvalidated();
+        return true;
+      }
+      applyingUpdate = false;
+      view?.render?.(['updateBanner', 'folders', 'modal']);
+      const msg = view?.store?.t?.()?.update?.applyFailed;
+      if (msg) view?.toast?.(msg);
+      return false;
+    });
+  }
+
+  function dismissUpdateBanner() {
+    if (contextInvalidated) {
+      staleDismissed = true;
+    } else if (pendingUpdateVersion) {
+      dismissedPendingVersion = pendingUpdateVersion;
+    }
+    view?.render?.(['updateBanner']);
+  }
+
+  function getUpdateState() {
+    return {
+      contextInvalidated,
+      pendingUpdateVersion,
+      dismissedPendingVersion,
+      staleDismissed,
+      applyingUpdate
+    };
+  }
+
+  const hasSyncStorage = () => !contextInvalidated && isExtensionContextAlive() && typeof chrome !== 'undefined' && Boolean(chrome.storage?.sync);
 
   function readConfig() {
     return new Promise((resolve) => {
@@ -51,30 +216,44 @@
         resolve({ ...TCO.DEFAULT_CONFIG });
         return;
       }
-      chrome.storage.sync.get(Object.keys(TCO.DEFAULT_CONFIG), (saved) => {
-        if (chrome.runtime?.lastError) {
-          console.warn('[TCO] readConfig failed:', chrome.runtime.lastError);
-          resolve({ ...TCO.DEFAULT_CONFIG });
-          return;
-        }
-        const merged = { ...TCO.DEFAULT_CONFIG, ...(saved || {}) };
-        if (isLegacyTabTitle(merged.tabTitle)) {
-          merged.tabTitle = TCO.DEFAULT_CONFIG.tabTitle;
-          try {
-            const maybePromise = chrome.storage.sync.set({ tabTitle: TCO.DEFAULT_CONFIG.tabTitle }, () => {
-              if (chrome.runtime?.lastError) {
-                console.warn('[TCO] legacy title migration failed:', chrome.runtime.lastError);
-              }
-            });
-            if (maybePromise && typeof maybePromise.catch === 'function') {
-              maybePromise.catch((err) => console.warn('[TCO] legacy title migration failed:', err));
-            }
-          } catch (err) {
-            console.warn('[TCO] legacy title migration failed:', err);
+      try {
+        chrome.storage.sync.get(Object.keys(TCO.DEFAULT_CONFIG), (saved) => {
+          const le = chrome.runtime?.lastError;
+          if (le) {
+            if (isContextInvalidatedError(le)) markContextInvalidated();
+            else console.warn('[TCO] readConfig failed:', le);
+            resolve({ ...TCO.DEFAULT_CONFIG });
+            return;
           }
-        }
-        resolve(merged);
-      });
+          const merged = { ...TCO.DEFAULT_CONFIG, ...(saved || {}) };
+          if (isLegacyTabTitle(merged.tabTitle)) {
+            merged.tabTitle = TCO.DEFAULT_CONFIG.tabTitle;
+            try {
+              const maybePromise = chrome.storage.sync.set({ tabTitle: TCO.DEFAULT_CONFIG.tabTitle }, () => {
+                const setErr = chrome.runtime?.lastError;
+                if (setErr) {
+                  if (isContextInvalidatedError(setErr)) markContextInvalidated();
+                  else console.warn('[TCO] legacy title migration failed:', setErr);
+                }
+              });
+              if (maybePromise && typeof maybePromise.catch === 'function') {
+                maybePromise.catch((err) => {
+                  if (isContextInvalidatedError(err)) markContextInvalidated();
+                  else console.warn('[TCO] legacy title migration failed:', err);
+                });
+              }
+            } catch (err) {
+              if (isContextInvalidatedError(err)) markContextInvalidated();
+              else console.warn('[TCO] legacy title migration failed:', err);
+            }
+          }
+          resolve(merged);
+        });
+      } catch (err) {
+        if (isContextInvalidatedError(err)) markContextInvalidated();
+        else console.warn('[TCO] readConfig failed:', err);
+        resolve({ ...TCO.DEFAULT_CONFIG });
+      }
     });
   }
 
@@ -123,15 +302,21 @@
     if (hasSyncStorage()) {
       try {
         const maybePromise = chrome.storage.sync.set(patch, () => {
-          if (chrome.runtime?.lastError) {
-            console.warn('[TCO] persistConfig failed:', chrome.runtime.lastError);
+          const le = chrome.runtime?.lastError;
+          if (le) {
+            if (isContextInvalidatedError(le)) markContextInvalidated();
+            else console.warn('[TCO] persistConfig failed:', le);
           }
         });
         if (maybePromise && typeof maybePromise.catch === 'function') {
-          maybePromise.catch((err) => console.warn('[TCO] persistConfig failed:', err));
+          maybePromise.catch((err) => {
+            if (isContextInvalidatedError(err)) markContextInvalidated();
+            else console.warn('[TCO] persistConfig failed:', err);
+          });
         }
       } catch (err) {
-        console.warn('[TCO] persistConfig failed:', err);
+        if (isContextInvalidatedError(err)) markContextInvalidated();
+        else console.warn('[TCO] persistConfig failed:', err);
       }
     }
     syncPreloadCache();
@@ -447,8 +632,38 @@
   }
 
   function onVisibilityChange() {
-    if (!config.enabled || !document.hidden) return;
+    if (!document.hidden) {
+      if (!isExtensionContextAlive()) markContextInvalidated();
+      return;
+    }
+    if (!config.enabled) return;
     TCO.VideoMirror?.pauseBackgroundVideos?.(null);
+  }
+
+  function onWindowError(ev) {
+    if (isContextInvalidatedError(ev?.error || ev?.message)) {
+      markContextInvalidated();
+    }
+  }
+
+  function onUnhandledRejection(ev) {
+    if (isContextInvalidatedError(ev?.reason)) {
+      markContextInvalidated();
+    }
+  }
+
+  function bindGlobalErrorWatch() {
+    if (globalErrBound || typeof window.addEventListener !== 'function') return;
+    window.addEventListener('error', onWindowError);
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
+    globalErrBound = true;
+  }
+
+  function unbindGlobalErrorWatch() {
+    if (!globalErrBound || typeof window.removeEventListener !== 'function') return;
+    window.removeEventListener('error', onWindowError);
+    window.removeEventListener('unhandledrejection', onUnhandledRejection);
+    globalErrBound = false;
   }
 
   function suspendForMessages() {
@@ -458,6 +673,7 @@
       document.removeEventListener('visibilitychange', onVisibilityChange);
       visibilityBound = false;
     }
+    unbindGlobalErrorWatch();
     stopSliceSubscriptions();
     stopBodyWatch();
     clearDelayedSyncs();
@@ -483,6 +699,7 @@
     syncTabIdentity(true);
     startBodyWatch();
     startHrefWatch();
+    bindGlobalErrorWatch();
     if (!visibilityBound && typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', onVisibilityChange);
       visibilityBound = true;
@@ -508,6 +725,7 @@
       document.removeEventListener('visibilitychange', onVisibilityChange);
       visibilityBound = false;
     }
+    unbindGlobalErrorWatch();
     stopSliceSubscriptions();
     stopBodyWatch();
     stopHrefWatch();
@@ -563,6 +781,12 @@
 
   if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
     chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local') {
+        if (changes && Object.prototype.hasOwnProperty.call(changes, UPDATE_PENDING_KEY)) {
+          setPendingUpdateVersion(changes[UPDATE_PENDING_KEY]?.newValue || '');
+        }
+        return;
+      }
       if (area !== 'sync') return;
       const patch = {};
       for (const [k, v] of Object.entries(changes)) patch[k] = v.newValue;
@@ -596,6 +820,23 @@
       const base = computedTabTitle(targetCfg, targetStore);
       return withUnreadPrefix(base, isDefaultTabTitle(targetCfg.tabTitle), targetCfg, targetStore);
     },
+    isExtensionContextAlive,
+    isContextInvalidatedError,
+    markContextInvalidated,
+    safeSendMessage,
+    getUpdateState,
+    applyPendingUpdate,
+    dismissUpdateBanner,
+    _setPendingUpdateForTest(ver) {
+      return setPendingUpdateVersion(ver);
+    },
+    _resetUpdateStateForTest() {
+      contextInvalidated = false;
+      pendingUpdateVersion = '';
+      dismissedPendingVersion = '';
+      staleDismissed = false;
+      applyingUpdate = false;
+    },
     getView() {
       return view;
     }
@@ -609,15 +850,23 @@
           console.info('[TCO] Loaded', TCO.getBuildVersion?.() || '');
         }
       }
+      bindGlobalErrorWatch();
       config = await readConfig();
       syncPreloadCache();
+      readPendingUpdateFromLocal().catch(() => {});
+      safeSendMessage({ type: 'TCO_CHECK_UPDATE' })
+        .then((res) => {
+          if (res?.pendingVersion) setPendingUpdateVersion(res.pendingVersion);
+        })
+        .catch(() => {});
       if (config.enabled) {
         enable();
       } else {
         document.documentElement.classList.remove('tco-boot', 'tco-lang-zh', 'tco-dark');
       }
     } catch (err) {
-      console.warn('[TCO] runtime error:', err);
+      if (isContextInvalidatedError(err)) markContextInvalidated();
+      else console.warn('[TCO] runtime error:', err);
       document.documentElement.classList.remove('tco-boot', 'tco-lang-zh', 'tco-dark');
     }
   }

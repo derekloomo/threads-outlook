@@ -8041,6 +8041,234 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     );
   }
 
+  // Case 59: Extension update prompt & stale-context refresh banner
+  casesRun++;
+  {
+    // 59a: TCO.compareVersions matrix
+    const cv59 = tco.compareVersions;
+    assert(typeof cv59 === 'function', '59a TCO.compareVersions must exist');
+    assert(cv59('1.8.2', '1.8.3') === -1, '59a 1.8.2 < 1.8.3');
+    assert(cv59('1.8.3', '1.8.2') === 1, '59a 1.8.3 > 1.8.2');
+    assert(cv59('1.9.0', '1.10.0') === -1, '59a 1.9.0 < 1.10.0');
+    assert(cv59('1.8.3-dev.2', '1.8.3') === -1, '59a 1.8.3-dev.2 < 1.8.3');
+    assert(cv59('1.8.3', '1.8.3-dev.2') === 1, '59a 1.8.3 > 1.8.3-dev.2');
+    assert(cv59('1.8.3-dev.1', '1.8.3-dev.2') === -1, '59a 1.8.3-dev.1 < 1.8.3-dev.2');
+    assert(cv59('1.8.3-dev.2 (1223-1705)', '1.8.3-dev.2') === 0, '59a build timestamp suffix stripped');
+    assert(cv59('v1.8.3', '1.8.3') === 0, '59a leading v stripped');
+
+    // 59b: worker.js update detection, throttling, stale cleanup, ack-before-reload
+    let w59UpdateAvail = null;
+    let w59MsgHandler = null;
+    let w59ReqCalls = 0;
+    let w59ReloadCalls = 0;
+    let w59ReloadDelay = -1;
+    let w59LastErr = null;
+    let w59ReqStatus = 'no_update';
+    let w59ReqDetails = {};
+    const w59Local = new Map();
+    const w59Timers = [];
+    const w59Global = {
+      console: { warn() {}, info() {}, log() {} },
+      Date,
+      Math,
+      Number,
+      String,
+      Boolean,
+      Object,
+      Array,
+      Promise,
+      setTimeout(fn, ms) { w59Timers.push({ fn, ms }); return w59Timers.length; },
+      clearTimeout() {},
+      chrome: {
+        runtime: {
+          get lastError() { return w59LastErr; },
+          getManifest: () => ({ version: '1.8.3' }),
+          onInstalled: { addListener() {} },
+          onStartup: { addListener() {} },
+          onUpdateAvailable: { addListener(fn) { w59UpdateAvail = fn; } },
+          onMessage: { addListener(fn) { w59MsgHandler = fn; } },
+          requestUpdateCheck(cb) {
+            w59ReqCalls++;
+            cb(w59ReqStatus, w59ReqDetails);
+          },
+          reload() { w59ReloadCalls++; w59ReloadDelay = w59Timers.length ? w59Timers[w59Timers.length - 1].ms : 0; }
+        },
+        commands: { onCommand: { addListener() {} } },
+        tabs: { query: async () => [], sendMessage: async () => {} },
+        storage: {
+          sync: { get: async () => ({}), set: async () => {} },
+          local: {
+            get: async (keys) => {
+              const out = {};
+              const arr = Array.isArray(keys) ? keys : [keys];
+              for (const k of arr) if (w59Local.has(k)) out[k] = w59Local.get(k);
+              return out;
+            },
+            set: async (obj) => {
+              for (const [k, v] of Object.entries(obj || {})) w59Local.set(k, v);
+            },
+            remove: async (keys) => {
+              for (const k of (Array.isArray(keys) ? keys : [keys])) w59Local.delete(k);
+            }
+          }
+        }
+      }
+    };
+    w59Global.globalThis = w59Global;
+    const w59Ctx = vm.createContext(w59Global);
+    new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, 'app/worker.js'), 'utf8'), { filename: 'app/worker.js' }).runInContext(w59Ctx);
+    const wh59 = w59Global.__TCO_WORKER__;
+    assert(wh59 && typeof w59UpdateAvail === 'function' && typeof w59MsgHandler === 'function', '59b worker listeners must register');
+
+    // Sync-style verification of pure helpers via mock local storage
+    assert(wh59.compareVersions('1.8.4', '1.8.3') === 1 && wh59.compareVersions('1.8.3', '1.8.3') === 0, '59b worker compareVersions parity');
+    // onUpdateAvailable stores newer version only
+    w59UpdateAvail({ version: '1.8.2' });
+    assert(!w59Local.has(wh59.UPDATE_PENDING_KEY), '59b must ignore older version in onUpdateAvailable');
+    w59UpdateAvail({ version: '1.8.4' });
+    assert(w59Local.get(wh59.UPDATE_PENDING_KEY) === '1.8.4', '59b must record newer version in onUpdateAvailable');
+
+    // TCO_APPLY_UPDATE acks { ok: true } BEFORE scheduling reload
+    let w59Ack = null;
+    w59MsgHandler({ type: 'TCO_APPLY_UPDATE' }, {}, (resp) => { w59Ack = resp; });
+    assert(
+      w59Ack?.ok === true && w59ReloadCalls === 0 && w59Timers.length >= 1 && w59Timers[w59Timers.length - 1].ms === 150,
+      `59b TCO_APPLY_UPDATE must ack before delayed reload, got ack=${JSON.stringify(w59Ack)} reloads=${w59ReloadCalls}`
+    );
+    w59Timers[w59Timers.length - 1].fn();
+    assert(w59ReloadCalls === 1, '59b delayed reload callback must invoke chrome.runtime.reload');
+
+    // Throttle check & lastError swallowing in worker source contract
+    const wSrc59 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/worker.js'), 'utf8');
+    assert(
+      wSrc59.includes('12 * 60 * 60 * 1000') &&
+      wSrc59.includes('requestUpdateCheck') &&
+      wSrc59.includes('onUpdateAvailable') &&
+      wSrc59.includes('chrome.runtime?.lastError'),
+      '59b worker.js must implement 12h throttled requestUpdateCheck, onUpdateAvailable, and lastError guard'
+    );
+
+    // 59c: runtime.js stale context detection & safeSendMessage
+    let r59SendCalls = 0;
+    const r59Sandbox = {
+      console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+      URL, URLSearchParams, JSON, RegExp, Promise, Set, Map, WeakSet, WeakMap, Error,
+      Object, Array, String, Number, Boolean, Math, Date,
+      setTimeout: () => 0, clearTimeout: () => {},
+      requestAnimationFrame: () => 0, cancelAnimationFrame: () => {},
+      addEventListener() {}, removeEventListener() {}, postMessage() {},
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+      document: {
+        readyState: 'loading',
+        title: 'Threads',
+        head: null,
+        body: { contains: () => false, appendChild() {} },
+        documentElement: makeSandboxNode('html'),
+        contains: () => false,
+        addEventListener() {}, removeEventListener() {},
+        querySelector: () => null, querySelectorAll: () => []
+      },
+      MutationObserver: class { observe() {} disconnect() {} },
+      chrome: {
+        runtime: {
+          id: 'ext_alive_59',
+          lastError: null,
+          getManifest: () => ({ version: '1.8.3' }),
+          sendMessage: () => { r59SendCalls++; throw new Error('Extension context invalidated.'); },
+          onMessage: { addListener() {} }
+        },
+        storage: {
+          sync: { get: (_k, cb) => cb && cb({}) },
+          local: { get: (_k, cb) => cb && cb({}) },
+          onChanged: { addListener() {} }
+        }
+      }
+    };
+    r59Sandbox.window = r59Sandbox; r59Sandbox.self = r59Sandbox; r59Sandbox.globalThis = r59Sandbox;
+    const r59Ctx = vm.createContext(r59Sandbox);
+    for (const rel of ['app/config.js', 'app/runtime.js']) {
+      vm.runInContext(fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8'), r59Ctx, { filename: rel });
+    }
+    const rt59 = r59Sandbox.TCO.Runtime;
+    assert(rt59.isContextInvalidatedError(new Error('Extension context invalidated.')) === true, '59c must detect invalidated error');
+    assert(rt59.isContextInvalidatedError(new TypeError("Cannot read properties of undefined (reading 'sendMessage')")) === true, '59c must detect undefined sendMessage');
+    assert(rt59.isContextInvalidatedError(new Error('Regular page script error')) === false, '59c must NOT match ordinary page errors');
+    assert(rt59.isExtensionContextAlive() === true, '59c context should start alive');
+    rt59.safeSendMessage({ type: 'TCO_CHECK_UPDATE' });
+    assert(r59SendCalls === 1 && rt59.getUpdateState().contextInvalidated === true, '59c throwing invalidated error must markContextInvalidated');
+    assert(rt59.markContextInvalidated() === false, '59c markContextInvalidated must be idempotent');
+    rt59.safeSendMessage({ type: 'TCO_CHECK_UPDATE' });
+    assert(r59SendCalls === 1, '59c safeSendMessage must stop calling chrome.runtime.sendMessage after invalidation');
+
+    // 59d: UI banner & version pill rendering
+    const origRt59 = tco.Runtime;
+    const bannerSlot59 = { innerHTML: '', dataset: {} };
+    const folderPane59 = { innerHTML: '', dataset: {}, classList: { toggle() {}, add() {}, remove() {} } };
+    const modalSlot59 = { innerHTML: '' };
+    const uiStore59 = new tco.Store({ ...tco.DEFAULT_CONFIG, uiLang: 'en' });
+    const chromeView59 = new tco.ChromeView();
+    const navView59 = new tco.NavView(uiStore59);
+    let mockUpState59 = { contextInvalidated: false, pendingUpdateVersion: '', dismissedPendingVersion: '', staleDismissed: false, applyingUpdate: false };
+    try {
+      tco.Runtime = { ...(origRt59 || {}), getUpdateState: () => ({ ...mockUpState59 }) };
+      // Default: empty banner, no pill
+      chromeView59.renderUpdateBanner(uiStore59, bannerSlot59);
+      navView59.renderFolders(folderPane59, uiStore59);
+      assert(bannerSlot59.innerHTML.trim() === '' && !folderPane59.innerHTML.includes('tco-ver-update-pill'), '59d default state must show no banner or pill');
+
+      // Pending update: shows availableBanner + apply-update + pill in sidebar & help modal
+      mockUpState59 = { contextInvalidated: false, pendingUpdateVersion: '1.9.0', dismissedPendingVersion: '', staleDismissed: false, applyingUpdate: false };
+      chromeView59.renderUpdateBanner(uiStore59, bannerSlot59);
+      navView59.renderFolders(folderPane59, uiStore59);
+      chromeView59.openHelp(uiStore59, modalSlot59);
+      assert(
+        bannerSlot59.innerHTML.includes('1.9.0') &&
+        bannerSlot59.innerHTML.includes('data-act="apply-update"') &&
+        folderPane59.innerHTML.includes('tco-ver-update-pill') &&
+        modalSlot59.innerHTML.includes('tco-ver-update-pill'),
+        '59d pending update must render banner and both version pills'
+      );
+
+      // Dismissed banner hides banner but keeps version pills
+      mockUpState59.dismissedPendingVersion = '1.9.0';
+      chromeView59.renderUpdateBanner(uiStore59, bannerSlot59);
+      navView59.renderFolders(folderPane59, uiStore59);
+      assert(bannerSlot59.innerHTML.trim() === '' && folderPane59.innerHTML.includes('tco-ver-update-pill'), '59d dismissed banner must preserve version pill');
+
+      // contextInvalidated overrides pendingUpdateVersion with refresh-tab
+      mockUpState59 = { contextInvalidated: true, pendingUpdateVersion: '1.9.0', dismissedPendingVersion: '', staleDismissed: false, applyingUpdate: false };
+      chromeView59.renderUpdateBanner(uiStore59, bannerSlot59);
+      assert(
+        bannerSlot59.innerHTML.includes('is-stale') &&
+        bannerSlot59.innerHTML.includes('data-act="refresh-tab"') &&
+        !bannerSlot59.innerHTML.includes('data-act="apply-update"'),
+        '59d contextInvalidated must take priority over pendingUpdateVersion'
+      );
+    } finally {
+      tco.Runtime = origRt59;
+    }
+
+    // 59e: manifest permissions unchanged & popup STRINGS exact parity
+    const mf59 = JSON.parse(fs.readFileSync(path.join(EXTENSION_DIR, 'manifest.json'), 'utf8'));
+    assert(
+      JSON.stringify(mf59.permissions) === '["storage"]',
+      `59e manifest.json permissions must remain ["storage"], got ${JSON.stringify(mf59.permissions)}`
+    );
+    assert(
+      JSON.stringify(mf59.host_permissions) === '["https://www.threads.com/*","https://threads.com/*","https://www.threads.net/*","https://threads.net/*"]',
+      `59e manifest.json host_permissions must remain unchanged, got ${JSON.stringify(mf59.host_permissions)}`
+    );
+    const popSrc59 = fs.readFileSync(path.join(EXTENSION_DIR, 'popup/popup.js'), 'utf8');
+    const popStrObj59 = new Function(`return (${popSrc59.match(/\bconst\s+STRINGS\s*=\s*(\{[\s\S]*?\n\s*\});/)[1]});`)();
+    const enPopKeys59 = Object.keys(popStrObj59.en).sort();
+    const zhPopKeys59 = Object.keys(popStrObj59['zh-Hant']).sort();
+    assert(
+      JSON.stringify(enPopKeys59) === JSON.stringify(zhPopKeys59),
+      `59e popup STRINGS key parity mismatch: en=${enPopKeys59.length} zh=${zhPopKeys59.length}`
+    );
+  }
+
   return casesRun;
 }
 
