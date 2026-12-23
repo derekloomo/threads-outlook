@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.1.3';
-  TCO.VERSION_DISPLAY = '1.8.1-dev.3 (1223-1117)';
+  TCO.VERSION = '1.8.1.4';
+  TCO.VERSION_DISPLAY = '1.8.1-dev.4 (1223-1134)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -397,6 +397,8 @@
         flagPost: 'Flag for follow up',
         forward: 'Forward',
         forwardTip: 'Forward post via Direct Message',
+        shareMenuForward: 'Forward via DM',
+        shareMenuCopyLink: 'Copy link',
         clickToViewImg: 'Click to view image (auto-hides when switching posts)',
         clickToHideImg: 'Re-blur'
       },
@@ -739,6 +741,8 @@
         flagPost: '加上後續追蹤旗標',
         forward: '轉寄',
         forwardTip: '透過私訊轉寄此貼文',
+        shareMenuForward: '轉寄至私訊',
+        shareMenuCopyLink: '複製貼文連結',
         clickToViewImg: '按一下檢視圖片（切換貼文時自動重新模糊）',
         clickToHideImg: '重新模糊'
       },

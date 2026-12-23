@@ -18,6 +18,7 @@
   const folderScrollTops = new Map();
   let lastComposeDockFp = '';
   let composeDockMinimized = false;
+  let shareMenuOpen = false;
   const FORWARD_MAX_RECIPIENTS = 5;
   const forwardModalState = {
     open: false,
@@ -187,6 +188,7 @@
   }
 
   function clearDetailCache(keepRenderedId = false) {
+    shareMenuOpen = false;
     lastReadingFp = '';
     lastMainFp = '';
     lastRepliesFp = '';
@@ -522,6 +524,7 @@
   function selectPost(ctx, id, opts = {}) {
     const store = ctx.store;
     if (!id) return;
+    closeShareMenu(ctx);
     saveFolderScroll(ctx, resolveFeedRenderKey(store));
     if (id !== store.selectedId) {
       store.clearUnlockedMedia?.();
@@ -1646,8 +1649,7 @@
           </div>
           <div class="tco-modern-rt-group">
             ${betaReplyOn ? `<button type="button" class="tco-modern-rt-btn" data-act="compose-reply" data-id="${esc(post.id)}" title="${esc(rd.replyAction)}">${TCO.Icons.get('reply')}</button>` : ''}
-            <button type="button" class="tco-modern-rt-btn" data-act="forward-post" data-id="${esc(post.id)}" title="${esc(rd.forwardTip)}">${TCO.Icons.get('forward')}</button>
-            <button type="button" class="tco-modern-rt-btn" data-act="copy-link" data-url="${esc(origUrl)}" title="${esc(store.t().ribbon.forward)}">${TCO.Icons.get('threadsShare')}</button>
+            ${renderShareMenuHtml(post, origUrl, 'tco-modern-rt-btn', store)}
             ${origUrl ? `<a class="tco-modern-rt-btn" href="${esc(origUrl)}" target="_blank" rel="noopener noreferrer" title="${esc(rd.openOriginalTab)}">${TCO.Icons.get('external')}</a>` : ''}
             ${pagerHtml}
           </div>
@@ -1723,8 +1725,7 @@
                 <button type="button" class="tco-pill-btn ${post.viewerState?.isReposted ? 'flagged' : ''}" data-act="repost" data-id="${esc(post.id)}">${TCO.Icons.get('threadsRepost')}${post.metrics.repostsLabel ? `<span>${esc(post.metrics.repostsLabel)}</span>` : ''}</button>
                 <button type="button" class="tco-pill-btn ${isSaved ? 'saved' : ''}" data-act="save" data-id="${esc(post.id)}" title="${esc(isSaved ? rd.unsavePost : rd.savePost)}">${isSaved ? TCO.Icons.get('threadsBookmarkOn') : TCO.Icons.get('threadsBookmark')}</button>
                 <button type="button" class="tco-pill-btn ${flagged ? 'flagged' : ''}" data-act="flag" data-id="${esc(post.id)}" title="${esc(rd.flagPost)}">${flagged ? TCO.Icons.get('flagOn') : TCO.Icons.get('flagOff')}</button>
-                <button type="button" class="tco-pill-btn" data-act="forward-post" data-id="${esc(post.id)}" title="${esc(rd.forwardTip)}">${TCO.Icons.get('forward')}</button>
-                <button type="button" class="tco-pill-btn" data-act="copy-link" data-url="${esc(displayPost.url || post.url)}">${TCO.Icons.get('threadsShare')}</button>
+                ${renderShareMenuHtml(post, displayPost.url || post.url, 'tco-pill-btn', store)}
                 <button type="button" class="tco-pill-btn" data-act="mark-unread" data-id="${esc(post.id)}" title="${esc(rd.markUnread)}">${TCO.Icons.get('railMail')}</button>
                 <button type="button" class="tco-pill-btn" data-act="close-reading" title="${rd.close}">${TCO.Icons.get('close')}</button>
               </div>
@@ -1880,6 +1881,38 @@
         lastScrollPull = now;
         pullMoreFeed(ctx);
       }
+    });
+  }
+
+  function renderShareMenuHtml(post, shareUrl, btnClass, store) {
+    const esc = TCO.escapeHtml;
+    const rd = store.t().reading;
+    const tip = store.t().ribbon.forward;
+    return (
+      `<span class="tco-share-menu-wrap">` +
+        `<button type="button" class="${esc(btnClass)}" data-act="toggle-share-menu" data-id="${esc(post.id)}" data-url="${esc(shareUrl || '')}" aria-haspopup="menu" aria-expanded="false" title="${esc(tip)}">${TCO.Icons.get('threadsShare')}</button>` +
+        `<div class="tco-share-menu" role="menu" hidden>` +
+          `<button type="button" class="tco-share-menu-item" role="menuitem" data-act="forward-post" data-id="${esc(post.id)}">${TCO.Icons.get('forward')}<span>${esc(rd.shareMenuForward)}</span></button>` +
+          `<button type="button" class="tco-share-menu-item" role="menuitem" data-act="copy-link" data-id="${esc(post.id)}" data-url="${esc(shareUrl || '')}">${TCO.Icons.get('threadsShare')}<span>${esc(rd.shareMenuCopyLink)}</span></button>` +
+        `</div>` +
+      `</span>`
+    );
+  }
+
+  function isShareMenuOpen() {
+    return Boolean(shareMenuOpen);
+  }
+
+  function closeShareMenu(ctx) {
+    shareMenuOpen = false;
+    const root = ctx?.root;
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    root.querySelectorAll('.tco-share-menu').forEach((menu) => {
+      menu.classList?.remove?.('is-open');
+      menu.hidden = true;
+    });
+    root.querySelectorAll('[data-act="toggle-share-menu"]').forEach((btn) => {
+      btn.setAttribute?.('aria-expanded', 'false');
     });
   }
 
@@ -2356,6 +2389,7 @@
     },
 
     onLeave(ctx) {
+      closeShareMenu(ctx);
       cancelReadTimer();
       ctx.store.clearUnlockedMedia?.();
       ctx.store.clearReadingHistory?.();
@@ -2951,14 +2985,38 @@
           });
       },
 
+      'toggle-share-menu'(ctx, el, e) {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        const wrap = el.closest?.('.tco-share-menu-wrap');
+        const menu = wrap?.querySelector?.('.tco-share-menu');
+        if (!menu) return;
+        const wasOpen = Boolean(menu.classList?.contains?.('is-open'));
+        closeShareMenu(ctx);
+        if (wasOpen) return;
+        const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : { bottom: 60, right: 200 };
+        const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280;
+        const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 720;
+        menu.style.top = `${Math.min(vh - 96, Math.max(8, (r.bottom || 0) + 6))}px`;
+        menu.style.left = `${Math.min(vw - 196, Math.max(8, (r.right || 196) - 184))}px`;
+        menu.hidden = false;
+        menu.classList?.add?.('is-open');
+        el.setAttribute?.('aria-expanded', 'true');
+        shareMenuOpen = true;
+      },
+
       'copy-link'(ctx, el) {
         const store = ctx.store;
         const tr = store.t();
-        const url = el.dataset.url || store.getSelectedPost()?.url;
+        const fromShareMenu = Boolean(el.closest?.('.tco-share-menu'));
+        const url = el.dataset.url || (el.dataset.id ? store.getPost(el.dataset.id)?.url : '') || store.getSelectedPost()?.url;
+        if (fromShareMenu) closeShareMenu(ctx);
         if (url && navigator.clipboard) {
           navigator.clipboard.writeText(url)
             .then(() => {
-              TCO.Dom?.flashButtonState?.(el, tr.feedback.copied, { variant: 'success' });
+              if (!fromShareMenu) {
+                TCO.Dom?.flashButtonState?.(el, tr.feedback.copied, { variant: 'success' });
+              }
               ctx.toast?.(tr.toasts.copied);
             })
             .catch(() => {});
@@ -3286,6 +3344,7 @@
 
       'forward-post'(ctx, el, e) {
         e?.stopPropagation?.();
+        closeShareMenu(ctx);
         const pid = el.dataset.id || ctx.store?.selectedId || '';
         if (pid) openForwardModal(ctx, pid);
       },
@@ -3354,6 +3413,8 @@
     pullMoreFeed,
     triggerManualRefresh,
     returnToActiveFeed,
+    isShareMenuOpen,
+    closeShareMenu,
     isForwardModalOpen,
     closeForwardModal,
     resetReadingCache() {

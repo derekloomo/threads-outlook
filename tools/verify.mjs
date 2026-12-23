@@ -5694,7 +5694,10 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     fwVars47a.recipient_fbids === null &&
     fwVars47a.text_body === 'Check this out' &&
     /^\d+$/.test(String(fwVars47a.offline_threading_id || '')) &&
-    fwVars47a.__relay_internal__pv__BarcelonaMessagesHasLiveChatMessagingrelayprovider === true &&
+    fwVars47a.__relay_internal__pv__BarcelonaReportedMessageCoverEnabledrelayprovider === false &&
+    fwVars47a.__relay_internal__pv__BarcelonaMessagesHasLiveChatQnArelayprovider === true &&
+    fwVars47a.__relay_internal__pv__BarcelonaHasLiveChatCardRedesignrelayprovider === false &&
+    fwVars47a.logging_data?.nav_chain === 'BarcelonaHomeRoot:ig_text_feed_timeline:1:via_cold_start' &&
     fwRes47a?.ok === true &&
     fwRes47a?.messageId === 'mid_share_47' &&
     fwMsgs47a.some((m) => m.id === 'mid_share_47' && m.sharedPosts?.length > 0),
@@ -5811,18 +5814,43 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   const classicPane47 = renderFwdCheck47('classic-mail');
   const modernPane47 = renderFwdCheck47('modern-inbox');
   const css47 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
+  const classicHtml47 = classicPane47.mainEl.innerHTML;
+  const modernHtml47 = modernPane47.modernBarEl.innerHTML;
+  const hasNestedShareMenu47 = (html) => {
+    const wrapIdx = html.indexOf('class="tco-share-menu-wrap"');
+    const menuIdx = html.indexOf('class="tco-share-menu"');
+    const fwdCount = (html.match(/data-act="forward-post"/g) || []).length;
+    const copyCount = (html.match(/data-act="copy-link"/g) || []).length;
+    const fwdIdx = html.indexOf('data-act="forward-post"');
+    const copyIdx = html.indexOf('data-act="copy-link"');
+    return (
+      wrapIdx >= 0 &&
+      menuIdx > wrapIdx &&
+      html.includes('data-act="toggle-share-menu"') &&
+      html.includes('aria-haspopup="menu"') &&
+      fwdCount === 1 &&
+      copyCount === 1 &&
+      fwdIdx > menuIdx &&
+      copyIdx > menuIdx &&
+      html.includes('class="tco-share-menu-item"')
+    );
+  };
   assert(
-    classicPane47.mainEl.innerHTML.includes('data-act="forward-post"') &&
-    modernPane47.modernBarEl.innerHTML.includes('data-act="forward-post"') &&
+    hasNestedShareMenu47(classicHtml47) &&
+    hasNestedShareMenu47(modernHtml47) &&
     Boolean(tco.I18N.en.forward?.title && tco.I18N['zh-Hant'].forward?.title) &&
-    Boolean(tco.I18N.en.reading?.forward && tco.I18N['zh-Hant'].reading?.forward) &&
+    Boolean(tco.I18N.en.reading?.shareMenuForward && tco.I18N['zh-Hant'].reading?.shareMenuForward) &&
+    Boolean(tco.I18N.en.reading?.shareMenuCopyLink && tco.I18N['zh-Hant'].reading?.shareMenuCopyLink) &&
+    css47.includes('.tco-share-menu-wrap') &&
+    css47.includes('.tco-share-menu') &&
+    css47.includes('.tco-share-menu-item') &&
     css47.includes('.tco-forward-backdrop') &&
     css47.includes('.tco-forward-modal') &&
     css47.includes('.tco-forward-quote') &&
     css47.includes('.tco-forward-chips') &&
     css47.includes('.tco-forward-list') &&
     css47.includes('.tco-forward-row'),
-    '47e reading pane forward button (both themes), I18N keys, and forward modal CSS must be present'
+    '47e reading pane must nest forward-post and copy-link inside share menu (both themes), with I18N keys and CSS'
   );
 
   return casesRun;

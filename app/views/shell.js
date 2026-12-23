@@ -163,6 +163,7 @@
       this.activeView()?.onLeave?.(ctx);
       this.videoMirror.stop();
       this.chromeView.dispose();
+      TCO.FeedView?.closeShareMenu?.(ctx);
       TCO.FeedView?.closeForwardModal?.(ctx, true);
       TCO.FeedView?.clearComposeFiles?.();
       document.removeEventListener('keydown', this._onKeydown, { capture: true });
@@ -228,6 +229,9 @@
       if (this.chromeView.menu && !e.target.closest('#tco-menu-slot') && !e.target.closest('[data-dd]')) {
         this.chromeView.closeMenu(this.root?.querySelector('#tco-menu-slot'));
       }
+      if (TCO.FeedView?.isShareMenuOpen?.() && !e.target?.closest?.('.tco-share-menu-wrap')) {
+        TCO.FeedView.closeShareMenu(this.buildCtx());
+      }
     }
 
     handleFocusIn(e) {
@@ -261,6 +265,12 @@
           e.preventDefault();
           e.stopPropagation();
           TCO.FeedView.closeForwardModal(this.buildCtx());
+          return;
+        }
+        if (TCO.FeedView?.isShareMenuOpen?.()) {
+          e.preventDefault();
+          e.stopPropagation();
+          TCO.FeedView.closeShareMenu(this.buildCtx());
           return;
         }
         if (this.chromeView.lightbox || this.chromeView.helpOpen) {
@@ -421,6 +431,7 @@
     navigateToFolder(folderId) {
       const desc = TCO.Nav.getFolder(folderId);
       if (!desc) return;
+      TCO.FeedView?.closeShareMenu?.(this.buildCtx());
 
       const store = this.store;
       const betaActive = Boolean(TCO.isBetaActive?.(store.config));

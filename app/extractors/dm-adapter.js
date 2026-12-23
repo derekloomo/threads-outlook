@@ -257,14 +257,15 @@
   const DM_SEND_MUTATION_RE = /Send|Reply|Reaction|Unsend|Direct.*Mutation|Slide.*Mutation|THMessaging.*Mutation/i;
   const DM_SHARE_MUTATION_RE = /^WmiSlideThreadsPostShareMutation$/i;
   const DM_NON_TEXT_SEND_MUTATION_RE = /(?:PostShareMutation|Create1To1Mutation)/i;
+  const REQUIRED_SHARE_POST_PV_FLAGS = {
+    __relay_internal__pv__BarcelonaReportedMessageCoverEnabledrelayprovider: false,
+    __relay_internal__pv__BarcelonaMessagesHasLiveChatQnArelayprovider: true,
+    __relay_internal__pv__BarcelonaHasLiveChatCardRedesignrelayprovider: false
+  };
   const DEFAULT_SHARE_POST_TO_DM_QUERY = {
     friendlyName: 'WmiSlideThreadsPostShareMutation',
     docId: '29652099357732624',
-    pvFlags: {
-      __relay_internal__pv__BarcelonaMessagesHasLiveChatMessagingrelayprovider: true,
-      __relay_internal__pv__BarcelonaMessagingHasMetaAIBotrelayprovider: true,
-      __relay_internal__pv__BarcelonaHasLiveChatHostlessUIrelayprovider: true
-    }
+    pvFlags: { ...REQUIRED_SHARE_POST_PV_FLAGS }
   };
   const loggedDmSendShapes = new Set();
   const DM_THREAD_ID_KEYS = ['thread_id', 'threadId', 'threadID', 'thread_fbid', 'threadFbid', 'slide_thread_id', 'id'];
@@ -2320,12 +2321,21 @@
     const cached = dmRelaySessionCache.sharePostQuery;
     const query = cached && cached.docId ? cached : DEFAULT_SHARE_POST_TO_DM_QUERY;
     const feedPv = TCO.FeedAdapter?.getRelayPvFlags?.() || {};
-    const mergedPv = {
-      ...DEFAULT_SHARE_POST_TO_DM_QUERY.pvFlags,
-      ...feedPv,
-      ...(dmRelaySessionCache.pvFlags || {}),
-      ...(query.pvFlags || {})
-    };
+    const mergedPv = { ...REQUIRED_SHARE_POST_PV_FLAGS };
+    for (const key of Object.keys(REQUIRED_SHARE_POST_PV_FLAGS)) {
+      if (feedPv[key] !== undefined) mergedPv[key] = feedPv[key];
+      if (dmRelaySessionCache.pvFlags && dmRelaySessionCache.pvFlags[key] !== undefined) {
+        mergedPv[key] = dmRelaySessionCache.pvFlags[key];
+      }
+    }
+    if (query.pvFlags && typeof query.pvFlags === 'object') {
+      for (const [k, v] of Object.entries(query.pvFlags)) {
+        if (v !== undefined) mergedPv[k] = v;
+      }
+    }
+    for (const [k, defVal] of Object.entries(REQUIRED_SHARE_POST_PV_FLAGS)) {
+      if (mergedPv[k] === undefined) mergedPv[k] = defVal;
+    }
     const trimmedNote = (typeof textBody === 'string' && textBody.trim()) ? textBody.trim() : null;
     const otid = generateOfflineThreadingId();
     const variables = {
@@ -2337,7 +2347,7 @@
       offline_threading_id: otid,
       forwarded_message_id: null,
       xma_context: null,
-      logging_data: { nav_chain: '' }
+      logging_data: { nav_chain: 'BarcelonaHomeRoot:ig_text_feed_timeline:1:via_cold_start' }
     };
 
     const body = new URLSearchParams();
