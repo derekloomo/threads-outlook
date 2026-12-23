@@ -6,6 +6,20 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-23
+
+- **貼圖、GIF 與 Emoji 解析渲染**：支援原生行內貼圖（`inline_sticker`）原位渲染與動態 GIF／透明貼圖顯示，補齊彩色 Emoji 字體後備並防截斷損毀，修復純貼圖貼文與回覆誤顯為 `□□□` 或 `▓▓▓` 佔位字元的問題，完整相容模糊媒體保護、列表中性貼圖標籤與淺／深色主題。
+- **原生伺服器端留言排序**：貼文閱讀區改為直連原生 `BarcelonaPostPageDownwardQuery` 提供「熱門（預設）／最新」per-post 排序與快取切換，補齊 `direct_replies` 回覆群組解析並加入柔和過渡效果。
+- **閱讀區捲軸穩定化與原生對齊原則**：修正未開啟模糊媒體時空白鍵誤攔截問題，切換顯示／隱藏媒體改為就地更新不重建影片節點；統一捲軸恢復機制、補齊 `scrollbar-gutter: stable` 與 `overflow-anchor: none`，並鎖定影片高度與媒體比例以消除捲軸抖動；同步於 `AGENTS.md` 確立「跟貼原生 Threads」最高開發原則。
+- **DM 圖片發送修復、本地預覽與氣泡外側操作列**：修復發送單張圖片時因重複派發事件導致實際寄出兩張圖片的問題；移除發送純圖片時暫存氣泡誤顯 `[Media]` 的現象，改為保留本地 `blob:` 預覽圖並於伺服器確認後自動升級為正式 CDN 圖片與安全回收；將回覆與收回操作列移至氣泡外側（滑鼠懸停／鍵盤聚焦／確認收回時顯示），消除發送確認前後氣泡突然放大的跳動。
+
+---
+
+- **Stickers, GIFs & Emoji Rendering**: Renders native inline stickers (`inline_sticker`) in place alongside animated GIFs and transparent stickers, adds color emoji font fallbacks with grapheme-safe truncation, and fixes `□□□` / `▓▓▓` placeholder text on sticker-only posts and replies with full blur-media support and clean list previews.
+- **Native Server-Side Reply Sorting**: Switches reply sorting to the native server-side `BarcelonaPostPageDownwardQuery` (`Top` / `Recent`) with per-post cached state, grouped `direct_replies` parsing, and smooth transition feedback.
+- **Reading-Pane Scroll Stability & Native-Parity Principle**: Fixes spacebar handling when media blur is off, toggles blur in place without rebuilding video nodes, unifies scroll restoration, locks video heights and media aspect ratios, adds `scrollbar-gutter: stable` and `overflow-anchor: none`, and establishes Native Threads Parity First in `AGENTS.md`.
+- **DM Image Reliability, Local Previews & Outer Bubble Actions**: Prevents duplicate actual image sends in DM chat, displays local image previews instead of transient `[Media]` text until server CDN URLs arrive (with safe blob URL cleanup), and moves reply/unsend actions outside message bubbles on hover/focus/confirm to eliminate bubble size jumps.
+
 ## [1.8.1] - 2026-12-23
 
 - **貼文回覆原生縮排與作者標記**：回覆區支援原生縮排層級（Indentation）與左側連接線，保留 `reply_threads` 巢狀回覆與作者自續串父子關係，並於原貼文作者的回覆旁加上低調「作者／Author」標記（完整適配 Classic Mail 與 Modern Inbox 淺／深色模式）。
