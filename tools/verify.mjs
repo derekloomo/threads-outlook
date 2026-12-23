@@ -2607,7 +2607,29 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
       repFetchCalls++;
       repLastFetchUrl = String(url || '');
       repLastFetchBody = String(opts?.body || '');
-      return Promise.resolve({ ok: true, text: async () => '{"data":{"repost":true}}' });
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        url: repLastFetchUrl,
+        text: async () => JSON.stringify({
+          data: {
+            record: {
+              repost: {
+                text_post_app_info: {
+                  share_info: {
+                    reposted_post: {
+                      text_post_app_info: {
+                        repost_count: 4,
+                        share_info: { is_reposted_by_viewer: true }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        })
+      });
     },
     setTimeout: () => 0,
     clearTimeout: () => {},
@@ -2678,20 +2700,27 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     `27b expected handleRelayTapMessage failure rollback, got ${JSON.stringify(afterTapRb?.viewerState)} / ${JSON.stringify(afterTapRb?.metrics)}`
   );
 
-  // 27c: toggleRepost DOM fallback before cache, then GraphQL-first after caching repostQuery + lsd
+  // 27c: toggleRepost pure native GraphQL (cold-start default docId, zero DOM clicks), then cached override
+  repTco.RelayClient.setTokens({ lsd: 'LSD_REP' });
   repTco.FeedAdapter.toggleRepost('P_REP_1', true);
   assert(
-    repDomClicks === 1 && repFetchCalls === 0,
-    `27c expected DOM fallback before cache, got domClicks=${repDomClicks} fetchCalls=${repFetchCalls}`
+    repDomClicks === 0 &&
+    repFetchCalls === 1 &&
+    repLastFetchUrl.endsWith('/api/graphql') &&
+    repLastFetchBody.includes('doc_id=29581270998169101') &&
+    repLastFetchBody.includes('useTHCreateRepostMutation') &&
+    repLastFetchBody.includes('ig_text_post_permalink') &&
+    repLastFetchBody.includes('777001'),
+    `27c expected cold-start pure GraphQL toggleRepost, got domClicks=${repDomClicks} fetchCalls=${repFetchCalls} body=${repLastFetchBody}`
   );
   repTco.FeedAdapter.handleRelayTapMessage({
     payload: { data: {} },
     meta: {
       ok: true,
-      friendlyName: 'BarcelonaRepostMutation',
+      friendlyName: 'useTHCreateRepostMutation',
       docId: '99901',
       lsd: 'LSD_REP',
-      variables: { mediaID: '777001' }
+      variables: { mediaID: '777001', containerModule: 'ig_text_feed_timeline' }
     }
   });
   assert(
@@ -2700,14 +2729,15 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   );
   repTco.FeedAdapter.toggleRepost('P_REP_1', true);
   assert(
-    repFetchCalls === 1 &&
-    repDomClicks === 1 &&
+    repFetchCalls === 2 &&
+    repDomClicks === 0 &&
     repLastFetchUrl.endsWith('/api/graphql') &&
     repLastFetchBody.includes('doc_id=99901') &&
     repLastFetchBody.includes('lsd=LSD_REP') &&
-    repLastFetchBody.includes('BarcelonaRepostMutation') &&
+    repLastFetchBody.includes('useTHCreateRepostMutation') &&
+    repLastFetchBody.includes('ig_text_feed_timeline') &&
     repLastFetchBody.includes('777001'),
-    `27c expected GraphQL toggleRepost dispatch, got fetchCalls=${repFetchCalls} domClicks=${repDomClicks} url=${repLastFetchUrl} body=${repLastFetchBody}`
+    `27c expected cached GraphQL toggleRepost dispatch, got fetchCalls=${repFetchCalls} domClicks=${repDomClicks} url=${repLastFetchUrl} body=${repLastFetchBody}`
   );
 
   // 28. Phase 2-A: Slide DM replied_to_message & reactions parsing, schema & signature
@@ -2943,99 +2973,91 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     `29c expected audio media normalized without [Media] fallback, got ${JSON.stringify(audioDmMsg)}`
   );
 
-  // 30. Phase 2-B reply fix: _pickRowReplyButton (unlabeled & labeled) and _findNativeMsgRow (bottom-up exact match)
+  // 30. Round 2: Pure native GraphQL DM text send/reply (WmiSlideTextMessageMutation) & send_slide_text_message parsing
   casesRun++;
-  const makeMockBtn = ({ left = 10, width = 24, height = 24, ariaLabel = '', haspopup = '', svgTitle = '', primitives = 1 } = {}) => {
-    const primNodes = Array.from({ length: primitives }, () => ({}));
-    const titleEl = svgTitle ? { textContent: svgTitle } : null;
-    const svgEl = {
-      getAttribute(name) { return name === 'aria-label' ? '' : null; },
-      querySelector(sel) { return sel === 'title' ? titleEl : null; },
-      querySelectorAll(sel) {
-        if (/path/.test(sel)) return primNodes;
-        return [];
-      }
-    };
-    return {
-      innerText: '',
-      textContent: '',
-      closest() { return null; },
-      getAttribute(name) {
-        if (name === 'aria-label') return ariaLabel;
-        if (name === 'aria-haspopup') return haspopup;
-        return '';
+  const mkSyncThenR2 = (val) => {
+    const th = {
+      then(onFulfilled) {
+        if (typeof onFulfilled !== 'function') return th;
+        try {
+          const res = onFulfilled(val);
+          return res && typeof res.then === 'function' ? res : mkSyncThenR2(res);
+        } catch (err) {
+          return { then() { return this; }, catch(onRej) { const r = onRej(err); return r && typeof r.then === 'function' ? r : mkSyncThenR2(r); } };
+        }
       },
-      getBoundingClientRect() { return { left, width, height, top: 100 }; },
-      querySelector(sel) { return sel === 'svg' ? svgEl : null; },
-      querySelectorAll(sel) {
-        if (sel === 'svg[aria-label]') return [];
-        if (sel === 'svg title') return titleEl ? [titleEl] : [];
-        return [];
-      }
+      catch() { return th; },
+      finally(cb) { if (typeof cb === 'function') cb(); return th; }
     };
+    return th;
   };
-
-  const makeMockRowWithBtns = (btns) => ({
-    closest() { return null; },
-    querySelectorAll(sel) {
-      if (sel.includes('button')) return btns;
-      return [];
-    }
-  });
-
-  const btnMore1 = makeMockBtn({ left: 10, haspopup: 'dialog', svgTitle: 'More', primitives: 3 });
-  const btnReply1 = makeMockBtn({ left: 40, haspopup: '', primitives: 1 });
-  const btnReact1 = makeMockBtn({ left: 70, haspopup: 'dialog', primitives: 2 });
-  assert(
-    dm2bAdapter._pickRowReplyButton(makeMockRowWithBtns([btnMore1, btnReply1, btnReact1])) === btnReply1,
-    '30a expected _pickRowReplyButton to pick unlabeled Reply in [More, Reply, React]'
-  );
-
-  const btnReact2 = makeMockBtn({ left: 10, haspopup: 'dialog', primitives: 2 });
-  const btnReply2 = makeMockBtn({ left: 40, haspopup: '', primitives: 1 });
-  const btnMore2 = makeMockBtn({ left: 70, haspopup: 'dialog', svgTitle: 'More', primitives: 3 });
-  assert(
-    dm2bAdapter._pickRowReplyButton(makeMockRowWithBtns([btnReact2, btnReply2, btnMore2])) === btnReply2,
-    '30b expected _pickRowReplyButton to pick unlabeled Reply in mirrored [React, Reply, More]'
-  );
-
-  const btnExtraUnlabeled = makeMockBtn({ left: 10, haspopup: '', primitives: 1 });
-  const btnLabeledReply = makeMockBtn({ left: 40, ariaLabel: 'Reply', haspopup: '', primitives: 2 });
-  assert(
-    dm2bAdapter._pickRowReplyButton(makeMockRowWithBtns([btnExtraUnlabeled, btnLabeledReply])) === btnLabeledReply,
-    '30c expected explicit aria-label="Reply" button to win highest priority'
-  );
-
-  const makeMsgRowEl = (text) => {
-    const autoNode = { innerText: text, textContent: text };
-    return {
-      innerText: text,
-      textContent: text,
-      closest() { return null; },
-      getBoundingClientRect() { return { height: 40, width: 240, left: 0, top: 0 }; },
-      querySelectorAll(sel) {
-        if (sel === '[dir="auto"]') return [autoNode];
-        return [];
+  const runSyncR2 = (p) => {
+    let out = null;
+    if (p && typeof p.then === 'function') p.then((v) => { out = v; });
+    return out;
+  };
+  const dm30Calls = [];
+  let dm30ExecCalls = 0;
+  let dm30QueryCalls = 0;
+  let dm30MockResp = {
+    ok: true,
+    status: 200,
+    url: 'https://www.threads.com/api/graphql',
+    body: JSON.stringify({
+      data: {
+        send_slide_text_message: {
+          thread_fbid: 'T30_FAKE',
+          message_id: 'M30_SENT_1',
+          timestamp_ms: 1730005000000,
+          content: { __typename: 'THMessageTextContent', text: 'Hello fictional reply' }
+        }
       }
-    };
-  };
-  const rowOldSub = makeMsgRowEl('hello there');
-  const rowOldExact = makeMsgRowEl('hello');
-  const rowNewExact = makeMsgRowEl('hello');
-  const gridContainer = { children: [rowOldSub, rowOldExact, rowNewExact] };
-  const mockGridEl = {
-    firstElementChild: gridContainer,
-    closest() { return null; },
-    getBoundingClientRect() { return { height: 400, width: 400, left: 0, top: 0 }; },
-    querySelectorAll() { return []; }
+    })
   };
   const dm30Sandbox = {
-    ...dm2bSandbox,
-    location: { href: 'https://www.threads.com/messages/t/t30/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/messages/t/t30/' },
+    console,
+    URL,
+    URLSearchParams,
+    JSON,
+    RegExp,
+    Promise: Object.assign(function FakeSyncP(fn) {
+      let resolved;
+      try { fn((v) => { resolved = v; }, () => {}); } catch (_) {}
+      return mkSyncThenR2(resolved);
+    }, { resolve: (v) => (v && typeof v.then === 'function' ? v : mkSyncThenR2(v)), reject: (e) => ({ then() { return this; }, catch(cb) { return mkSyncThenR2(cb(e)); } }) }),
+    Set,
+    Map,
+    WeakSet,
+    WeakMap,
+    Error,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    Math,
+    Date,
+    BigInt,
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: () => 0,
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
     document: {
-      contains() { return true; },
-      querySelector() { return null; },
-      querySelectorAll(sel) { return sel === '[role="grid"]' ? [mockGridEl] : []; }
+      cookie: 'csrftoken=fake_csrf_30',
+      contains() { return false; },
+      execCommand() { dm30ExecCalls++; return true; },
+      querySelector() { dm30QueryCalls++; return null; },
+      querySelectorAll() { dm30QueryCalls++; return []; }
+    },
+    fetch: (url, opts) => {
+      dm30Calls.push({ url, opts });
+      const snap = { ...dm30MockResp };
+      return mkSyncThenR2({
+        ok: snap.ok,
+        status: snap.status,
+        url: snap.url,
+        text: () => mkSyncThenR2(snap.body)
+      });
     }
   };
   dm30Sandbox.window = dm30Sandbox;
@@ -3054,58 +3076,94 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
     vm.runInContext(code, dm30Ctx, { filename: rel });
   }
-  const hitRow30 = dm30Ctx.window.TCO.DmAdapter._findNativeMsgRow('m30_latest', 'hello');
+  dm30Ctx.window.TCO.RelayClient.setTokens({ lsd: 'fake_lsd_30', fbDtsg: 'fake_dtsg_30' });
+  const dm30Store = new dm30Ctx.window.TCO.Store();
+  dm30Store.upsertDmData({
+    threads: [{ id: 'T30_FAKE', name: 'Fictional User', preview: 'Hi', lastActivityAt: 1730004000000 }],
+    activeThreadId: 'T30_FAKE'
+  });
+  dm30QueryCalls = 0;
+  dm30ExecCalls = 0;
+  const res30Reply = runSyncR2(dm30Ctx.window.TCO.DmAdapter.sendDmTextViaGraphql({
+    threadId: 'T30_FAKE',
+    text: 'Hello fictional reply',
+    replyToId: 'M30_ORIG'
+  }));
+  const body30Reply = new URLSearchParams(dm30Calls[0]?.opts?.body || '');
+  const vars30Reply = JSON.parse(body30Reply.get('variables') || '{}');
   assert(
-    hitRow30 === rowNewExact,
-    '30d expected _findNativeMsgRow to scan bottom-up and match latest exact [dir="auto"] row'
+    res30Reply?.ok === true &&
+    res30Reply.via === 'graphql' &&
+    res30Reply.messageId === 'M30_SENT_1' &&
+    body30Reply.get('doc_id') === '29519499080993582' &&
+    body30Reply.get('fb_api_req_friendly_name') === 'WmiSlideTextMessageMutation' &&
+    vars30Reply.text_body?.sensitive_string_value === 'Hello fictional reply' &&
+    vars30Reply.replied_to_message_id === 'M30_ORIG' &&
+    vars30Reply.thread_fbid === 'T30_FAKE' &&
+    vars30Reply.__relay_internal__pv__BarcelonaReportedMessageCoverEnabledrelayprovider === false &&
+    vars30Reply.__relay_internal__pv__BarcelonaMessagesHasLiveChatQnArelayprovider === true &&
+    vars30Reply.__relay_internal__pv__BarcelonaHasLiveChatCardRedesignrelayprovider === false &&
+    dm30ExecCalls === 0 &&
+    dm30QueryCalls === 0,
+    `30a pure GraphQL DM reply mismatch: res=${JSON.stringify(res30Reply)} vars=${JSON.stringify(vars30Reply)} exec=${dm30ExecCalls} dom=${dm30QueryCalls}`
   );
-
-  // 31. Phase 2-B fix: _pickRowMoreButton, _findNativeMsgRow for sharedPosts, and Store.removeDmMessage TTL anti-resurrection
-  casesRun++;
-  const btnMoreTitle = makeMockBtn({ left: 10, haspopup: '', svgTitle: 'More', primitives: 3 });
-  const btnOther31 = makeMockBtn({ left: 40, haspopup: '', primitives: 1 });
-  assert(
-    dm2bAdapter._pickRowMoreButton(makeMockRowWithBtns([btnOther31, btnMoreTitle])) === btnMoreTitle,
-    '31a expected _pickRowMoreButton to match unlabeled button with svg title="More"'
-  );
-  const btnMoreStruct = makeMockBtn({ left: 10, haspopup: 'dialog', svgTitle: '', primitives: 1 });
-  assert(
-    dm2bAdapter._pickRowMoreButton(makeMockRowWithBtns([btnOther31, btnMoreStruct])) === btnMoreStruct,
-    '31a expected _pickRowMoreButton structural fallback (haspopup="dialog" + 1 SVG primitive)'
-  );
-
-  const makeSharedRowEl = ({ href = '', text = '', imgSrc = '' } = {}) => {
-    const linkEl = href ? { getAttribute(n) { return n === 'href' ? href : ''; }, href } : null;
-    const imgEl = imgSrc ? { getAttribute(n) { return n === 'src' ? imgSrc : ''; }, src: imgSrc } : null;
-    return {
-      innerText: text,
-      textContent: text,
-      closest() { return null; },
-      getBoundingClientRect() { return { height: 80, width: 260, left: 0, top: 0 }; },
-      querySelectorAll(sel) {
-        if (sel === 'a[href]') return linkEl ? [linkEl] : [];
-        if (sel === 'img[src]') return imgEl ? [imgEl] : [];
-        return [];
+  // Plain send (no replyToId) -> replied_to_message_id: null; omitted text in response -> fallbackText preserved
+  dm30MockResp = {
+    ok: true,
+    status: 200,
+    url: 'https://www.threads.com/api/graphql',
+    body: JSON.stringify({
+      data: {
+        send_slide_text_message: {
+          thread_fbid: 'T30_FAKE',
+          message_id: 'M30_SENT_2',
+          timestamp_ms: 1730006000000
+        }
       }
-    };
+    })
   };
-  const sharedRowOld = makeSharedRowEl({ href: '/@alice/post/CODE123', text: 'Shared by @alice' });
-  const sharedRowLatest = makeSharedRowEl({ href: '/@alice/post/CODE123', text: 'Shared by @alice newer' });
-  const sharedRowTrunc = makeSharedRowEl({ text: 'Shared summary prefix ok — rest differs on client' });
-  const grid31Container = { children: [sharedRowOld, sharedRowTrunc, sharedRowLatest] };
-  const mockGrid31 = {
-    firstElementChild: grid31Container,
-    closest() { return null; },
-    getBoundingClientRect() { return { height: 420, width: 400, left: 0, top: 0 }; },
-    querySelectorAll() { return []; }
+  const res30Plain = runSyncR2(dm30Ctx.window.TCO.DmAdapter.sendDmTextViaGraphql({
+    threadId: 'T30_FAKE',
+    text: 'Plain fictional message'
+  }));
+  const vars30Plain = JSON.parse(new URLSearchParams(dm30Calls[1]?.opts?.body || '').get('variables') || '{}');
+  const ingested30 = dm30Store.getDmMessages('T30_FAKE').find((m) => m.id === 'M30_SENT_2');
+  assert(
+    res30Plain?.ok === true &&
+    vars30Plain.replied_to_message_id === null &&
+    ingested30?.text === 'Plain fictional message' &&
+    ingested30?.isSelf === true,
+    `30b fallbackText & isSelf mismatch: vars=${JSON.stringify(vars30Plain)} msg=${JSON.stringify(ingested30)}`
+  );
+  // readDmSnapshot reports canReply: true without any native DOM input
+  dm30Sandbox.location.pathname = '/messages/t/T30_FAKE/';
+  dm30Sandbox.location.href = 'https://www.threads.com/messages/t/T30_FAKE/';
+  const snap30 = dm30Ctx.window.TCO.DmAdapter.readDmSnapshot();
+  assert(
+    snap30?.dm?.activeChat?.canReply === true,
+    `30c expected canReply=true with zero DOM input, got ${JSON.stringify(snap30?.dm?.activeChat)}`
+  );
+
+  // 31. Round 2: Pure native GraphQL DM unsend (WmiSlideUnsendForEveryoneMessageMutation) + Store.removeDmMessage TTL
+  casesRun++;
+  const dm31Calls = [];
+  let dm31MockResp = {
+    ok: true,
+    status: 200,
+    url: 'https://www.threads.com/api/graphql',
+    body: JSON.stringify({ data: { slide_unsend_message: true } })
   };
   const dm31Sandbox = {
-    ...dm2bSandbox,
-    location: { href: 'https://www.threads.com/messages/t/t31/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/messages/t/t31/' },
-    document: {
-      contains() { return true; },
-      querySelector() { return null; },
-      querySelectorAll(sel) { return sel === '[role="grid"]' ? [mockGrid31] : []; }
+    ...dm30Sandbox,
+    fetch: (url, opts) => {
+      dm31Calls.push({ url, opts });
+      const snap = { ...dm31MockResp };
+      return mkSyncThenR2({
+        ok: snap.ok,
+        status: snap.status,
+        url: snap.url,
+        text: () => mkSyncThenR2(snap.body)
+      });
     }
   };
   dm31Sandbox.window = dm31Sandbox;
@@ -3124,41 +3182,31 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
     vm.runInContext(code, dm31Ctx, { filename: rel });
   }
-  const dm31Store = new dm31Ctx.window.TCO.Store();
-  dm31Store.upsertDmData({
-    threads: [{ id: 't31', name: 'Alice', preview: 'Shared', lastActivityAt: 1730004000000 }],
-    messagesByThreadId: {
-      t31: [
-        {
-          id: 'm31_link',
-          kind: 'message',
-          isSelf: false,
-          text: '',
-          timestamp: 1730003000000,
-          sharedPosts: [{ url: 'https://www.threads.com/@alice/post/CODE123', author: 'alice', text: '', thumb: '' }]
-        },
-        {
-          id: 'm31_trunc',
-          kind: 'message',
-          isSelf: false,
-          text: '',
-          timestamp: 1730003500000,
-          sharedPosts: [{ url: '', author: 'bob', text: 'Shared summary prefix ok that got truncated…', thumb: '' }]
-        }
-      ]
-    },
-    activeThreadId: 't31'
-  });
-  const hitSharedLink = dm31Ctx.window.TCO.DmAdapter._findNativeMsgRow('m31_link');
+  dm31Ctx.window.TCO.RelayClient.setTokens({ lsd: 'fake_lsd_31', fbDtsg: 'fake_dtsg_31' });
+  const unsendOpt31 = runSyncR2(dm31Ctx.window.TCO.DmAdapter.unsendDm('opt-12345'));
   assert(
-    hitSharedLink === sharedRowLatest,
-    '31b expected _findNativeMsgRow to match latest sharedPosts row via /post/CODE123 link'
+    unsendOpt31?.ok === false && unsendOpt31.reason === 'missing_id' && dm31Calls.length === 0,
+    `31a expected opt-* unsend to return missing_id without fetch, got ${JSON.stringify(unsendOpt31)}`
   );
-  const hitSharedTrunc = dm31Ctx.window.TCO.DmAdapter._findNativeMsgRow('m31_trunc');
+  const unsendOk31 = runSyncR2(dm31Ctx.window.TCO.DmAdapter.unsendDm('M31_FAKE'));
+  const body31 = new URLSearchParams(dm31Calls[0]?.opts?.body || '');
+  const vars31 = JSON.parse(body31.get('variables') || '{}');
   assert(
-    hitSharedTrunc === sharedRowTrunc,
-    '31b expected _findNativeMsgRow to match sharedPosts row via 24-char prefix when summary is truncated'
+    unsendOk31?.ok === true &&
+    unsendOk31.via === 'graphql' &&
+    unsendOk31.messageId === 'M31_FAKE' &&
+    body31.get('doc_id') === '29219538821013908' &&
+    body31.get('fb_api_req_friendly_name') === 'WmiSlideUnsendForEveryoneMessageMutation' &&
+    vars31.message_id === 'M31_FAKE' &&
+    /^\d+$/.test(String(vars31.offline_threading_id || '')),
+    `31b pure GraphQL unsend mismatch: res=${JSON.stringify(unsendOk31)} vars=${JSON.stringify(vars31)}`
   );
+  dm31MockResp = { ok: true, status: 200, url: 'https://www.threads.com/api/graphql', body: JSON.stringify({ data: { slide_unsend_message: false } }) };
+  const unsendFalse31 = runSyncR2(dm31Ctx.window.TCO.DmAdapter.unsendDm('M31_FAKE'));
+  assert(unsendFalse31?.ok === false && unsendFalse31.reason === 'graphql_error', `31b slide_unsend_message:false must return graphql_error, got ${JSON.stringify(unsendFalse31)}`);
+  dm31MockResp = { ok: true, status: 200, url: 'https://www.threads.com/login/', body: '' };
+  const unsendLogin31 = runSyncR2(dm31Ctx.window.TCO.DmAdapter.unsendDm('M31_FAKE'));
+  assert(unsendLogin31?.ok === false && unsendLogin31.reason === 'session_expired', `31b /login unsend must return session_expired, got ${JSON.stringify(unsendLogin31)}`);
 
   const store31 = new tco.Store();
   store31.upsertDmData({
@@ -7638,14 +7686,18 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     assert(rNet && rNet.ok === false && rNet.reason === 'network_error', `57a expected network_error, got ${JSON.stringify(rNet)}`);
 
     // 57b: toggleRepost migrated — /login -> session_expired & NDJSON success; static zero direct /api/graphql fetch
+    const store57 = new rcSandbox57.TCO.Store(rcSandbox57.TCO.DEFAULT_CONFIG);
+    store57.upsertEntities({
+      posts: [rcSandbox57.TCO.Schema.createPostRecord({ id: 'p57', pk: '111222333', username: 'fictional_57', text: 'Post 57' })]
+    });
     rcSandbox57.TCO.FeedAdapter.handleRelayTapMessage({
-      meta: { friendlyName: 'useTHCreateRepostMutation', docId: '999999', lsd: 'lsd_tok_57', fbDtsg: 'dtsg_tok_57', ok: true, variables: { media_id: '111' } },
+      meta: { friendlyName: 'useTHCreateRepostMutation', docId: '999999', lsd: 'lsd_tok_57', fbDtsg: 'dtsg_tok_57', ok: true, variables: { mediaID: '111222333' } },
       payload: {}
     });
     mockFetchImpl57 = mkSyncFetch57({ ok: true, status: 200, url: 'https://www.threads.com/login/' });
     const repExp57 = runSync57(rcSandbox57.TCO.FeedAdapter.toggleRepost('p57', true));
     assert(repExp57 && repExp57.ok === false && repExp57.reason === 'session_expired', `57b toggleRepost /login must return session_expired, got ${JSON.stringify(repExp57)}`);
-    mockFetchImpl57 = mkSyncFetch57({ ok: true, status: 200, body: 'for (;;);\n{"data":{"create_repost":{"ok":true}}}\n{"extensions":{"is_final":true}}' });
+    mockFetchImpl57 = mkSyncFetch57({ ok: true, status: 200, body: 'for (;;);\n{"data":{"record":{"repost":{"text_post_app_info":{"share_info":{"reposted_post":{"text_post_app_info":{"repost_count":2,"share_info":{"is_reposted_by_viewer":true}}}}}}}}}\n{"extensions":{"is_final":true}}' });
     const repOk57 = runSync57(rcSandbox57.TCO.FeedAdapter.toggleRepost('p57', true));
     assert(repOk57 && repOk57.ok === true && repOk57.via === 'graphql', `57b toggleRepost NDJSON must succeed, got ${JSON.stringify(repOk57)}`);
 
@@ -7793,6 +7845,200 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
       const langTernary = stripped.match(/\b(?:store\.lang\(\)|lang)\s*===\s*['"]zh-Hant['"]\s*\?/);
       assert(!langTernary, `57e hardcoded lang === 'zh-Hant' ? ternary in app/views/${fname}`);
     }
+  }
+
+  // Case 58: Round 2 pure native GraphQL — Repost/Unrepost, dm-view flows, static dead-code checks
+  casesRun++;
+  {
+    const mkThen58 = (val) => {
+      const th = {
+        then(onFulfilled) {
+          if (typeof onFulfilled !== 'function') return th;
+          try {
+            const res = onFulfilled(val);
+            return res && typeof res.then === 'function' ? res : mkThen58(res);
+          } catch (err) {
+            return { then() { return this; }, catch(onRej) { const r = onRej(err); return r && typeof r.then === 'function' ? r : mkThen58(r); } };
+          }
+        },
+        catch() { return th; },
+        finally(cb) { if (typeof cb === 'function') cb(); return th; }
+      };
+      return th;
+    };
+    const runSync58 = (p) => {
+      let out = null;
+      if (p && typeof p.then === 'function') p.then((v) => { out = v; });
+      return out;
+    };
+    // 58a: Repost/Unrepost native GraphQL contract (strictly fictional IDs)
+    const calls58 = [];
+    let mockResp58 = { ok: true, status: 200, url: 'https://www.threads.com/api/graphql', body: '{}' };
+    const sb58 = {
+      console, URL, URLSearchParams, JSON, RegExp, Promise, Set, Map, WeakSet, WeakMap, Error,
+      Object, Array, String, Number, Boolean, Math, Date, setTimeout, clearTimeout,
+      location: { origin: 'https://www.threads.com', protocol: 'https:', pathname: '/', href: 'https://www.threads.com/' },
+      document: { cookie: 'csrftoken=fake_58', querySelector: () => null, querySelectorAll: () => [] },
+      fetch: (url, opts) => {
+        calls58.push({ url, opts });
+        const snap = { ...mockResp58 };
+        return mkThen58({ ok: snap.ok, status: snap.status, url: snap.url, text: () => mkThen58(snap.body) });
+      }
+    };
+    sb58.window = sb58; sb58.self = sb58; sb58.globalThis = sb58;
+    const ctx58 = vm.createContext(sb58);
+    for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/relay-parser.js', 'app/extractors/feed-adapter.js']) {
+      vm.runInContext(fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8'), ctx58, { filename: rel });
+    }
+    ctx58.TCO.RelayClient.setTokens({ lsd: 'fake_lsd_58', fbDtsg: 'fake_dtsg_58' });
+    const st58 = new ctx58.TCO.Store(ctx58.TCO.DEFAULT_CONFIG);
+    st58.upsertEntities({ posts: [ctx58.TCO.Schema.createPostRecord({ id: 'P58_CODE', pk: '555000111', username: 'fictional_author', text: 'Sample post', reposts: 1 })] });
+
+    mockResp58 = {
+      ok: true, status: 200, url: 'https://www.threads.com/api/graphql',
+      body: JSON.stringify({
+        data: { record: { repost: { text_post_app_info: { share_info: { reposted_post: { text_post_app_info: { repost_count: 5, share_info: { is_reposted_by_viewer: true } } } } } } } }
+      })
+    };
+    const repOn58 = runSync58(ctx58.TCO.FeedAdapter.toggleRepost('P58_CODE', true));
+    const p58OnBody = new URLSearchParams(calls58[0]?.opts?.body || '');
+    const p58OnVars = JSON.parse(p58OnBody.get('variables') || '{}');
+    assert(
+      repOn58?.ok === true && repOn58.reposts === 5 && repOn58.isReposted === true &&
+      p58OnBody.get('doc_id') === '29581270998169101' &&
+      p58OnVars.mediaID === '555000111' &&
+      p58OnVars.containerModule === 'ig_text_post_permalink',
+      `58a create repost failed: res=${JSON.stringify(repOn58)} vars=${JSON.stringify(p58OnVars)}`
+    );
+
+    mockResp58 = {
+      ok: true, status: 200, url: 'https://www.threads.com/api/graphql',
+      body: JSON.stringify({ data: { record: { __typename: 'XDTTextAppDeleteRepostResponse' } } })
+    };
+    const repOff58 = runSync58(ctx58.TCO.FeedAdapter.toggleRepost('P58_CODE', false));
+    const p58OffBody = new URLSearchParams(calls58[1]?.opts?.body || '');
+    const p58OffVars = JSON.parse(p58OffBody.get('variables') || '{}');
+    assert(
+      repOff58?.ok === true && repOff58.isReposted === false &&
+      p58OffBody.get('doc_id') === '40518675027746527' &&
+      p58OffVars.mediaID === '555000111',
+      `58a delete repost failed: res=${JSON.stringify(repOff58)} vars=${JSON.stringify(p58OffVars)}`
+    );
+
+    // Missing pk with failed detail fetch -> missing_media_id
+    mockResp58 = { ok: false, status: 404, url: 'https://www.threads.com/@u/post/NO_PK_58', body: '' };
+    const repMissing58 = runSync58(ctx58.TCO.FeedAdapter.toggleRepost('NO_PK_58', true));
+    assert(repMissing58?.ok === false && repMissing58.reason === 'missing_media_id', `58a expected missing_media_id, got ${JSON.stringify(repMissing58)}`);
+
+    // /login -> session_expired
+    mockResp58 = { ok: true, status: 200, url: 'https://www.threads.com/login/', body: '' };
+    const repLogin58 = runSync58(ctx58.TCO.FeedAdapter.toggleRepost('P58_CODE', true));
+    assert(repLogin58?.ok === false && repLogin58.reason === 'session_expired', `58a expected session_expired, got ${JSON.stringify(repLogin58)}`);
+
+    // 58b: dm-view.js pure GraphQL send & unsend flows
+    const origDmAdapter58 = tco.DmAdapter;
+    const origRuntime58 = tco.Runtime;
+    const origSetTimeout58 = sandbox.setTimeout;
+    const origClearTimeout58 = sandbox.clearTimeout;
+    const origPromise58 = sandbox.Promise;
+    const toasts58 = [];
+    const scheduled58 = [];
+    let inboxCalls58 = 0;
+    let threadFetchCalls58 = 0;
+    let resyncCalls58 = 0;
+    try {
+      sandbox.setTimeout = (fn, ms) => { scheduled58.push({ fn, ms }); return scheduled58.length; };
+      sandbox.clearTimeout = () => {};
+      sandbox.Promise = { resolve: (v) => (v && typeof v.then === 'function' ? v : mkThen58(v)) };
+      tco.Runtime = { ...(origRuntime58 || {}), resync() { resyncCalls58++; }, syncUnreadTabTitle() {} };
+      tco.DmAdapter = {
+        ...(origDmAdapter58 || {}),
+        fetchDmInbox() { inboxCalls58++; return mkThen58({ ok: true }); },
+        fetchDmThreadMessages() { threadFetchCalls58++; return mkThen58({ ok: true }); },
+        unsendDm(mid) { return mkThen58({ ok: true, via: 'graphql', messageId: mid }); }
+      };
+      const dvStore58 = new tco.Store({ ...tco.DEFAULT_CONFIG, enableBetaFeatures: true, uiLang: 'en' });
+      dvStore58.upsertDmData({
+        threads: [{ id: 'T58_VIEW', name: 'Fictional Peer', preview: 'Old', lastActivityAt: 1000 }],
+        messagesByThreadId: { T58_VIEW: [{ id: 'M58_REAL_OLD', kind: 'message', isSelf: true, text: 'Old', timestamp: 1000 }] },
+        activeThreadId: 'T58_VIEW'
+      });
+      const input58 = { value: 'Hi there' };
+      const ctx58v = {
+        store: dvStore58,
+        root: { querySelector: () => null },
+        videoMirror: { stop() {}, isActive() { return false; } },
+        toast(m) { toasts58.push(m); },
+        render() {}, renderAll() {}
+      };
+      const okSend58 = tco.DmView.finalizeDmSendResult(ctx58v, {
+        tid: 'T58_VIEW', text: 'Hi there', hadFiles: false,
+        res: { ok: true, via: 'graphql', messageId: 'M58_REAL_NEW', timestampMs: 2000 },
+        input: input58
+      });
+      const msgsAfterSend58 = dvStore58.getDmMessages('T58_VIEW');
+      assert(
+        okSend58 === true &&
+        input58.value === '' &&
+        !msgsAfterSend58.some((m) => String(m.id || '').startsWith('opt-')) &&
+        dvStore58.getDmThreads().find((t) => t.id === 'T58_VIEW')?.preview === 'Hi there' &&
+        threadFetchCalls58 === 0 &&
+        resyncCalls58 === 0,
+        `58b pure GraphQL finalizeDmSendResult failed: msgs=${JSON.stringify(msgsAfterSend58)} threadFetch=${threadFetchCalls58} resync=${resyncCalls58}`
+      );
+      const inputFail58 = { value: 'Keep me' };
+      const failSend58 = tco.DmView.finalizeDmSendResult(ctx58v, {
+        tid: 'T58_VIEW', text: 'Keep me', hadFiles: false,
+        res: { ok: false, reason: 'session_expired' },
+        input: inputFail58
+      });
+      assert(
+        failSend58 === false &&
+        inputFail58.value === 'Keep me' &&
+        toasts58.includes(dvStore58.t().toasts.sessionExpired),
+        `58b failed send must preserve input & toast sessionExpired, got val=${inputFail58.value} toasts=${JSON.stringify(toasts58)}`
+      );
+      // confirmUnsend success removes message and calls fetchDmInbox once
+      tco.DmView.confirmUnsend(ctx58v, 'M58_REAL_OLD');
+      assert(
+        dvStore58.getDmMessages('T58_VIEW').length === 0 &&
+        inboxCalls58 === 1 &&
+        resyncCalls58 === 0,
+        `58b confirmUnsend success mismatch: msgs=${dvStore58.getDmMessages('T58_VIEW').length} inbox=${inboxCalls58} resync=${resyncCalls58}`
+      );
+      // confirmUnsend session_expired keeps message and toasts sessionExpired
+      dvStore58.upsertDmData({ messagesByThreadId: { T58_VIEW: [{ id: 'M58_KEEP', kind: 'message', isSelf: true, text: 'Keep', timestamp: 3000 }] } });
+      toasts58.length = 0;
+      tco.DmAdapter.unsendDm = () => mkThen58({ ok: false, reason: 'session_expired' });
+      tco.DmView.confirmUnsend(ctx58v, 'M58_KEEP');
+      assert(
+        dvStore58.getDmMessages('T58_VIEW').some((m) => m.id === 'M58_KEEP') &&
+        toasts58.includes(dvStore58.t().toasts.sessionExpired),
+        `58b confirmUnsend session_expired mismatch: toasts=${JSON.stringify(toasts58)}`
+      );
+    } finally {
+      tco.DmAdapter = origDmAdapter58;
+      tco.Runtime = origRuntime58;
+      sandbox.setTimeout = origSetTimeout58;
+      sandbox.clearTimeout = origClearTimeout58;
+      sandbox.Promise = origPromise58;
+    }
+
+    // 58c: Static dead-code removal guardrails
+    const dmSrc58 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/extractors/dm-adapter.js'), 'utf8');
+    for (const deadSym of ['armNativeReply', 'hoverRowForToolbar', 'pickRowReplyButton', 'pickRowMoreButton', 'findNativeMsgRow', '_pickRowReplyButton', '_pickRowMoreButton', '_findNativeMsgRow']) {
+      assert(!dmSrc58.includes(deadSym), `58c dm-adapter.js still contains dead legacy DOM symbol: ${deadSym}`);
+    }
+    const faSrc58 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/extractors/feed-adapter.js'), 'utf8');
+    const repFnStart58 = faSrc58.indexOf('function toggleRepost(');
+    const repFnEnd58 = faSrc58.indexOf('function toggleSave(');
+    const repFnBody58 = faSrc58.slice(repFnStart58, repFnEnd58);
+    assert(
+      repFnStart58 > 0 && repFnEnd58 > repFnStart58 &&
+      !repFnBody58.includes('triggerPostAction') &&
+      !repFnBody58.includes('dismissGuestSignInDialog'),
+      '58c toggleRepost must not contain legacy DOM fallback calls'
+    );
   }
 
   return casesRun;

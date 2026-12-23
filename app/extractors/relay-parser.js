@@ -2832,6 +2832,84 @@
         }
       }
 
+      const textSendObj = cur.send_slide_text_message;
+      if (textSendObj && typeof textSendObj === 'object') {
+        const msgCandidate =
+          (textSendObj.message && typeof textSendObj.message === 'object' ? textSendObj.message : null) ||
+          (textSendObj.slide_message && typeof textSendObj.slide_message === 'object' ? textSendObj.slide_message : null) ||
+          (textSendObj.node && typeof textSendObj.node === 'object' ? textSendObj.node : null) ||
+          textSendObj;
+        const sendTid = String(
+          textSendObj.thread_fbid ||
+          textSendObj.thread_id ||
+          textSendObj.thread?.id ||
+          textSendObj.thread?.thread_fbid ||
+          msgCandidate?.thread_fbid ||
+          msgCandidate?.thread_id ||
+          msgCandidate?.as_micg_interface?.thread_id ||
+          opts.targetThreadId ||
+          extractThreadIdFromMeta(meta) ||
+          activeId ||
+          ''
+        ).trim();
+        if (sendTid) {
+          const miSent = (msgCandidate.as_micg_interface && typeof msgCandidate.as_micg_interface === 'object')
+            ? msgCandidate.as_micg_interface
+            : msgCandidate;
+          const explicitViewerFlag =
+            typeof miSent.is_sent_by_viewer === 'boolean' ? miSent.is_sent_by_viewer :
+            (typeof msgCandidate.is_sent_by_viewer === 'boolean' ? msgCandidate.is_sent_by_viewer : undefined);
+          const senderFbid = String(miSent.sender_fbid || miSent.sender?.id || msgCandidate.sender_fbid || '').trim();
+          const knownOther = Boolean(viewerFbid && senderFbid && senderFbid !== viewerFbid);
+          const fallbackText = typeof opts.fallbackText === 'string' ? opts.fallbackText.trim() : '';
+          const fallbackReply = opts.fallbackReplyTo && typeof opts.fallbackReplyTo === 'object'
+            ? (TCO.Schema.normalizeDmReplyRef ? TCO.Schema.normalizeDmReplyRef(opts.fallbackReplyTo) : opts.fallbackReplyTo)
+            : null;
+          const parsedSent = parseSlideMessageEntry(msgCandidate, sendTid, 0);
+          let finalSent = null;
+          if (parsedSent) {
+            const nextIsSelf = explicitViewerFlag !== undefined
+              ? explicitViewerFlag
+              : (!knownOther ? true : Boolean(parsedSent.isSelf));
+            const needsFallbackText = Boolean(
+              fallbackText &&
+              !parsedSent.media?.length &&
+              !parsedSent.sharedPosts?.length &&
+              (!String(parsedSent.text || '').trim() || parsedSent.text === '[Attachment]' || parsedSent.text === '[Media]')
+            );
+            finalSent = {
+              ...parsedSent,
+              isSelf: nextIsSelf,
+              ...(needsFallbackText ? { text: fallbackText, hasMedia: false } : {}),
+              ...(!parsedSent.replyTo && fallbackReply ? { replyTo: fallbackReply } : {})
+            };
+          } else if (fallbackText) {
+            const sentMid = String(
+              miSent.message_id || miSent.id || msgCandidate.id || miSent.offline_threading_id || miSent.item_id || `dm-${sendTid}-0`
+            ).trim();
+            const sentTs = formatDmTimestampMs(
+              miSent.timestamp_ms || msgCandidate.timestamp_ms || miSent.timestamp || msgCandidate.created_at || 0
+            ) || Date.now();
+            finalSent = TCO.Schema.createDmMessageRecord({
+              id: sentMid,
+              kind: 'message',
+              isSelf: explicitViewerFlag !== undefined ? explicitViewerFlag : !knownOther,
+              text: fallbackText,
+              timestamp: sentTs,
+              media: [],
+              sharedPosts: [],
+              hasMedia: false,
+              isUnavailable: false,
+              replyTo: extractSlideReplyTo(miSent, msgCandidate, null, viewerFbid, viewerIgid, vId) || fallbackReply,
+              reactions: extractSlideReactions(miSent, msgCandidate, null, viewerFbid, viewerIgid, vId)
+            });
+          }
+          if (finalSent) {
+            mergeThreadMessagesIntoBatch(sendTid, [finalSent]);
+          }
+        }
+      }
+
       const vals = Object.values(cur);
       for (let i = vals.length - 1; i >= 0; i--) {
         const val = vals[i];

@@ -258,8 +258,10 @@
   const DM_QUERY_BLACKLIST_RE = /ThreadList|Inbox|Mailbox|Folder|ThreadsByFolder|Pending|Request|Search/i;
   const DM_SEND_MUTATION_RE = /Send|Reply|Reaction|Unsend|Direct.*Mutation|Slide.*Mutation|THMessaging.*Mutation/i;
   const DM_SHARE_MUTATION_RE = /^WmiSlideThreadsPostShareMutation$/i;
+  const DM_TEXT_SEND_MUTATION_RE = /^WmiSlideTextMessageMutation$/i;
+  const DM_UNSEND_MUTATION_RE = /^WmiSlideUnsendForEveryoneMessageMutation$/i;
   const DM_NON_TEXT_SEND_MUTATION_RE = /(?:PostShareMutation|Create1To1Mutation)/i;
-  const REQUIRED_SHARE_POST_PV_FLAGS = {
+  const REQUIRED_DM_SEND_PV_FLAGS = {
     __relay_internal__pv__BarcelonaReportedMessageCoverEnabledrelayprovider: false,
     __relay_internal__pv__BarcelonaMessagesHasLiveChatQnArelayprovider: true,
     __relay_internal__pv__BarcelonaHasLiveChatCardRedesignrelayprovider: false
@@ -267,7 +269,16 @@
   const DEFAULT_SHARE_POST_TO_DM_QUERY = {
     friendlyName: 'WmiSlideThreadsPostShareMutation',
     docId: '29652099357732624',
-    pvFlags: { ...REQUIRED_SHARE_POST_PV_FLAGS }
+    pvFlags: { ...REQUIRED_DM_SEND_PV_FLAGS }
+  };
+  const DEFAULT_TEXT_MESSAGE_MUTATION = {
+    friendlyName: 'WmiSlideTextMessageMutation',
+    docId: '29519499080993582',
+    pvFlags: { ...REQUIRED_DM_SEND_PV_FLAGS }
+  };
+  const DEFAULT_UNSEND_MESSAGE_MUTATION = {
+    friendlyName: 'WmiSlideUnsendForEveryoneMessageMutation',
+    docId: '29219538821013908'
   };
   const loggedDmSendShapes = new Set();
   const DM_THREAD_ID_KEYS = ['thread_id', 'threadId', 'threadID', 'thread_fbid', 'threadFbid', 'slide_thread_id', 'id'];
@@ -310,6 +321,8 @@
     },
     olderMessagesQuery: null,
     sharePostQuery: null,
+    textMessageQuery: null,
+    unsendMessageQuery: null,
     get pvFlags() {
       return RC()?.getPvFlags?.() || Object.create(null);
     }
@@ -593,6 +606,27 @@
       return false;
     }
 
+    if (friendlyName && DM_TEXT_SEND_MUTATION_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.textMessageQuery = {
+          friendlyName,
+          docId,
+          pvFlags: { ...harvestedPv }
+        };
+      }
+      return false;
+    }
+
+    if (friendlyName && DM_UNSEND_MUTATION_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.unsendMessageQuery = {
+          friendlyName,
+          docId
+        };
+      }
+      return false;
+    }
+
     if (friendlyName && DM_NON_TEXT_SEND_MUTATION_RE.test(friendlyName)) {
       return false;
     }
@@ -704,7 +738,7 @@
         partnerName: matched?.name || matched?.partnerUsername || 'Direct Message',
         partnerUsername: matched?.partnerUsername || '',
         messages: msgs,
-        canReply: Boolean(activeThreadId && findDmInput())
+        canReply: Boolean(activeThreadId)
       };
     }
 
@@ -1268,447 +1302,23 @@
 
   let sendLocked = false;
 
-  const normText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-
-  function getAllBtnLabels(el) {
-    if (!el) return [];
-    const labels = new Set();
-    const add = (val) => {
-      const n = normText(val);
-      if (n) labels.add(n);
-    };
-    add(controlLabel(el));
-    add(el.getAttribute?.('aria-label'));
-    add(el.getAttribute?.('title'));
-    if (typeof el.querySelectorAll === 'function') {
-      for (const svg of el.querySelectorAll('svg[aria-label]')) {
-        add(svg.getAttribute?.('aria-label'));
-      }
-      for (const titleEl of el.querySelectorAll('svg title')) {
-        add(titleEl.textContent);
-      }
+  function buildRequiredDmSendPvFlags(queryPvFlags) {
+    const allMergedPv = RC().mergePvFlags(REQUIRED_DM_SEND_PV_FLAGS, queryPvFlags);
+    const mergedPv = { ...REQUIRED_DM_SEND_PV_FLAGS };
+    for (const key of Object.keys(REQUIRED_DM_SEND_PV_FLAGS)) {
+      if (allMergedPv[key] !== undefined) mergedPv[key] = allMergedPv[key];
     }
-    add(el.innerText);
-    add(el.textContent);
-    return Array.from(labels);
-  }
-
-  const REPLY_BTN_RE = /^(Reply|Reply to|Reply to message|回覆|回覆訊息|回复)$/i;
-  const MORE_BTN_RE = /^(More|More options|更多|更多選項)$/i;
-  const NON_REPLY_BTN_RE = /^(React|Emoji|Add reaction|Edit|Copy|Unsend|Delete|表情|心情|編輯|複製|收回|刪除)/i;
-  const CANCEL_REPLY_RE = /^(Cancel reply|Remove reply|Cancel|Close|取消回覆|取消回复|移除回覆|取消|關閉|关闭)$/i;
-  const REPLYING_TEXT_RE = /replying\s+to|正在回覆|回覆給|已選擇回覆/i;
-  const PLACEHOLDER_MSG_RE = /^\[(Media|Attachment|Shared Post)\]$/i;
-
-  function getVisibleSmallRowButtons(row) {
-    if (!row || typeof row.querySelectorAll !== 'function') return [];
-    return Array.from(row.querySelectorAll('button, [role="button"]'))
-      .filter((b) => {
-        if (isForeign(b) || b.closest?.('[hidden]')) return false;
-        const r = b.getBoundingClientRect?.();
-        return Boolean(r && r.width >= 16 && r.width <= 48 && r.height >= 16 && r.height <= 48);
-      })
-      .sort((a, b) => (a.getBoundingClientRect?.().left || 0) - (b.getBoundingClientRect?.().left || 0));
-  }
-
-  function hoverRowForToolbar(row) {
-    if (!row) return;
-    let bubble = row.querySelector?.('[dir="auto"]') || row.querySelector?.('a[href*="/post/"], a[href*="/t/"]') || null;
-    if (!bubble && typeof row.querySelectorAll === 'function') {
-      let bestArea = 0;
-      for (const el of row.querySelectorAll('img, video')) {
-        if (isForeign(el) || el.closest?.('[hidden]')) continue;
-        const r = el.getBoundingClientRect?.();
-        if (!r || r.width < 48 || r.height <= 0) continue;
-        const area = r.width * r.height;
-        if (area > bestArea) {
-          bestArea = area;
-          bubble = el;
+    if (queryPvFlags && typeof queryPvFlags === 'object') {
+      for (const [k, v] of Object.entries(queryPvFlags)) {
+        if (Object.prototype.hasOwnProperty.call(REQUIRED_DM_SEND_PV_FLAGS, k) && v !== undefined) {
+          mergedPv[k] = v;
         }
       }
     }
-    if (!bubble) bubble = row;
-
-    const hoverChain = [];
-    let curHover = bubble;
-    for (let depth = 0; depth < 10 && curHover; depth++) {
-      hoverChain.push(curHover);
-      if (curHover === row) break;
-      curHover = curHover.parentElement;
+    for (const [k, defVal] of Object.entries(REQUIRED_DM_SEND_PV_FLAGS)) {
+      if (mergedPv[k] === undefined) mergedPv[k] = defVal;
     }
-    if (!hoverChain.includes(row)) hoverChain.push(row);
-
-    for (const node of hoverChain) {
-      const rect = node.getBoundingClientRect?.();
-      const clientX = rect ? rect.left + rect.width / 2 : 0;
-      const clientY = rect ? rect.top + rect.height / 2 : 0;
-      if (typeof PointerEvent === 'function') {
-        for (const [evName, bubbles] of [['pointerover', true], ['pointerenter', false], ['pointermove', true]]) {
-          try {
-            node.dispatchEvent(new PointerEvent(evName, { bubbles, cancelable: true, clientX, clientY, pointerType: 'mouse' }));
-          } catch (_) {}
-        }
-      }
-      for (const [evName, bubbles] of [['mouseover', true], ['mouseenter', false], ['mousemove', true]]) {
-        try {
-          node.dispatchEvent(new MouseEvent(evName, { bubbles, cancelable: true, clientX, clientY }));
-        } catch (_) {}
-      }
-    }
-  }
-
-  function pickRowMoreButton(row) {
-    const smallBtns = getVisibleSmallRowButtons(row);
-    if (!smallBtns.length) return null;
-
-    const labeledHit = smallBtns.find((b) => getAllBtnLabels(b).some((lbl) => MORE_BTN_RE.test(lbl)));
-    if (labeledHit) return labeledHit;
-
-    const structHit = smallBtns.find((b) => {
-      const popup = String(b.getAttribute?.('aria-haspopup') || '').trim().toLowerCase();
-      if (popup !== 'dialog') return false;
-      const svg = b.querySelector?.('svg');
-      if (!svg || typeof svg.querySelectorAll !== 'function') return false;
-      return svg.querySelectorAll('path, circle, line, polyline, polygon, rect').length === 1;
-    });
-    return structHit || null;
-  }
-
-  function pickRowReplyButton(row) {
-    const smallBtns = getVisibleSmallRowButtons(row);
-    if (!smallBtns.length) return null;
-
-    const labeledHit = smallBtns.find((b) => getAllBtnLabels(b).some((lbl) => REPLY_BTN_RE.test(lbl)));
-    if (labeledHit) return labeledHit;
-
-    const candidates = smallBtns.filter((b) => {
-      const labels = getAllBtnLabels(b);
-      if (labels.some((lbl) => MORE_BTN_RE.test(lbl) || NON_REPLY_BTN_RE.test(lbl))) return false;
-      const popup = String(b.getAttribute?.('aria-haspopup') || '').trim().toLowerCase();
-      if (popup === 'dialog' || popup === 'menu') return false;
-      if (!b.querySelector?.('svg')) return false;
-      return true;
-    });
-    if (!candidates.length) return null;
-    if (candidates.length === 1) return candidates[0];
-
-    const singlePrim = candidates.filter((b) => {
-      const svg = b.querySelector?.('svg');
-      if (!svg || typeof svg.querySelectorAll !== 'function') return false;
-      return svg.querySelectorAll('path, circle, line, polyline, polygon, rect').length === 1;
-    });
-    let pool = singlePrim.length ? singlePrim : candidates;
-    if (pool.length === 1) return pool[0];
-    const moreBtn = pickRowMoreButton(row);
-    if (moreBtn) {
-      const shared = pool.filter((b) =>
-        (moreBtn.parentElement && b.parentElement === moreBtn.parentElement) ||
-        (moreBtn.parentElement?.parentElement && b.parentElement?.parentElement === moreBtn.parentElement.parentElement)
-      );
-      if (shared.length) pool = shared;
-      if (pool.length === 1) return pool[0];
-    }
-    if (smallBtns.length === 3 && pool.includes(smallBtns[1])) return smallBtns[1];
-    return pool[0];
-  }
-
-  function findNativeMsgRow(msgId, fallbackText = '') {
-    const isValidRow = (el) => {
-      if (!el || !document.contains(el) || isForeign(el) || el.closest?.('[hidden]')) return false;
-      const r = el.getBoundingClientRect?.();
-      return Boolean(r && r.height >= 16);
-    };
-
-    const cached = msgId ? dmRowIndex.get(msgId) : null;
-    if (isValidRow(cached)) return cached;
-
-    const grid = activeDmGrid();
-    if (!grid) return null;
-
-    let rawRows = grid.firstElementChild ? Array.from(grid.firstElementChild.children) : [];
-    if (!rawRows.length && typeof grid.querySelectorAll === 'function') {
-      rawRows = Array.from(grid.querySelectorAll('[role="row"]'));
-    }
-    const rows = rawRows.filter(isValidRow);
-    if (!rows.length) return null;
-
-    const tid = getDmThreadId();
-    const targetMsg = tid && msgId ? (TCO.Store?.getDmMessages?.(tid) || []).find((m) => m.id === msgId) : null;
-    const msgTextNorm = normText(targetMsg?.text);
-    const fbNorm = normText(fallbackText);
-    const needle = msgTextNorm || (fbNorm && !PLACEHOLDER_MSG_RE.test(fbNorm) ? fbNorm : '');
-
-    let matched = null;
-    if (needle) {
-      for (let i = rows.length - 1; i >= 0; i--) {
-        const r = rows[i];
-        const autoNodes = typeof r.querySelectorAll === 'function' ? Array.from(r.querySelectorAll('[dir="auto"]')) : [];
-        const hasExactAuto = autoNodes.some((n) => normText(n.innerText || n.textContent) === needle);
-        if (hasExactAuto || normText(r.innerText || r.textContent) === needle) {
-          matched = r;
-          break;
-        }
-      }
-      if (!matched) {
-        for (let i = rows.length - 1; i >= 0; i--) {
-          const r = rows[i];
-          if (normText(r.innerText || r.textContent).includes(needle)) {
-            matched = r;
-            break;
-          }
-        }
-      }
-    } else if (Array.isArray(targetMsg?.media) && targetMsg.media.length) {
-      const mediaUrl = String(targetMsg.media[0]?.url || targetMsg.media[0]?.poster || '').trim();
-      const basePath = mediaUrl.split(/[?#]/)[0];
-      const token = basePath.split('/').pop() || '';
-      if (token.length >= 10) {
-        for (let i = rows.length - 1; i >= 0; i--) {
-          const r = rows[i];
-          const mediaEls = typeof r.querySelectorAll === 'function'
-            ? Array.from(r.querySelectorAll('img[src], video[src], video[poster]'))
-            : [];
-          const hit = mediaEls.some((el) => {
-            const src = String(el.getAttribute?.('src') || el.src || '');
-            const poster = String(el.getAttribute?.('poster') || el.poster || '');
-            return src.includes(token) || poster.includes(token);
-          });
-          if (hit) {
-            matched = r;
-            break;
-          }
-        }
-      }
-    }
-
-    if (!matched && Array.isArray(targetMsg?.sharedPosts) && targetMsg.sharedPosts.length) {
-      const sharedList = targetMsg.sharedPosts;
-      // (a) Post code link
-      for (const sp of sharedList) {
-        if (!sp?.url) continue;
-        const m = String(sp.url).match(/\/(?:post|t)\/([A-Za-z0-9_-]+)/i);
-        const code = m?.[1] || '';
-        if (!code) continue;
-        for (let i = rows.length - 1; i >= 0; i--) {
-          const r = rows[i];
-          const links = typeof r.querySelectorAll === 'function' ? Array.from(r.querySelectorAll('a[href]')) : [];
-          if (links.some((a) => {
-            const href = String(a.getAttribute?.('href') || a.href || '');
-            return href.includes(`/post/${code}`) || href.includes(`/t/${code}`);
-          })) {
-            matched = r;
-            break;
-          }
-        }
-        if (matched) break;
-      }
-      // (b) Truncation-tolerant summary text
-      if (!matched) {
-        for (const sp of sharedList) {
-          const cleanSummary = normText(sp?.text).replace(/(?:…|\.\.\.)+$/g, '').trim();
-          if (cleanSummary.length < 4) continue;
-          const prefix24 = cleanSummary.length > 28 ? cleanSummary.slice(0, 24) : '';
-          for (let i = rows.length - 1; i >= 0; i--) {
-            const r = rows[i];
-            const rowTxt = normText(r.innerText || r.textContent);
-            if (rowTxt.includes(cleanSummary) || (prefix24 && rowTxt.includes(prefix24))) {
-              matched = r;
-              break;
-            }
-          }
-          if (matched) break;
-        }
-      }
-      // (c) Thumbnail filename token
-      if (!matched) {
-        for (const sp of sharedList) {
-          const thumbUrl = String(sp?.thumb || '').trim();
-          const token = thumbUrl.split(/[?#]/)[0].split('/').pop() || '';
-          if (token.length < 10) continue;
-          for (let i = rows.length - 1; i >= 0; i--) {
-            const r = rows[i];
-            const imgs = typeof r.querySelectorAll === 'function' ? Array.from(r.querySelectorAll('img[src]')) : [];
-            if (imgs.some((img) => String(img.getAttribute?.('src') || img.src || '').includes(token))) {
-              matched = r;
-              break;
-            }
-          }
-          if (matched) break;
-        }
-      }
-      // (d) Author fallback (only when a-c all miss)
-      if (!matched) {
-        for (const sp of sharedList) {
-          const author = String(sp?.author || '').replace(/^@+/, '').trim();
-          if (author.length < 3) continue;
-          const wordRe = new RegExp(`(?:^|[^A-Za-z0-9_])${escapeRegex(author)}(?:$|[^A-Za-z0-9_])`, 'i');
-          for (let i = rows.length - 1; i >= 0; i--) {
-            const r = rows[i];
-            const rowTxt = normText(r.innerText || r.textContent);
-            if (rowTxt.toLowerCase().includes(`@${author.toLowerCase()}`) || wordRe.test(rowTxt)) {
-              matched = r;
-              break;
-            }
-          }
-          if (matched) break;
-        }
-      }
-    }
-
-    if (matched && msgId) dmRowIndex.set(msgId, matched);
-    return matched;
-  }
-
-  async function armNativeReply(msgId, fallbackText = '') {
-    const logDevDiag = (info) => {
-      if (TCO.isDevBuild?.()) {
-        console.debug('[TCO-DM-REPLY]', info);
-      }
-    };
-
-    const row = findNativeMsgRow(msgId, fallbackText);
-    if (!row) {
-      logDevDiag({
-        step: 'find-row',
-        foundRow: false,
-        smallBtnCount: 0,
-        clickedMode: null,
-        composerBtnsAfter: 0,
-        newBtnCount: 0,
-        textGrew: false
-      });
-      return { ok: false, reason: ERR.NO_REPLY_TARGET };
-    }
-
-    const closeAnyMenu = () => {
-      try {
-        document.dispatchEvent(new KeyboardEvent('keydown', {
-          key: 'Escape',
-          code: 'Escape',
-          keyCode: 27,
-          which: 27,
-          bubbles: true,
-          cancelable: true
-        }));
-      } catch (_) {}
-    };
-
-    const findComposerScope = () => {
-      const box = findDmInput();
-      if (!box) return null;
-      let best = box.parentElement || box;
-      let cur = box.parentElement;
-      for (let depth = 0; depth < 7 && cur && cur !== document.body && !isForeign(cur); depth++) {
-        if (typeof cur.querySelector === 'function' && cur.querySelector('[role="grid"]')) break;
-        best = cur;
-        cur = cur.parentElement;
-      }
-      return best;
-    };
-
-    hoverRowForToolbar(row);
-
-    let replyBtn = null;
-    const inlineStart = Date.now();
-    while (Date.now() - inlineStart < 450) {
-      replyBtn = pickRowReplyButton(row);
-      if (replyBtn) break;
-      await new Promise((r) => setTimeout(r, 40));
-    }
-
-    const scopeBefore = findComposerScope();
-    const beforeBtns = new Set(
-      scopeBefore && typeof scopeBefore.querySelectorAll === 'function'
-        ? Array.from(scopeBefore.querySelectorAll('button, [role="button"]'))
-        : []
-    );
-    const beforeText = scopeBefore ? normText(scopeBefore.innerText || scopeBefore.textContent) : '';
-
-    let clickedMode = null;
-    if (replyBtn) {
-      try {
-        replyBtn.click();
-        clickedMode = 'inline';
-      } catch (_) {}
-    } else {
-      const smallBtns = getVisibleSmallRowButtons(row);
-      const moreBtn = smallBtns.find((b) => getAllBtnLabels(b).some((lbl) => MORE_BTN_RE.test(lbl)))
-        || Array.from(row.querySelectorAll('button, [role="button"]'))
-          .find((b) => !isForeign(b) && !b.closest?.('[hidden]') && getAllBtnLabels(b).some((lbl) => MORE_BTN_RE.test(lbl)))
-        || null;
-      if (moreBtn) {
-        try {
-          moreBtn.click();
-          const menuStart = Date.now();
-          let menuReply = null;
-          while (Date.now() - menuStart < 300) {
-            menuReply = Array.from(document.querySelectorAll('[role="menuitem"], button, [role="button"]')).find((el) => {
-              if (isForeign(el) || el.closest?.('[hidden]') || row.contains(el)) return false;
-              const r = el.getBoundingClientRect?.();
-              if (!r || !r.width || !r.height) return false;
-              return getAllBtnLabels(el).some((lbl) => REPLY_BTN_RE.test(lbl));
-            }) || null;
-            if (menuReply) break;
-            await new Promise((r) => setTimeout(r, 50));
-          }
-          if (menuReply) {
-            menuReply.click();
-            clickedMode = 'more-menu';
-          } else {
-            closeAnyMenu();
-          }
-        } catch (_) {}
-      }
-    }
-
-    if (!clickedMode) {
-      closeAnyMenu();
-      logDevDiag({
-        step: 'find-reply-btn',
-        foundRow: true,
-        smallBtnCount: getVisibleSmallRowButtons(row).length,
-        clickedMode: null,
-        composerBtnsAfter: 0,
-        newBtnCount: 0,
-        textGrew: false
-      });
-      return { ok: false, reason: ERR.NO_REPLY_TARGET };
-    }
-
-    let lastAfterCount = 0;
-    let lastNewCount = 0;
-    let lastTextGrew = false;
-    const confirmStart = Date.now();
-    while (Date.now() - confirmStart < 900) {
-      const scope = (scopeBefore && document.contains(scopeBefore)) ? scopeBefore : findComposerScope();
-      if (scope && typeof scope.querySelectorAll === 'function') {
-        const afterBtns = Array.from(scope.querySelectorAll('button, [role="button"]'))
-          .filter((b) => !isForeign(b) && !b.closest?.('[hidden]'));
-        lastAfterCount = afterBtns.length;
-        const newBtns = afterBtns.filter((b) => !beforeBtns.has(b));
-        lastNewCount = newBtns.length;
-        const hasCancelBtn = afterBtns.some((b) => getAllBtnLabels(b).some((lbl) => CANCEL_REPLY_RE.test(lbl)));
-        const afterText = normText(scope.innerText || scope.textContent);
-        const textGrew = afterText.length > beforeText.length && REPLYING_TEXT_RE.test(afterText);
-        lastTextGrew = textGrew;
-        if (hasCancelBtn || newBtns.length > 0 || textGrew) {
-          return { ok: true };
-        }
-      }
-      await new Promise((r) => setTimeout(r, 60));
-    }
-
-    if (clickedMode === 'more-menu') closeAnyMenu();
-    logDevDiag({
-      step: 'confirm-reply',
-      foundRow: true,
-      smallBtnCount: getVisibleSmallRowButtons(row).length,
-      clickedMode,
-      composerBtnsAfter: lastAfterCount,
-      newBtnCount: lastNewCount,
-      textGrew: lastTextGrew
-    });
-    return { ok: false, reason: ERR.NO_REPLY_TARGET };
+    return mergedPv;
   }
 
   function dedupeDmFiles(files) {
@@ -1774,7 +1384,8 @@
     return { ok: true };
   }
 
-  function insertAndSubmitDmBox(box, cleanText, opts = {}) {
+  // Media attachment upload bridge only; text & reply sends use pure GraphQL.
+  function submitNativeDmAttachment(box, cleanText, opts = {}) {
     const allowEmpty = Boolean(opts?.allowEmpty);
     const timeoutMs = Number(opts?.timeoutMs) > 0 ? Number(opts.timeoutMs) : 450;
     const clean = String(cleanText || '').trim();
@@ -1910,28 +1521,149 @@
     }
   }
 
-  function sendDm(text, opts = {}) {
+  function sendDmTextViaGraphql({ threadId, text, replyToId = '', replyTo = null } = {}) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
     const clean = String(text || '').trim();
-    if (!clean) return { ok: false, reason: 'empty' };
-    if (opts && opts.threadId && isOnMessagesPage() && getDmThreadId() && getDmThreadId() !== String(opts.threadId)) {
-      return { ok: false, reason: 'wrong_thread' };
-    }
-    if (sendLocked) return { ok: false, reason: 'busy' };
-    const box = findDmInput();
-    if (!box) return { ok: false, reason: ERR.NO_INPUT };
-    return insertAndSubmitDmBox(box, clean, { allowEmpty: false, timeoutMs: 450 });
+    if (!clean) return Promise.resolve({ ok: false, reason: ERR.EMPTY });
+    ensureDmRelayTokens();
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
+
+    const cached = dmRelaySessionCache.textMessageQuery;
+    const query = cached && cached.docId ? cached : DEFAULT_TEXT_MESSAGE_MUTATION;
+    const mergedPv = buildRequiredDmSendPvFlags(query.pvFlags);
+    const otid = generateOfflineThreadingId();
+    const repId = String(replyToId || '').trim() || null;
+    const variables = {
+      ...mergedPv,
+      text_body: { sensitive_string_value: clean },
+      recipient_fbids: null,
+      thread_fbid: tid,
+      offline_threading_id: otid,
+      replied_to_message_id: repId,
+      forwarded_message_id: null,
+      send_silently: false,
+      mentioned_users: null,
+      logging_data: { nav_chain: 'BarcelonaMessagesColumn:ig_text_feed_slide_chat:1:via_cold_start' }
+    };
+    const meta = {
+      source: 'dm-send-text',
+      friendlyName: query.friendlyName || DEFAULT_TEXT_MESSAGE_MUTATION.friendlyName,
+      docId: query.docId || DEFAULT_TEXT_MESSAGE_MUTATION.docId,
+      variables
+    };
+
+    return RC().postGraphql({
+      friendlyName: meta.friendlyName,
+      docId: meta.docId,
+      variables,
+      serverTimestamps: true
+    })
+      .then((res) => {
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.GRAPHQL_ERROR };
+        }
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        let sendPayload = null;
+        let sendChunk = null;
+        for (const chunk of chunks) {
+          if (Array.isArray(chunk?.errors) && chunk.errors.length > 0) {
+            return { ok: false, reason: ERR.GRAPHQL_ERROR };
+          }
+          if (chunk?.data && chunk.data.send_slide_text_message && typeof chunk.data.send_slide_text_message === 'object') {
+            sendPayload = chunk.data.send_slide_text_message;
+            sendChunk = chunk;
+          }
+        }
+        if (!sendPayload || !sendChunk) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+        const msgNode =
+          sendPayload.message ||
+          sendPayload.slide_message ||
+          sendPayload.node ||
+          sendPayload;
+        const miNode = (msgNode?.as_micg_interface && typeof msgNode.as_micg_interface === 'object')
+          ? msgNode.as_micg_interface
+          : msgNode;
+        const messageId = String(
+          miNode?.message_id ||
+          miNode?.id ||
+          msgNode?.id ||
+          miNode?.offline_threading_id ||
+          otid
+        ).trim();
+        const resolvedTid = String(
+          sendPayload.thread_fbid ||
+          sendPayload.thread_id ||
+          sendPayload.thread?.id ||
+          sendPayload.thread?.thread_fbid ||
+          miNode?.thread_fbid ||
+          miNode?.thread_id ||
+          tid
+        ).trim();
+        const timestampMs = Number(miNode?.timestamp_ms || msgNode?.timestamp_ms || 0) || Date.now();
+        try {
+          ingestDmBatch(sendChunk, meta, null, {
+            source: 'dm-send-text',
+            targetThreadId: resolvedTid,
+            fallbackText: clean,
+            fallbackReplyTo: replyTo || null
+          });
+        } catch (_) {}
+        return { ok: true, via: 'graphql', messageId, threadId: resolvedTid, timestampMs };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
   }
 
-  async function sendDmMessage({ threadId, text = '', replyToId = '', replyToText = '', files = [] } = {}) {
+  function sendDm(text, opts = {}) {
+    const clean = String(text || '').trim();
+    if (!clean) return { ok: false, reason: ERR.EMPTY };
+    if (opts && opts.threadId && isOnMessagesPage() && getDmThreadId() && getDmThreadId() !== String(opts.threadId)) {
+      return { ok: false, reason: ERR.WRONG_THREAD };
+    }
+    if (sendLocked) return { ok: false, reason: ERR.BUSY };
+    const tid = String(opts?.threadId || TCO.Store?.getActive?.()?.dmActiveThreadId || getDmThreadId() || '').trim();
+    if (!tid) return { ok: false, reason: ERR.MISSING_ID };
+    sendLocked = true;
+    return sendDmTextViaGraphql({
+      threadId: tid,
+      text: clean,
+      replyToId: opts?.replyToId || '',
+      replyTo: opts?.replyTo || null
+    }).finally(() => {
+      sendLocked = false;
+    });
+  }
+
+  async function sendDmMessage({ threadId, text = '', replyToId = '', replyToText = '', replyTo = null, files = [] } = {}) {
     const clean = String(text || '').trim();
     const validFiles = dedupeDmFiles(Array.isArray(files) ? files.filter(Boolean) : []);
     if (!clean && !validFiles.length) return { ok: false, reason: ERR.EMPTY };
     if (sendLocked) return { ok: false, reason: ERR.BUSY };
 
+    const targetTid = String(threadId || TCO.Store?.getActive?.()?.dmActiveThreadId || getDmThreadId() || '').trim();
+
+    // Pure text / reply-to-message: pure native GraphQL (zero background DOM access)
+    if (!validFiles.length) {
+      if (!targetTid) return { ok: false, reason: ERR.MISSING_ID };
+      sendLocked = true;
+      try {
+        return await sendDmTextViaGraphql({
+          threadId: targetTid,
+          text: clean,
+          replyToId,
+          replyTo: replyTo || (replyToId ? { id: replyToId, text: replyToText || '' } : null)
+        });
+      } finally {
+        sendLocked = false;
+      }
+    }
+
+    // Media attachments: preserve single <input type="file"> change bridge
     sendLocked = true;
     let handedOffToSubmit = false;
     try {
-      const targetTid = threadId ? String(threadId).trim() : '';
       if (targetTid && getDmThreadId() !== targetTid) {
         await ensureNativeDmThread(targetTid);
         if (getDmThreadId() !== targetTid) {
@@ -1942,19 +1674,12 @@
       const box = findDmInput();
       if (!box) return { ok: false, reason: ERR.NO_INPUT };
 
-      if (replyToId) {
-        const armed = await armNativeReply(replyToId, replyToText);
-        if (!armed?.ok) return { ok: false, reason: ERR.NO_REPLY_TARGET };
-      }
-
-      if (validFiles.length) {
-        const attached = await attachFilesToNativeDm(validFiles);
-        if (!attached?.ok) return attached;
-      }
+      const attached = await attachFilesToNativeDm(validFiles);
+      if (!attached?.ok) return attached;
 
       handedOffToSubmit = true;
-      return insertAndSubmitDmBox(box, clean, {
-        allowEmpty: validFiles.length > 0,
+      return submitNativeDmAttachment(box, clean, {
+        allowEmpty: true,
         timeoutMs: 2500,
         lockAlreadyHeld: true
       });
@@ -1965,159 +1690,41 @@
     }
   }
 
-  async function unsendDm(msgId, opts = {}) {
-    const logUnsendDiag = (info) => {
-      if (TCO.isDevBuild?.()) {
-        console.debug('[TCO-DM-UNSEND]', info);
-      }
+  function unsendDm(msgId, opts = {}) {
+    const mid = String(msgId || '').trim();
+    if (!mid || mid.startsWith('opt-')) {
+      return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    }
+    ensureDmRelayTokens();
+    if (typeof fetch !== 'function') {
+      return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
+    }
+    const cached = dmRelaySessionCache.unsendMessageQuery;
+    const query = cached && cached.docId ? cached : DEFAULT_UNSEND_MESSAGE_MUTATION;
+    const variables = {
+      message_id: mid,
+      offline_threading_id: generateOfflineThreadingId()
     };
-    const closeAnyMenu = () => {
-      try {
-        document.dispatchEvent(new KeyboardEvent('keydown', {
-          key: 'Escape',
-          code: 'Escape',
-          keyCode: 27,
-          which: 27,
-          bubbles: true,
-          cancelable: true
-        }));
-      } catch (_) {}
-    };
-
-    const targetTid = opts?.threadId ? String(opts.threadId).trim() : '';
-    if (targetTid && getDmThreadId() !== targetTid) {
-      await ensureNativeDmThread(targetTid);
-      if (getDmThreadId() !== targetTid) {
-        return { ok: false, reason: 'wrong_thread' };
-      }
-    }
-
-    const row = findNativeMsgRow(msgId, opts?.fallbackText || '');
-    if (!row) {
-      logUnsendDiag({
-        step: 'find-row',
-        foundRow: false,
-        hasMoreBtn: false,
-        menuItemLabels: [],
-        dialogCount: 0,
-        dialogBtnLabels: []
-      });
-      return { ok: false, reason: 'detached' };
-    }
-
-    hoverRowForToolbar(row);
-    let moreBtn = null;
-    const moreStart = Date.now();
-    while (Date.now() - moreStart < 450) {
-      moreBtn = pickRowMoreButton(row);
-      if (moreBtn) break;
-      await new Promise((r) => setTimeout(r, 40));
-    }
-    if (!moreBtn) {
-      logUnsendDiag({
-        step: 'find-more',
-        foundRow: true,
-        hasMoreBtn: false,
-        menuItemLabels: [],
-        dialogCount: 0,
-        dialogBtnLabels: []
-      });
-      return { ok: false, reason: ERR.NO_MORE_BTN };
-    }
-
-    const UNSEND_PAT = /^(Unsend|Unsend message|收回|收回訊息|取消傳送|撤回)$/i;
-    const CONFIRM_PAT = /^(Unsend|Unsend message|Confirm|收回|收回訊息|確定|確認|取消傳送|撤回)$/i;
-
-    const pickControl = (scope, pat, exclude) =>
-      Array.from(scope.querySelectorAll('[role="menuitem"], [role="button"], button')).find((el) => {
-        if (isForeign(el) || el.closest?.('[hidden]')) return false;
-        if (exclude && (exclude === el || exclude.contains?.(el))) return false;
-        const r = el.getBoundingClientRect?.();
-        if (!r || !r.width || !r.height) return false;
-        return getAllBtnLabels(el).some((lbl) => pat.test(lbl));
-      }) || null;
-
-    const collectVisibleLabels = (scope, exclude) =>
-      Array.from(scope.querySelectorAll('[role="menuitem"], [role="button"], button'))
-        .filter((el) => {
-          if (isForeign(el) || el.closest?.('[hidden]')) return false;
-          if (exclude && (exclude === el || exclude.contains?.(el))) return false;
-          const r = el.getBoundingClientRect?.();
-          return Boolean(r && r.width && r.height);
-        })
-        .slice(0, 12)
-        .map((el) => getAllBtnLabels(el).slice(0, 2).join('/'))
-        .filter(Boolean);
-
-    try {
-      moreBtn.click();
-    } catch (_) {
-      return { ok: false, reason: ERR.CLICK_FAILED };
-    }
-
-    let menuItem = null;
-    const menuStart = Date.now();
-    while (Date.now() - menuStart < 800) {
-      menuItem = pickControl(document, UNSEND_PAT, row);
-      if (menuItem) break;
-      await new Promise((r) => setTimeout(r, 60));
-    }
-
-    if (!menuItem) {
-      const menuItemLabels = collectVisibleLabels(document, row);
-      closeAnyMenu();
-      logUnsendDiag({
-        step: 'find-unsend-item',
-        foundRow: true,
-        hasMoreBtn: true,
-        menuItemLabels,
-        dialogCount: 0,
-        dialogBtnLabels: []
-      });
-      return { ok: false, reason: ERR.NO_UNSEND };
-    }
-
-    try {
-      menuItem.click();
-    } catch (err) {
-      console.warn('[TCO] unsendDm error:', err);
-      return { ok: false, reason: 'exception' };
-    }
-
-    let lastDialogs = [];
-    const confirmStart = Date.now();
-    while (Date.now() - confirmStart < 1200) {
-      lastDialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'))
-        .filter((d) => !isForeign(d) && !d.closest?.('[hidden]'));
-      for (const d of lastDialogs) {
-        const btn = pickControl(d, UNSEND_PAT, null) || pickControl(d, CONFIRM_PAT, null);
-        if (btn) {
-          try {
-            btn.click();
-            return { ok: true };
-          } catch (err) {
-            console.warn('[TCO] unsendDm error:', err);
-            return { ok: false, reason: 'exception' };
-          }
+    return RC().postGraphql({
+      friendlyName: query.friendlyName || DEFAULT_UNSEND_MESSAGE_MUTATION.friendlyName,
+      docId: query.docId || DEFAULT_UNSEND_MESSAGE_MUTATION.docId,
+      variables,
+      serverTimestamps: true
+    })
+      .then((res) => {
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.GRAPHQL_ERROR };
         }
-      }
-      await new Promise((r) => setTimeout(r, 75));
-    }
-
-    if (!document.contains(row)) {
-      return { ok: true };
-    }
-
-    const dialogBtnLabels = lastDialogs.flatMap((d) => collectVisibleLabels(d, null)).slice(0, 12);
-    logUnsendDiag({
-      step: 'confirm-dialog',
-      foundRow: true,
-      hasMoreBtn: true,
-      menuItemLabels: [],
-      dialogCount: lastDialogs.length,
-      dialogBtnLabels
-    });
-    return { ok: false, reason: ERR.DIALOG_NO_CONFIRM };
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        if (chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0)) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+        const unsentOk = chunks.some((c) => c?.data?.slide_unsend_message === true);
+        return unsentOk
+          ? { ok: true, via: 'graphql', messageId: mid }
+          : { ok: false, reason: ERR.GRAPHQL_ERROR };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
   }
 
   const POLL_DM_ACTIVE_MS = 8000;
@@ -2284,19 +1891,7 @@
     ensureDmRelayTokens();
     const cached = dmRelaySessionCache.sharePostQuery;
     const query = cached && cached.docId ? cached : DEFAULT_SHARE_POST_TO_DM_QUERY;
-    const allMergedPv = RC().mergePvFlags(REQUIRED_SHARE_POST_PV_FLAGS, query.pvFlags);
-    const mergedPv = { ...REQUIRED_SHARE_POST_PV_FLAGS };
-    for (const key of Object.keys(REQUIRED_SHARE_POST_PV_FLAGS)) {
-      if (allMergedPv[key] !== undefined) mergedPv[key] = allMergedPv[key];
-    }
-    if (query.pvFlags && typeof query.pvFlags === 'object') {
-      for (const [k, v] of Object.entries(query.pvFlags)) {
-        if (v !== undefined) mergedPv[k] = v;
-      }
-    }
-    for (const [k, defVal] of Object.entries(REQUIRED_SHARE_POST_PV_FLAGS)) {
-      if (mergedPv[k] === undefined) mergedPv[k] = defVal;
-    }
+    const mergedPv = buildRequiredDmSendPvFlags(query.pvFlags);
     const trimmedNote = (typeof textBody === 'string' && textBody.trim()) ? textBody.trim() : null;
     const otid = generateOfflineThreadingId();
     const variables = {
@@ -2418,6 +2013,7 @@
     loadOlderDm,
     scrollDmLatest,
     sendDm,
+    sendDmTextViaGraphql,
     sendDmMessage,
     attachFilesToNativeDm,
     dedupeDmFiles,
@@ -2428,9 +2024,6 @@
     pokeDmPolling,
     _learnDmQueryFromMeta: learnDmQueryFromMeta,
     _generateOfflineThreadingId: generateOfflineThreadingId,
-    _pickRowReplyButton: pickRowReplyButton,
-    _pickRowMoreButton: pickRowMoreButton,
-    _findNativeMsgRow: findNativeMsgRow,
     _inspectPaginationCache: () => ({
       lsd: dmRelaySessionCache.lsd,
       fbDtsg: dmRelaySessionCache.fbDtsg,
@@ -2439,6 +2032,12 @@
         : null,
       sharePostQuery: dmRelaySessionCache.sharePostQuery
         ? { ...dmRelaySessionCache.sharePostQuery }
+        : null,
+      textMessageQuery: dmRelaySessionCache.textMessageQuery
+        ? { ...dmRelaySessionCache.textMessageQuery }
+        : null,
+      unsendMessageQuery: dmRelaySessionCache.unsendMessageQuery
+        ? { ...dmRelaySessionCache.unsendMessageQuery }
         : null
     })
   };

@@ -489,6 +489,7 @@
     const previewUrls = safeItems.map((it) => it?.url).filter(Boolean);
 
     if (res?.ok) {
+      const isDirectTextGraphql = !safeHadFiles && Boolean(res.messageId);
       const listPreview = text || '[Media]';
       if (input) input.value = '';
       dmPinToBottomUntil = Date.now() + 4500;
@@ -497,41 +498,7 @@
       syncComposerExtras(ctx, viewEl, tid);
 
       if (tid) {
-        const now = Date.now();
-        const optMedia = safeItems
-          .filter((it) => it && it.url)
-          .map((it) => ({
-            type: 'image',
-            url: it.url,
-            thumbUrl: it.url,
-            alt: it.file?.name || ''
-          }));
-        if (optMedia.length) {
-          registerOptBlobUrls(tid, optMedia.map((m) => m.url));
-        }
-        const optReplyTo = replyTarget
-          ? {
-              id: replyTarget.id || '',
-              senderName: replyTarget.senderName || '',
-              isSelf: Boolean(replyTarget.isSelf),
-              text: replyTarget.text || '',
-              hasMedia: Boolean(replyTarget.hasMedia)
-            }
-          : null;
-        const optPayload = {
-          id: `opt-${now}`,
-          kind: 'message',
-          isSelf: true,
-          text,
-          timestamp: now,
-          media: optMedia,
-          sharedPosts: [],
-          hasMedia: safeHadFiles,
-          replyTo: optReplyTo
-        };
-        const optMsg = TCO.Schema?.createDmMessageRecord
-          ? TCO.Schema.createDmMessageRecord(optPayload)
-          : optPayload;
+        const now = isDirectTextGraphql ? (Number(res.timestampMs) || Date.now()) : Date.now();
         const timeLabel = typeof TCO.formatTimestamp === 'function'
           ? (TCO.formatTimestamp(now, store.lang?.() || 'en')?.short || '')
           : '';
@@ -540,36 +507,82 @@
           ...(prevThread || { id: tid }),
           id: tid,
           preview: listPreview,
-          lastActivityAt: now,
+          lastActivityAt: Math.max(Number(prevThread?.lastActivityAt || 0), now),
           timeLabel: timeLabel || prevThread?.timeLabel || ''
         };
         store.dmOlderWindowUntil = 0;
         const upsertTarget = typeof store.upsertDmData === 'function'
           ? store
           : (typeof TCO.Store?.upsertDmData === 'function' ? TCO.Store : null);
-        if (upsertTarget) {
-          upsertTarget.upsertDmData({
-            threads: [threadPatch],
-            messagesByThreadId: { [tid]: [optMsg] },
-            activeThreadId: tid
-          });
-        }
-        renderParts(ctx, ['list', 'reading', 'status']);
-        if (!text && safeHadFiles) {
-          setTimeout(() => TCO.DmAdapter?.fetchDmThreadMessages?.(tid), 900);
-          setTimeout(() => TCO.DmAdapter?.fetchDmThreadMessages?.(tid), 1800);
-          setTimeout(() => {
-            if (store.dmActiveThreadId !== tid) return;
-            const curMsgs = getStoreMessages(store, tid);
-            const stillHasOptMedia = curMsgs.some((m) => String(m?.id || '').startsWith('opt-') && m?.hasMedia);
-            if (stillHasOptMedia) {
-              TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
-            }
-          }, 3200);
+
+        if (isDirectTextGraphql) {
+          // Pure native GraphQL send already committed the canonical SlideMessage to Store.
+          if (upsertTarget) {
+            upsertTarget.upsertDmData({
+              threads: [threadPatch],
+              activeThreadId: tid
+            });
+          }
+          renderParts(ctx, ['list', 'reading', 'status']);
         } else {
-          setTimeout(() => {
-            TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
-          }, 1200);
+          const optMedia = safeItems
+            .filter((it) => it && it.url)
+            .map((it) => ({
+              type: 'image',
+              url: it.url,
+              thumbUrl: it.url,
+              alt: it.file?.name || ''
+            }));
+          if (optMedia.length) {
+            registerOptBlobUrls(tid, optMedia.map((m) => m.url));
+          }
+          const optReplyTo = replyTarget
+            ? {
+                id: replyTarget.id || '',
+                senderName: replyTarget.senderName || '',
+                isSelf: Boolean(replyTarget.isSelf),
+                text: replyTarget.text || '',
+                hasMedia: Boolean(replyTarget.hasMedia)
+              }
+            : null;
+          const optPayload = {
+            id: `opt-${now}`,
+            kind: 'message',
+            isSelf: true,
+            text,
+            timestamp: now,
+            media: optMedia,
+            sharedPosts: [],
+            hasMedia: safeHadFiles,
+            replyTo: optReplyTo
+          };
+          const optMsg = TCO.Schema?.createDmMessageRecord
+            ? TCO.Schema.createDmMessageRecord(optPayload)
+            : optPayload;
+          if (upsertTarget) {
+            upsertTarget.upsertDmData({
+              threads: [threadPatch],
+              messagesByThreadId: { [tid]: [optMsg] },
+              activeThreadId: tid
+            });
+          }
+          renderParts(ctx, ['list', 'reading', 'status']);
+          if (!text && safeHadFiles) {
+            setTimeout(() => TCO.DmAdapter?.fetchDmThreadMessages?.(tid), 900);
+            setTimeout(() => TCO.DmAdapter?.fetchDmThreadMessages?.(tid), 1800);
+            setTimeout(() => {
+              if (store.dmActiveThreadId !== tid) return;
+              const curMsgs = getStoreMessages(store, tid);
+              const stillHasOptMedia = curMsgs.some((m) => String(m?.id || '').startsWith('opt-') && m?.hasMedia);
+              if (stillHasOptMedia) {
+                TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
+              }
+            }, 3200);
+          } else {
+            setTimeout(() => {
+              TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
+            }, 1200);
+          }
         }
       } else if (previewUrls.length) {
         revokeUrlList(previewUrls);
@@ -591,18 +604,25 @@
           try { box.focus({ preventScroll: true }); } catch (_) { box.focus(); }
         }
       }, 180);
-      setTimeout(() => TCO.Runtime?.resync?.(), 380);
-      setTimeout(() => TCO.Runtime?.resync?.(), 1000);
-      setTimeout(() => TCO.Runtime?.resync?.(), 1900);
+      if (!isDirectTextGraphql) {
+        setTimeout(() => TCO.Runtime?.resync?.(), 380);
+        setTimeout(() => TCO.Runtime?.resync?.(), 1000);
+        setTimeout(() => TCO.Runtime?.resync?.(), 1900);
+      }
       return true;
     }
 
     if (previewUrls.length) {
       revokeUrlList(previewUrls);
     }
+    if (!safeHadFiles && replyTarget && tid) {
+      dmReplyTargetByThread.set(tid, replyTarget);
+    }
     TCO.Dom?.restoreButtonState?.(sendBtn);
     syncComposerExtras(ctx, viewEl, tid);
-    if (res?.reason === ERR.WRONG_THREAD) {
+    if (res?.reason === ERR.SESSION_EXPIRED) {
+      ctx.toast?.(tr.toasts.sessionExpired);
+    } else if (res?.reason === ERR.WRONG_THREAD) {
       ctx.toast?.(tr.toasts.dmWrongThread || tr.toasts.dmSendFail);
     } else if (res?.reason === ERR.NO_REPLY_TARGET) {
       ctx.toast?.(tr.toasts.dmReplyNoTarget || tr.toasts.dmSendFail);
@@ -663,6 +683,7 @@
               text,
               replyToId: replyTarget?.id || '',
               replyToText: replyTarget?.text || '',
+              replyTo: replyTarget,
               files: fileObjs
             })
           : TCO.Extractor?.sendDm?.(text)
@@ -788,15 +809,12 @@
           }
           renderParts(ctx, ['list', 'reading', 'status']);
           ctx.toast?.(tr.toasts.unsent);
-          setTimeout(() => {
-            if (tid) TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
-            TCO.DmAdapter?.fetchDmInbox?.();
-          }, 1000);
-          setTimeout(() => TCO.Runtime?.resync?.(), 350);
-          setTimeout(() => TCO.Runtime?.resync?.(), 1000);
-          setTimeout(() => TCO.Runtime?.resync?.(), 2000);
+          Promise.resolve(TCO.DmAdapter?.fetchDmInbox?.()).catch(() => {});
         } else {
-          ctx.toast?.(res?.reason === 'wrong_thread' ? (tr.toasts.dmWrongThread || tr.toasts.unsendFail) : tr.toasts.unsendFail);
+          const msg = res?.reason === ERR.SESSION_EXPIRED
+            ? tr.toasts.sessionExpired
+            : (res?.reason === ERR.WRONG_THREAD ? (tr.toasts.dmWrongThread || tr.toasts.unsendFail) : tr.toasts.unsendFail);
+          ctx.toast?.(msg);
         }
       })
       .catch((err) => {
@@ -1729,6 +1747,7 @@
     addPendingImageFiles,
     sendActiveDm,
     finalizeDmSendResult,
+    confirmUnsend,
     _getPendingFileCount: (tid) => (tid ? (dmPendingFilesByThread.get(tid) || []).length : 0),
     _getOptBlobUrlCount: (tid) => (tid ? (optBlobUrlsByThread.get(tid)?.size || 0) : 0),
     resetReadingCache() {

@@ -97,6 +97,20 @@
     variables: { module: 'ig_text_feed_timeline' },
     idKey: 'media_id'
   };
+  const DEFAULT_CREATE_REPOST_QUERY = {
+    friendlyName: 'useTHCreateRepostMutation',
+    docId: '29581270998169101',
+    idKey: 'mediaID',
+    variables: {
+      containerModule: 'ig_text_post_permalink'
+    }
+  };
+  const DEFAULT_DELETE_REPOST_QUERY = {
+    friendlyName: 'useTHDeleteRepostMutation',
+    docId: '40518675027746527',
+    idKey: 'mediaID',
+    variables: {}
+  };
   const DEFAULT_BARCELONA_PV_FLAGS = {
     __relay_internal__pv__BarcelonaIsLoggedInrelayprovider: true,
     __relay_internal__pv__BarcelonaHasProfileSelfReplyContextrelayprovider: false,
@@ -418,19 +432,20 @@
           variables: meta.variables && typeof meta.variables === 'object' ? meta.variables : {},
           idKey: findLikeIdKey(meta.variables)
         };
-      } else if (/RemoveRepostMutation|UnrepostMutation/i.test(meta.friendlyName)) {
+      } else if (/DeleteRepostMutation|RemoveRepostMutation|UnrepostMutation/i.test(meta.friendlyName)) {
         relaySessionCache.unrepostQuery = {
           friendlyName: String(meta.friendlyName),
           docId: String(meta.docId),
           variables: meta.variables && typeof meta.variables === 'object' ? meta.variables : {},
           idKey: findLikeIdKey(meta.variables)
         };
-      } else if (/RepostMutation/i.test(meta.friendlyName)) {
+      } else if (/CreateRepostMutation|RepostMutation/i.test(meta.friendlyName)) {
+        const repVars = meta.variables && typeof meta.variables === 'object' ? { ...meta.variables } : {};
         relaySessionCache.repostQuery = {
           friendlyName: String(meta.friendlyName),
           docId: String(meta.docId),
-          variables: meta.variables && typeof meta.variables === 'object' ? meta.variables : {},
-          idKey: findLikeIdKey(meta.variables)
+          variables: repVars,
+          idKey: findLikeIdKey(repVars)
         };
       } else if (/UnsaveMutation/i.test(meta.friendlyName)) {
         relaySessionCache.unsaveQuery = {
@@ -2549,73 +2564,121 @@
   }
 
   function toggleRepost(postId, shouldRepost) {
-    if (!postId) return Promise.resolve({ ok: false, reason: 'missing_id' });
-    ensureRelayTokens();
-    const q = shouldRepost ? relaySessionCache.repostQuery : relaySessionCache.unrepostQuery;
-    const token = relaySessionCache.lsd || relaySessionCache.fbDtsg;
-    if (
-      q &&
-      q.docId &&
-      token &&
-      typeof fetch === 'function' &&
-      typeof URLSearchParams === 'function'
-    ) {
-      try {
-        const nextVars = JSON.parse(JSON.stringify(q.variables || {}));
-        const targetMediaId = TCO.Store?.getPost?.(postId)?.pk || apiMediaPkByCode.get(postId) || postId;
-        nextVars[q.idKey || 'mediaID'] = targetMediaId;
-        for (const k of ['media_id', 'post_id', 'mediaID', 'mediaId', 'postId']) {
-          if (Object.prototype.hasOwnProperty.call(nextVars, k)) {
-            nextVars[k] = targetMediaId;
+    if (!postId) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    const repostFlag = Boolean(shouldRepost);
+
+    const resolveNumericPk = (extraPost) => {
+      const raw = String(
+        extraPost?.pk ||
+        TCO.Store?.getPost?.(postId)?.pk ||
+        apiMediaPkByCode.get(postId) ||
+        ''
+      ).split('_')[0].trim();
+      return /^\d+$/.test(raw) ? raw : '';
+    };
+
+    const runWithPk = (numericPk) => {
+      if (!/^\d+$/.test(numericPk)) {
+        TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
+        return Promise.resolve({ ok: false, reason: ERR.MISSING_MEDIA_ID, via: 'graphql' });
+      }
+      ensureRelayTokens();
+      const token = relaySessionCache.lsd || relaySessionCache.fbDtsg;
+      if (!token) {
+        TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
+        return Promise.resolve({ ok: false, reason: ERR.NO_TOKENS, via: 'graphql' });
+      }
+      const q = (repostFlag ? relaySessionCache.repostQuery : relaySessionCache.unrepostQuery) ||
+        (repostFlag ? DEFAULT_CREATE_REPOST_QUERY : DEFAULT_DELETE_REPOST_QUERY);
+      const nextVars = repostFlag
+        ? {
+            mediaID: numericPk,
+            containerModule: String(q.variables?.containerModule || DEFAULT_CREATE_REPOST_QUERY.variables.containerModule)
           }
-        }
+        : { mediaID: numericPk };
 
-        return RC().postGraphql({
-          friendlyName: q.friendlyName,
-          docId: q.docId,
-          variables: nextVars
-        })
-          .then((res) => {
-            if (res?.reason === ERR.SESSION_EXPIRED) {
-              TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
-              return { ok: false, reason: ERR.SESSION_EXPIRED, via: 'graphql' };
-            }
-            if (!res?.ok) {
-              TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
-              return { ok: false, reason: ERR.GRAPHQL_ERROR };
-            }
-            const hasErrors = (res.chunks || []).some((obj) => Array.isArray(obj?.errors) && obj.errors.length > 0);
-            TCO.Store?.reconcileRepostMutation?.(postId, { ok: !hasErrors });
-            return !hasErrors ? { ok: true, via: 'graphql' } : { ok: false, reason: ERR.GRAPHQL_ERROR };
-          })
-          .catch(() => {
+      return RC().postGraphql({
+        friendlyName: q.friendlyName,
+        docId: q.docId,
+        variables: nextVars,
+        serverTimestamps: true
+      })
+        .then((res) => {
+          if (!res?.ok) {
             TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
-            return { ok: false, reason: ERR.GRAPHQL_ERROR };
-          });
-      } catch (_) {}
-    }
+            return { ok: false, reason: res?.reason || ERR.GRAPHQL_ERROR, via: 'graphql' };
+          }
+          const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+          if (chunks.some((obj) => Array.isArray(obj?.errors) && obj.errors.length > 0)) {
+            TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
+            return { ok: false, reason: ERR.GRAPHQL_ERROR, via: 'graphql' };
+          }
 
-    const node = findPostNodeById(postId);
-    if (!node || !document.body || !document.body.contains(node)) {
-      return Promise.resolve({ ok: false, reason: 'missing_node' });
-    }
-    const trig = triggerPostAction(postId, 'repost');
-    if (!trig?.ok) {
-      return Promise.resolve({ ok: false, reason: 'missing_btn' });
-    }
+          let repostCount = NaN;
+          let isReposted;
+          if (repostFlag) {
+            const hit = chunks.find((obj) => obj?.data?.record?.repost && typeof obj.data.record.repost === 'object');
+            if (!hit) {
+              TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
+              return { ok: false, reason: ERR.GRAPHQL_ERROR, via: 'graphql' };
+            }
+            const repostedPost = hit.data.record.repost?.text_post_app_info?.share_info?.reposted_post || null;
+            const rawCount = repostedPost?.text_post_app_info?.repost_count ?? repostedPost?.repost_count;
+            if (rawCount !== undefined && rawCount !== null && rawCount !== '') {
+              const num = Number(rawCount);
+              if (Number.isFinite(num)) repostCount = num;
+            }
+            const rawFlag =
+              repostedPost?.text_post_app_info?.share_info?.is_reposted_by_viewer ??
+              repostedPost?.share_info?.is_reposted_by_viewer;
+            if (typeof rawFlag === 'boolean') isReposted = rawFlag;
+          } else {
+            const hit = chunks.find((obj) => {
+              const rec = obj?.data?.record;
+              return Boolean(rec && typeof rec === 'object' && (rec.__typename === 'XDTTextAppDeleteRepostResponse' || Object.keys(rec).length > 0));
+            });
+            if (!hit) {
+              TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
+              return { ok: false, reason: ERR.GRAPHQL_ERROR, via: 'graphql' };
+            }
+            isReposted = false;
+          }
 
-    return new Promise((resolve) => {
-      setTimeout(() => {
-        if (dismissGuestSignInDialog()) {
+          const reconcileOpts = { ok: true, reposted: repostFlag };
+          if (Number.isFinite(repostCount)) reconcileOpts.reposts = repostCount;
+          TCO.Store?.reconcileRepostMutation?.(postId, reconcileOpts);
+          const out = { ok: true, via: 'graphql' };
+          if (Number.isFinite(repostCount)) out.reposts = repostCount;
+          if (typeof isReposted === 'boolean') out.isReposted = isReposted;
+          return out;
+        })
+        .catch(() => {
           TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
-          const view = TCO.Runtime?.getView?.();
-          view?.toast?.(view.store?.t?.()?.toasts?.sessionExpired || 'Session expired');
-          resolve({ ok: false, reason: 'session_expired' });
-          return;
+          return { ok: false, reason: ERR.NETWORK_ERROR, via: 'graphql' };
+        });
+    };
+
+    const existingPk = resolveNumericPk();
+    if (existingPk) return runWithPk(existingPk);
+
+    const existingPost = TCO.Store?.getPost?.(postId) || { id: postId };
+    return fetchPostDetailReplies(existingPost, { refresh: false })
+      .then((fb) => {
+        if (fb?.reason === ERR.SESSION_EXPIRED) {
+          TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
+          return { ok: false, reason: ERR.SESSION_EXPIRED, via: 'graphql' };
         }
-        resolve({ ok: true, via: 'dom' });
-      }, 250);
-    });
+        const hydratedPk = resolveNumericPk(fb?.mainPost);
+        if (!hydratedPk) {
+          TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
+          return { ok: false, reason: ERR.MISSING_MEDIA_ID, via: 'graphql' };
+        }
+        return runWithPk(hydratedPk);
+      })
+      .catch(() => {
+        TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
+        return { ok: false, reason: ERR.MISSING_MEDIA_ID, via: 'graphql' };
+      });
   }
 
   function toggleSave(postId, shouldSave) {
