@@ -5853,6 +5853,153 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     '47e reading pane must nest forward-post and copy-link inside share menu (both themes), with I18N keys and CSS'
   );
 
+  // Case 48: Emoji preservation, text_fragments fallback, grapheme-safe truncation, search highlight, and font fallback
+  casesRun += 1;
+  const hasLoneSurrogate48 = (str) => {
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c >= 0xD800 && c <= 0xDBFF) {
+        const n = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+        if (n < 0xDC00 || n > 0xDFFF) return true;
+        i += 1;
+      } else if (c >= 0xDC00 && c <= 0xDFFF) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const shadedRe48 = /[\u2591-\u2593\uFFFD]/;
+  const sampleEmojis48 = '🚨 🔥 👨‍👩‍👧‍👦 ❤️ 👍🏽 🇭🇰';
+
+  // 48a: RelayParser preserves native emojis & falls back to clean text_fragments when caption has shaded blocks
+  const batch48a = tco.RelayParser.normalizeRelayPayload({
+    data: {
+      feedData: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk: '4801',
+                    code: 'EMJ_OK_48',
+                    taken_at: 1730001000,
+                    user: { pk: '48', username: 'emjuser' },
+                    caption: { text: `Check this ${sampleEmojis48} done!` }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            node: {
+              thread_items: [
+                {
+                  post: {
+                    pk: '4802',
+                    code: 'EMJ_FRAG_48',
+                    taken_at: 1730001001,
+                    user: { pk: '48', username: 'emjuser' },
+                    caption: { text: 'Masked ▓▓▓ text' },
+                    text_post_app_info: {
+                      text_fragments: {
+                        fragments: [
+                          { plaintext: 'Clean ' },
+                          { text_fragment: { plaintext: '🚨🔥❤️' } },
+                          { link_fragment: { display_text: ' 👨‍👩‍👧‍👦' } }
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }, { friendlyName: 'HomeTimelineQuery' });
+  const okText48 = batch48a.entities.posts.EMJ_OK_48?.content?.text || '';
+  const fragText48 = batch48a.entities.posts.EMJ_FRAG_48?.content?.text || '';
+  assert(
+    okText48.includes('🚨') &&
+    okText48.includes('🔥') &&
+    okText48.includes('👨‍👩‍👧‍👦') &&
+    okText48.includes('❤️') &&
+    okText48.includes('👍🏽') &&
+    okText48.includes('🇭🇰') &&
+    !shadedRe48.test(okText48) &&
+    !hasLoneSurrogate48(okText48) &&
+    fragText48 === 'Clean 🚨🔥❤️ 👨‍👩‍👧‍👦' &&
+    !shadedRe48.test(fragText48),
+    `48a emoji parsing/fallback failed: ok=${JSON.stringify(okText48)} frag=${JSON.stringify(fragText48)}`
+  );
+
+  // 48b: Grapheme-safe truncation at 71-73 and 119-121 boundaries + search highlighting
+  const boundary72 = 'a'.repeat(71) + '👨‍👩‍👧‍👦' + '🚨' + 'end';
+  const boundary120 = 'b'.repeat(119) + '🔥' + '👍🏽' + 'tail';
+  const subj48 = tco.deriveSubject({ author: { username: 'emj' }, content: { text: boundary72 } }, { uiLang: 'en' });
+  const prev48 = tco.derivePreview({ author: { username: 'emj' }, content: { text: boundary120 } }, 'en');
+  const hl48 = tco.FeedView.highlightSearchText(`Alert ${sampleEmojis48} Keyword`, 'keyword');
+  assert(
+    subj48.includes('👨‍👩‍👧‍👦') &&
+    !hasLoneSurrogate48(subj48) &&
+    prev48.includes('🔥') &&
+    !hasLoneSurrogate48(prev48) &&
+    hl48.includes('<mark class="tco-search-hl">Keyword</mark>') &&
+    hl48.includes('🚨') &&
+    hl48.includes('👨‍👩‍👧‍👦') &&
+    hl48.includes('🇭🇰') &&
+    !hasLoneSurrogate48(hl48),
+    `48b truncation/highlight broke emoji: subj=${JSON.stringify(subj48)} prev=${JSON.stringify(prev48)} hl=${JSON.stringify(hl48)}`
+  );
+
+  // 48c: Reading pane preserves emojis under both blurMedia: true and blurMedia: false across both themes
+  for (const theme48 of ['classic-mail', 'modern-inbox']) {
+    for (const blur48 of [true, false]) {
+      const st48 = new tco.Store({ ...tco.DEFAULT_CONFIG, theme: theme48, blurMedia: blur48 });
+      const p48 = tco.Schema.createPostRecord({
+        id: 'EMJ_RD_48',
+        pk: '4803',
+        url: 'https://www.threads.com/@emj/post/EMJ_RD_48',
+        author: { username: 'emj' },
+        content: { text: `Post ${sampleEmojis48}` }
+      });
+      st48.entities.posts.EMJ_RD_48 = p48;
+      st48.postsById.set('EMJ_RD_48', p48);
+      st48.selectedId = 'EMJ_RD_48';
+      const mp48 = makeModernPane47();
+      tco.FeedView.resetReadingCache();
+      tco.FeedView.renderPostReading(
+        { store: st48, root: { dataset: { theme: theme48 }, querySelector: () => null }, videoMirror: { stop() {}, isActive() { return false; } }, render() {}, renderAll() {} },
+        mp48.pane
+      );
+      const rendered48 = mp48.mainEl.innerHTML;
+      assert(
+        rendered48.includes('🚨') &&
+        rendered48.includes('👨‍👩‍👧‍👦') &&
+        rendered48.includes('❤️') &&
+        !shadedRe48.test(rendered48) &&
+        !hasLoneSurrogate48(rendered48),
+        `48c reading pane lost emoji for theme=${theme48} blurMedia=${blur48}`
+      );
+    }
+  }
+
+  // 48d: Color Emoji font fallback chain present in Classic, Modern, DM reaction, and Popup CSS
+  const css48 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
+  const popupCss48 = fs.readFileSync(path.join(EXTENSION_DIR, 'popup/popup.css'), 'utf8');
+  const emojiFontCount48 = (css48.match(/Segoe UI Emoji/g) || []).length;
+  assert(
+    emojiFontCount48 >= 3 &&
+    css48.includes('Apple Color Emoji') &&
+    css48.includes('Noto Color Emoji') &&
+    popupCss48.includes('Segoe UI Emoji') &&
+    popupCss48.includes('Noto Color Emoji'),
+    `48d color emoji font fallback missing in CSS (app count=${emojiFontCount48})`
+  );
+
   return casesRun;
 }
 

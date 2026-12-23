@@ -15,7 +15,7 @@
   --warn: #d83b01;
   --radius-card: 6px;
   --radius-ctrl: 4px;
-  --font-ui: "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-ui: "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", -apple-system, BlinkMacSystemFont, sans-serif, "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", "Segoe UI Symbol";
 }
 
 * {

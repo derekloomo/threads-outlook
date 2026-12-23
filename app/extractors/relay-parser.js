@@ -197,17 +197,46 @@
     return media;
   }
 
-  function extractTextFromRelayPost(rawPost) {
-    const cap = rawPost?.caption?.text;
-    if (typeof cap === 'string' && cap.trim()) return cap.trim();
-    const frags = rawPost?.text_post_app_info?.text_fragments?.fragments;
-    if (Array.isArray(frags) && frags.length) {
-      return frags
-        .map((f) => f?.plaintext || f?.text_fragment?.plaintext || '')
-        .join('')
-        .trim();
+  function extractTextFromFragments(frags) {
+    if (!Array.isArray(frags) || !frags.length) return '';
+    return frags
+      .map((f) => (
+        f?.plaintext ||
+        f?.text_fragment?.plaintext ||
+        f?.link_fragment?.display_text ||
+        f?.mention_fragment?.plaintext ||
+        f?.tag_fragment?.plaintext ||
+        f?.text ||
+        ''
+      ))
+      .join('')
+      .trim();
+  }
+
+  function hasBrokenOrMaskedChars(s) {
+    if (!s || typeof s !== 'string') return false;
+    if (/[\u2591-\u2593\uFFFD]/.test(s)) return true;
+    for (let i = 0; i < s.length; i++) {
+      const code = s.charCodeAt(i);
+      if (code >= 0xD800 && code <= 0xDBFF) {
+        const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+        if (next < 0xDC00 || next > 0xDFFF) return true;
+        i += 1;
+      } else if (code >= 0xDC00 && code <= 0xDFFF) {
+        return true;
+      }
     }
-    return '';
+    return false;
+  }
+
+  function extractTextFromRelayPost(rawPost) {
+    const cap = typeof rawPost?.caption?.text === 'string' ? rawPost.caption.text.trim() : '';
+    const fragText = extractTextFromFragments(rawPost?.text_post_app_info?.text_fragments?.fragments);
+    if (!cap) return fragText;
+    if (fragText && hasBrokenOrMaskedChars(cap) && !hasBrokenOrMaskedChars(fragText)) {
+      return fragText;
+    }
+    return cap;
   }
 
   function extractLinkCardsFromRelayPost(rawPost) {
@@ -1189,7 +1218,7 @@
       const url = parsed?.href || rawUrl || '';
       if (!url || seen.has(url)) return;
       seen.add(url);
-      const text = post.caption?.text || share.title_text || share.subtitle_text || share.preview_text || '';
+      const text = extractTextFromRelayPost(post) || share.title_text || share.subtitle_text || share.preview_text || '';
       const thumb =
         post.image_versions2?.candidates?.[0]?.url ||
         share.preview_url ||
@@ -1602,7 +1631,7 @@
         pushSharedCard(TCO.Schema.createDmSharedCard({
           url,
           author,
-          text: post?.caption?.text || x?.caption_body_text || x?.title_text || x?.subtitle_text || x?.preview_text || x?.header_title_text || '',
+          text: extractTextFromRelayPost(post) || x?.caption_body_text || x?.title_text || x?.subtitle_text || x?.preview_text || x?.header_title_text || '',
           thumb: post?.image_versions2?.candidates?.[0]?.url || x?.preview_media?.image_uri || x?.preview_url || x?.image_uri || x?.header_icon?.uri || x?.header_icon_url || ''
         }));
       }

@@ -100,7 +100,7 @@ html.tco-dark.tco-ready::before {
   --tco-statusbar-h: 24px;
   --tco-radius-sm: 4px;
   --tco-radius-md: 6px;
-  --tco-font: 'Segoe UI Variable', 'Segoe UI', 'Microsoft JhengHei UI', -apple-system, BlinkMacSystemFont, sans-serif;
+  --tco-font: 'Segoe UI Variable', 'Segoe UI', 'Microsoft JhengHei UI', -apple-system, BlinkMacSystemFont, sans-serif, 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', 'Segoe UI Symbol';
 
   position: fixed !important;
   inset: 0 !important;
@@ -2313,6 +2313,7 @@ html.tco-dark.tco-ready::before {
 }
 
 .tco-dm-reaction-emoji {
+  font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', 'Segoe UI Symbol', inherit;
   font-size: 12.5px;
   line-height: 1;
 }
@@ -3085,7 +3086,7 @@ input.tco-dm-file-input {
   --tco-list-w: 332px;
   --tco-radius-sm: 8px;
   --tco-radius-md: 16px;
-  --tco-font: Roboto, 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei UI', -apple-system, BlinkMacSystemFont, sans-serif;
+  --tco-font: Roboto, 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei UI', -apple-system, BlinkMacSystemFont, sans-serif, 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', 'Segoe UI Symbol';
 }
 
 /* ---------- Modern Inbox Theme (Dark: Material 3 Blue-Gray) ---------- */

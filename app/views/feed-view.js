@@ -67,17 +67,49 @@
     if (!q || !text) return TCO.escapeHtml(text);
     const lowerText = text.toLowerCase();
     const lowerQ = q.toLowerCase();
+    if (lowerText.length !== text.length || lowerQ.length !== q.length) {
+      const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(escaped, 'gi');
+      let out = '';
+      let lastIdx = 0;
+      let match;
+      while ((match = re.exec(text)) !== null) {
+        if (!match[0]) {
+          re.lastIndex += 1;
+          continue;
+        }
+        if (match.index > lastIdx) out += TCO.escapeHtml(text.slice(lastIdx, match.index));
+        out += `<mark class="tco-search-hl">${TCO.escapeHtml(match[0])}</mark>`;
+        lastIdx = match.index + match[0].length;
+      }
+      if (!lastIdx) return TCO.escapeHtml(text);
+      if (lastIdx < text.length) out += TCO.escapeHtml(text.slice(lastIdx));
+      return out;
+    }
     const qLen = lowerQ.length;
+    const isLowSurrogate = (pos) => {
+      if (pos <= 0 || pos >= text.length) return false;
+      const prev = text.charCodeAt(pos - 1);
+      const cur = text.charCodeAt(pos);
+      return prev >= 0xD800 && prev <= 0xDBFF && cur >= 0xDC00 && cur <= 0xDFFF;
+    };
     let out = '';
     let idx = 0;
     let hit = lowerText.indexOf(lowerQ, idx);
-    if (hit === -1) return TCO.escapeHtml(text);
+    let matched = false;
     while (hit !== -1) {
+      const end = hit + qLen;
+      if (isLowSurrogate(hit) || isLowSurrogate(end)) {
+        hit = lowerText.indexOf(lowerQ, hit + 1);
+        continue;
+      }
+      matched = true;
       if (hit > idx) out += TCO.escapeHtml(text.slice(idx, hit));
-      out += `<mark class="tco-search-hl">${TCO.escapeHtml(text.slice(hit, hit + qLen))}</mark>`;
-      idx = hit + qLen;
+      out += `<mark class="tco-search-hl">${TCO.escapeHtml(text.slice(hit, end))}</mark>`;
+      idx = end;
       hit = lowerText.indexOf(lowerQ, idx);
     }
+    if (!matched) return TCO.escapeHtml(text);
     if (idx < text.length) out += TCO.escapeHtml(text.slice(idx));
     return out;
   }
@@ -990,7 +1022,7 @@
       : '';
     const replySubject = activeReply ? `Re: ${rawSubj}` : '';
     const rawText = activeReply ? String(target.content?.text || '').replace(/\s+/g, ' ').trim() : '';
-    const snippet = rawText.length > 180 ? `${rawText.slice(0, 180)}…` : (rawText || rd.noText);
+    const snippet = rawText ? TCO.truncateText(rawText, 180, '…') : rd.noText;
     const draftVal = store.composeDraftByKey?.get(draftKey) || '';
 
     pane.innerHTML = `
@@ -1116,7 +1148,7 @@
       : '';
     const replySubject = activeReply ? `Re: ${rawSubj}` : '';
     const rawText = activeReply ? String(target.content?.text || '').replace(/\s+/g, ' ').trim() : '';
-    const snippet = rawText.length > 140 ? `${rawText.slice(0, 140)}…` : (rawText || rd.noText);
+    const snippet = rawText ? TCO.truncateText(rawText, 140, '…') : rd.noText;
     const draftVal = store.composeDraftByKey?.get(draftKey) || '';
     const minLabel = composeDockMinimized ? (rd.expandCompose || 'Expand') : (rd.minimizeCompose || 'Minimize');
     const minSvg = composeDockMinimized

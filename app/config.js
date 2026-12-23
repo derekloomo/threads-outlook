@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.1';
-  TCO.VERSION_DISPLAY = '1.8.1';
+  TCO.VERSION = '1.8.2.1';
+  TCO.VERSION_DISPLAY = '1.8.2-dev.1 (1223-1429)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -72,6 +72,37 @@
       /(https?:\/\/[^\s<]+)/g,
       '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
     );
+
+  TCO.truncateText = (value, maxChars, suffix = '') => {
+    const str = String(value ?? '');
+    const limit = Number(maxChars);
+    if (!str || !Number.isFinite(limit) || limit <= 0) return '';
+    if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+      const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+      const parts = [];
+      let exceeded = false;
+      for (const item of seg.segment(str)) {
+        if (parts.length >= limit) {
+          exceeded = true;
+          break;
+        }
+        parts.push(item.segment);
+      }
+      return exceeded ? `${parts.join('')}${suffix}` : str;
+    }
+    const cps = Array.from(str);
+    if (cps.length <= limit) return str;
+    let out = cps.slice(0, limit).join('');
+    while (out.length > 0) {
+      const last = out.charCodeAt(out.length - 1);
+      if (last === 0x200D || (last >= 0xD800 && last <= 0xDBFF)) {
+        out = out.slice(0, -1);
+      } else {
+        break;
+      }
+    }
+    return `${out}${suffix}`;
+  };
 
   TCO.formatDuration = (seconds) => {
     if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -168,7 +199,7 @@
       base = rpFirst || (zh ? `轉發：${ra} 的貼文` : `Reposted from ${ra}`);
     }
     if (!base) base = zh ? `來自 ${post.author.username} 的新訊息` : `New message from ${post.author.username}`;
-    const trimmed = base.length > 72 ? `${base.slice(0, 72)}…` : base;
+    const trimmed = TCO.truncateText(base, 72, '…');
     return trimmed;
   };
 
@@ -176,13 +207,13 @@
     const zh = lang === 'zh-Hant';
     const lines = String(post.content?.text || '').split('\n').map((s) => s.trim()).filter(Boolean);
     const body = lines.slice(1).join(' ') || post.content?.text || '';
-    if (body) return body.slice(0, 120);
+    if (body) return TCO.truncateText(body, 120);
     if (post.content?.quotedPost) {
-      return `FW: ${post.content.quotedPost.author?.username || ''}: ${post.content.quotedPost.content?.text || ''}`.slice(0, 120);
+      return TCO.truncateText(`FW: ${post.content.quotedPost.author?.username || ''}: ${post.content.quotedPost.content?.text || ''}`, 120);
     }
     if (post.content?.repostedPost) {
       const rp = post.content.repostedPost;
-      return `${rp.author?.username ? `@${rp.author.username}: ` : ''}${rp.content?.text || ''}`.slice(0, 120);
+      return TCO.truncateText(`${rp.author?.username ? `@${rp.author.username}: ` : ''}${rp.content?.text || ''}`, 120);
     }
     if ((post.content?.media || []).length) {
       return zh ? '（此郵件包含多媒體附件）' : '(This message contains media attachments)';
