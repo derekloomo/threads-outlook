@@ -18,6 +18,16 @@
   const folderScrollTops = new Map();
   let lastComposeDockFp = '';
   let composeDockMinimized = false;
+  const FORWARD_MAX_RECIPIENTS = 5;
+  const forwardModalState = {
+    open: false,
+    postId: '',
+    query: '',
+    selectedThreadIds: new Set(),
+    note: '',
+    loadingContacts: false,
+    sending: false
+  };
 
   function cancelReadTimer() {
     clearTimeout(readDelayTimer);
@@ -1636,6 +1646,7 @@
           </div>
           <div class="tco-modern-rt-group">
             ${betaReplyOn ? `<button type="button" class="tco-modern-rt-btn" data-act="compose-reply" data-id="${esc(post.id)}" title="${esc(rd.replyAction)}">${TCO.Icons.get('reply')}</button>` : ''}
+            <button type="button" class="tco-modern-rt-btn" data-act="forward-post" data-id="${esc(post.id)}" title="${esc(rd.forwardTip)}">${TCO.Icons.get('forward')}</button>
             <button type="button" class="tco-modern-rt-btn" data-act="copy-link" data-url="${esc(origUrl)}" title="${esc(store.t().ribbon.forward)}">${TCO.Icons.get('threadsShare')}</button>
             ${origUrl ? `<a class="tco-modern-rt-btn" href="${esc(origUrl)}" target="_blank" rel="noopener noreferrer" title="${esc(rd.openOriginalTab)}">${TCO.Icons.get('external')}</a>` : ''}
             ${pagerHtml}
@@ -1712,6 +1723,7 @@
                 <button type="button" class="tco-pill-btn ${post.viewerState?.isReposted ? 'flagged' : ''}" data-act="repost" data-id="${esc(post.id)}">${TCO.Icons.get('threadsRepost')}${post.metrics.repostsLabel ? `<span>${esc(post.metrics.repostsLabel)}</span>` : ''}</button>
                 <button type="button" class="tco-pill-btn ${isSaved ? 'saved' : ''}" data-act="save" data-id="${esc(post.id)}" title="${esc(isSaved ? rd.unsavePost : rd.savePost)}">${isSaved ? TCO.Icons.get('threadsBookmarkOn') : TCO.Icons.get('threadsBookmark')}</button>
                 <button type="button" class="tco-pill-btn ${flagged ? 'flagged' : ''}" data-act="flag" data-id="${esc(post.id)}" title="${esc(rd.flagPost)}">${flagged ? TCO.Icons.get('flagOn') : TCO.Icons.get('flagOff')}</button>
+                <button type="button" class="tco-pill-btn" data-act="forward-post" data-id="${esc(post.id)}" title="${esc(rd.forwardTip)}">${TCO.Icons.get('forward')}</button>
                 <button type="button" class="tco-pill-btn" data-act="copy-link" data-url="${esc(displayPost.url || post.url)}">${TCO.Icons.get('threadsShare')}</button>
                 <button type="button" class="tco-pill-btn" data-act="mark-unread" data-id="${esc(post.id)}" title="${esc(rd.markUnread)}">${TCO.Icons.get('railMail')}</button>
                 <button type="button" class="tco-pill-btn" data-act="close-reading" title="${rd.close}">${TCO.Icons.get('close')}</button>
@@ -1869,6 +1881,304 @@
         pullMoreFeed(ctx);
       }
     });
+  }
+
+  function isForwardModalOpen() {
+    return Boolean(forwardModalState.open);
+  }
+
+  function getForwardSlot(ctx) {
+    return ctx?.root?.querySelector?.('#tco-forward-modal') || null;
+  }
+
+  function getForwardThreads(store) {
+    const raw = store?.getDmThreads?.() || [];
+    const q = String(forwardModalState.query || '').trim().toLowerCase();
+    if (!q) return raw;
+    return raw.filter((t) => {
+      const name = String(t?.name || '').toLowerCase();
+      const uname = String(t?.partnerUsername || '').toLowerCase();
+      return name.includes(q) || uname.includes(q) || (`@${uname}`).includes(q);
+    });
+  }
+
+  function renderForwardChipsHtml(store) {
+    const esc = TCO.escapeHtml;
+    const all = store?.getDmThreads?.() || [];
+    const byId = new Map(all.map((t) => [String(t.id), t]));
+    const parts = [];
+    for (const tid of forwardModalState.selectedThreadIds) {
+      const t = byId.get(String(tid));
+      const label = t?.name || t?.partnerUsername || String(tid).slice(-4);
+      parts.push(
+        `<span class="tco-forward-chip">` +
+          `<span>${esc(label)}</span>` +
+          `<button type="button" class="tco-forward-chip-rm" data-act="forward-remove-chip" data-tid="${esc(tid)}" aria-label="Remove">×</button>` +
+        `</span>`
+      );
+    }
+    return parts.join('');
+  }
+
+  function renderForwardListHtml(store) {
+    const esc = TCO.escapeHtml;
+    const tr = store.t().forward;
+    if (forwardModalState.loadingContacts) {
+      return `<div class="tco-forward-empty">${esc(tr.loadingContacts)}</div>`;
+    }
+    const all = store?.getDmThreads?.() || [];
+    if (!all.length) {
+      return `<div class="tco-forward-empty">${esc(tr.noContacts)}</div>`;
+    }
+    const list = getForwardThreads(store);
+    if (!list.length) {
+      return `<div class="tco-forward-empty">${esc(tr.noMatches)}</div>`;
+    }
+    return list.map((t) => {
+      const tid = String(t.id);
+      const selected = forwardModalState.selectedThreadIds.has(tid);
+      const name = t.name || t.partnerUsername || `Thread ${tid.slice(-4)}`;
+      const uname = t.partnerUsername ? `@${t.partnerUsername}` : '';
+      const letter = (t.avatarLetter || name[0] || 'M').toUpperCase();
+      const bg = t.avatarColor || TCO.hashColor?.(name) || 'var(--tco-accent)';
+      const avatarHtml = t.avatarUrl
+        ? `<img src="${esc(t.avatarUrl)}" alt="" class="tco-forward-avatar-img">`
+        : esc(letter);
+      return `
+        <button type="button" class="tco-forward-row ${selected ? 'is-selected' : ''}" data-act="forward-toggle-contact" data-tid="${esc(tid)}" aria-pressed="${selected ? 'true' : 'false'}">
+          <span class="tco-forward-avatar" style="background:${esc(bg)}">${avatarHtml}</span>
+          <span class="tco-forward-meta">
+            <span class="tco-forward-name">${esc(name)}</span>
+            ${uname ? `<span class="tco-forward-handle">${esc(uname)}</span>` : ''}
+          </span>
+          <span class="tco-forward-check" aria-hidden="true">${selected ? '✓' : ''}</span>
+        </button>
+      `;
+    }).join('');
+  }
+
+  function renderForwardFootHtml(store) {
+    const esc = TCO.escapeHtml;
+    const tr = store.t().forward;
+    const count = forwardModalState.selectedThreadIds.size;
+    const sendLabel = forwardModalState.sending
+      ? tr.sending
+      : (count > 0 ? `${tr.send} (${count})` : tr.send);
+    const disabled = forwardModalState.sending || count === 0 ? 'disabled' : '';
+    return `
+      <span class="tco-forward-hint">${esc(tr.hint)}</span>
+      <div class="tco-forward-actions">
+        <button type="button" class="tco-btn" data-act="forward-close" ${forwardModalState.sending ? 'disabled' : ''}>${esc(tr.cancel)}</button>
+        <button type="button" class="tco-btn tco-btn-primary" data-act="forward-submit" ${disabled}>${esc(sendLabel)}</button>
+      </div>
+    `;
+  }
+
+  function patchForwardModalDynamic(ctx) {
+    const slot = getForwardSlot(ctx);
+    if (!slot || !forwardModalState.open) return;
+    const store = ctx.store;
+    const chipsEl = slot.querySelector('#tco-forward-chips');
+    if (chipsEl) TCO.Dom.setHtml(chipsEl, renderForwardChipsHtml(store));
+    const listEl = slot.querySelector('#tco-forward-list');
+    if (listEl) TCO.Dom.setHtml(listEl, renderForwardListHtml(store));
+    const footEl = slot.querySelector('#tco-forward-foot');
+    if (footEl) TCO.Dom.setHtml(footEl, renderForwardFootHtml(store));
+  }
+
+  function renderForwardModal(ctx) {
+    const slot = getForwardSlot(ctx);
+    if (!slot) return;
+    if (!forwardModalState.open) {
+      TCO.Dom.setHtml(slot, '');
+      return;
+    }
+    const store = ctx.store;
+    const esc = TCO.escapeHtml;
+    const tr = store.t().forward;
+    const post = store.getPost(forwardModalState.postId);
+    const displayPost = (post?.content?.repostedPost && !post?.content?.text)
+      ? post.content.repostedPost
+      : post;
+    const author = displayPost?.author?.username ? `@${displayPost.author.username}` : '';
+    const rawSnippet = String(displayPost?.content?.text || '').replace(/\s+/g, ' ').trim();
+    const mediaCount = Array.isArray(displayPost?.content?.media) ? displayPost.content.media.length : 0;
+    const quoteText = rawSnippet || (mediaCount > 0 ? `[${mediaCount} media]` : '');
+
+    TCO.Dom.setHtml(slot, `
+      <div class="tco-backdrop tco-forward-backdrop" data-act="forward-close">
+        <div class="tco-forward-modal" role="dialog" aria-modal="true" aria-label="${esc(tr.title)}">
+          <div class="tco-forward-head">
+            <h3>${esc(tr.title)}</h3>
+            <button type="button" class="tco-pill-btn" data-act="forward-close" aria-label="${esc(tr.cancel)}">${TCO.Icons.get('close')}</button>
+          </div>
+          ${displayPost ? `
+            <div class="tco-forward-quote">
+              ${author ? `<span class="tco-forward-quote-author">${esc(author)}</span>` : ''}
+              ${quoteText ? `<span class="tco-forward-quote-text">${esc(quoteText)}</span>` : ''}
+            </div>
+          ` : ''}
+          <div class="tco-forward-to">
+            <span class="tco-forward-to-label">${esc(tr.toLabel)}</span>
+            <div class="tco-forward-chips-wrap">
+              <div class="tco-forward-chips" id="tco-forward-chips">${renderForwardChipsHtml(store)}</div>
+              <input type="text" class="tco-forward-search" id="tco-forward-search" value="${esc(forwardModalState.query)}" placeholder="${esc(tr.searchPlaceholder)}" autocomplete="off" spellcheck="false">
+            </div>
+          </div>
+          <div class="tco-forward-list" id="tco-forward-list">${renderForwardListHtml(store)}</div>
+          <textarea class="tco-forward-note" id="tco-forward-note" rows="2" placeholder="${esc(tr.notePlaceholder)}">${esc(forwardModalState.note)}</textarea>
+          <div class="tco-forward-foot" id="tco-forward-foot">${renderForwardFootHtml(store)}</div>
+        </div>
+      </div>
+    `);
+
+    const searchInput = slot.querySelector('#tco-forward-search');
+    if (searchInput) {
+      searchInput.addEventListener('input', (e) => {
+        forwardModalState.query = e.target.value || '';
+        patchForwardModalDynamic(ctx);
+      });
+      if (typeof searchInput.focus === 'function') {
+        try { searchInput.focus({ preventScroll: true }); } catch (_) {}
+      }
+    }
+    const noteInput = slot.querySelector('#tco-forward-note');
+    if (noteInput) {
+      noteInput.addEventListener('input', (e) => {
+        forwardModalState.note = e.target.value || '';
+      });
+      noteInput.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          submitForwardModal(ctx);
+        }
+      });
+    }
+  }
+
+  function closeForwardModal(ctx, force = false) {
+    if (!force && forwardModalState.sending) return;
+    forwardModalState.open = false;
+    forwardModalState.postId = '';
+    forwardModalState.query = '';
+    forwardModalState.selectedThreadIds.clear();
+    forwardModalState.note = '';
+    forwardModalState.loadingContacts = false;
+    forwardModalState.sending = false;
+    const slot = getForwardSlot(ctx);
+    if (slot) TCO.Dom.setHtml(slot, '');
+  }
+
+  function openForwardModal(ctx, postId) {
+    const store = ctx?.store;
+    if (!store || !postId) return;
+    forwardModalState.open = true;
+    forwardModalState.postId = String(postId);
+    forwardModalState.query = '';
+    forwardModalState.selectedThreadIds.clear();
+    forwardModalState.note = '';
+    forwardModalState.sending = false;
+
+    const cachedThreads = store.getDmThreads?.() || [];
+    const loader = TCO.Extractor?.ensureDmThreadsLoaded || TCO.DmAdapter?.ensureDmThreadsLoaded;
+    forwardModalState.loadingContacts = cachedThreads.length === 0 && typeof loader === 'function';
+    renderForwardModal(ctx);
+
+    if (forwardModalState.loadingContacts && typeof loader === 'function') {
+      const targetPostId = forwardModalState.postId;
+      Promise.resolve(loader())
+        .then((res) => {
+          if (!forwardModalState.open || forwardModalState.postId !== targetPostId) return;
+          forwardModalState.loadingContacts = false;
+          if (res?.reason === 'session_expired') {
+            ctx.toast?.(store.t().toasts.sessionExpired);
+          }
+          patchForwardModalDynamic(ctx);
+        })
+        .catch(() => {
+          if (!forwardModalState.open || forwardModalState.postId !== targetPostId) return;
+          forwardModalState.loadingContacts = false;
+          patchForwardModalDynamic(ctx);
+        });
+    }
+  }
+
+  function submitForwardModal(ctx) {
+    const store = ctx?.store;
+    if (!store || !forwardModalState.open || forwardModalState.sending) return;
+    const tr = store.t().forward;
+    const toasts = store.t().toasts;
+    const targets = Array.from(forwardModalState.selectedThreadIds);
+    if (!targets.length) {
+      ctx.toast?.(tr.selectAtLeastOne);
+      return;
+    }
+    const shareFn = TCO.Extractor?.sharePostToDm || TCO.DmAdapter?.sharePostToDm;
+    if (typeof shareFn !== 'function') {
+      ctx.toast?.(tr.failed);
+      return;
+    }
+
+    const post = store.getPost(forwardModalState.postId);
+    const postId = forwardModalState.postId;
+    const postPk = post?.pk || '';
+    const noteEl = getForwardSlot(ctx)?.querySelector?.('#tco-forward-note');
+    const note = String(noteEl ? noteEl.value : forwardModalState.note || '').trim();
+    forwardModalState.note = note;
+    forwardModalState.sending = true;
+    patchForwardModalDynamic(ctx);
+
+    const waitGap = () => new Promise((r) => setTimeout(r, 150));
+
+    (async () => {
+      let okCount = 0;
+      let failCount = 0;
+      let expired = false;
+      for (let i = 0; i < targets.length; i++) {
+        if (i > 0) await waitGap();
+        const tid = targets[i];
+        let res = null;
+        try {
+          res = await shareFn({
+            postId,
+            postPk,
+            threadId: tid,
+            textBody: note || null
+          });
+        } catch (_) {
+          res = { ok: false, reason: 'graphql_error' };
+        }
+        if (res?.ok) {
+          okCount += 1;
+        } else if (res?.reason === 'session_expired') {
+          expired = true;
+          break;
+        } else {
+          failCount += 1;
+        }
+      }
+
+      forwardModalState.sending = false;
+      if (expired) {
+        closeForwardModal(ctx, true);
+        ctx.toast?.(toasts.sessionExpired);
+        return;
+      }
+      if (okCount === targets.length && okCount === 1) {
+        closeForwardModal(ctx, true);
+        ctx.toast?.(tr.sentOne);
+      } else if (okCount === targets.length && okCount > 1) {
+        closeForwardModal(ctx, true);
+        ctx.toast?.(tr.sentMany.replace('{n}', String(okCount)));
+      } else if (okCount > 0 && failCount > 0) {
+        closeForwardModal(ctx, true);
+        ctx.toast?.(tr.partialFail.replace('{ok}', String(okCount)).replace('{fail}', String(failCount)));
+      } else {
+        patchForwardModalDynamic(ctx);
+        ctx.toast?.(tr.failed);
+      }
+    })();
   }
 
   const FeedViewModule = {
@@ -2972,6 +3282,45 @@
         e?.stopPropagation?.();
         const wrap = el.closest('.tco-live-video');
         if (wrap) ctx.videoMirror?.toggleFullscreen?.(wrap);
+      },
+
+      'forward-post'(ctx, el, e) {
+        e?.stopPropagation?.();
+        const pid = el.dataset.id || ctx.store?.selectedId || '';
+        if (pid) openForwardModal(ctx, pid);
+      },
+
+      'forward-close'(ctx, el, e) {
+        if (el?.classList?.contains('tco-forward-backdrop') && e?.target !== el) return;
+        e?.stopPropagation?.();
+        closeForwardModal(ctx);
+      },
+
+      'forward-toggle-contact'(ctx, el, e) {
+        e?.stopPropagation?.();
+        if (forwardModalState.sending) return;
+        const tid = String(el.dataset.tid || '').trim();
+        if (!tid) return;
+        if (forwardModalState.selectedThreadIds.has(tid)) {
+          forwardModalState.selectedThreadIds.delete(tid);
+        } else if (forwardModalState.selectedThreadIds.size < FORWARD_MAX_RECIPIENTS) {
+          forwardModalState.selectedThreadIds.add(tid);
+        }
+        patchForwardModalDynamic(ctx);
+      },
+
+      'forward-remove-chip'(ctx, el, e) {
+        e?.stopPropagation?.();
+        if (forwardModalState.sending) return;
+        const tid = String(el.dataset.tid || '').trim();
+        if (!tid) return;
+        forwardModalState.selectedThreadIds.delete(tid);
+        patchForwardModalDynamic(ctx);
+      },
+
+      'forward-submit'(ctx, el, e) {
+        e?.stopPropagation?.();
+        submitForwardModal(ctx);
       }
     }
   };
@@ -3005,6 +3354,8 @@
     pullMoreFeed,
     triggerManualRefresh,
     returnToActiveFeed,
+    isForwardModalOpen,
+    closeForwardModal,
     resetReadingCache() {
       clearDetailCache();
     }

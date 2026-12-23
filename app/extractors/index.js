@@ -49,10 +49,12 @@
     navigateMessages: Dm.navigateMessages,
     fetchDmInbox: Dm.fetchDmInbox,
     fetchDmThreadMessages: Dm.fetchDmThreadMessages,
+    ensureDmThreadsLoaded: Dm.ensureDmThreadsLoaded,
     openDmThread: Dm.openDmThread,
     loadOlderDm: Dm.loadOlderDm,
     scrollDmLatest: Dm.scrollDmLatest,
     sendDm: Dm.sendDm,
+    sharePostToDm: Dm.sharePostToDm,
     unsendDm: Dm.unsendDm
   };
 })();

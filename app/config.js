@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.1.2';
-  TCO.VERSION_DISPLAY = '1.8.1-dev.2 (1223-1048)';
+  TCO.VERSION = '1.8.1.3';
+  TCO.VERSION_DISPLAY = '1.8.1-dev.3 (1223-1117)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -395,8 +395,28 @@
         savePost: 'Save to Threads',
         unsavePost: 'Remove from Saved',
         flagPost: 'Flag for follow up',
+        forward: 'Forward',
+        forwardTip: 'Forward post via Direct Message',
         clickToViewImg: 'Click to view image (auto-hides when switching posts)',
         clickToHideImg: 'Re-blur'
+      },
+      forward: {
+        title: 'Forward Post',
+        toLabel: 'To',
+        searchPlaceholder: 'Search contacts or conversations…',
+        notePlaceholder: 'Add an optional message…',
+        send: 'Forward',
+        sending: 'Sending…',
+        cancel: 'Cancel',
+        loadingContacts: 'Loading conversations…',
+        noContacts: 'No DM conversations found yet.',
+        noMatches: 'No matching contacts.',
+        selectAtLeastOne: 'Select at least one recipient.',
+        sentOne: 'Post forwarded via Direct Message.',
+        sentMany: 'Post forwarded to {n} conversation(s).',
+        partialFail: 'Sent to {ok}, failed {fail}.',
+        failed: 'Could not forward post.',
+        hint: 'Ctrl+Enter to send · Esc to cancel'
       },
       status: {
         items: (n) => `Items: ${n}`,
@@ -717,8 +737,28 @@
         savePost: '儲存至 Threads',
         unsavePost: '取消儲存',
         flagPost: '加上後續追蹤旗標',
+        forward: '轉寄',
+        forwardTip: '透過私訊轉寄此貼文',
         clickToViewImg: '按一下檢視圖片（切換貼文時自動重新模糊）',
         clickToHideImg: '重新模糊'
+      },
+      forward: {
+        title: '轉寄貼文',
+        toLabel: '收件者',
+        searchPlaceholder: '搜尋聯絡人或對話…',
+        notePlaceholder: '新增附言（選填）…',
+        send: '轉寄',
+        sending: '傳送中…',
+        cancel: '取消',
+        loadingContacts: '正在載入對話清單…',
+        noContacts: '目前找不到私訊對話。',
+        noMatches: '找不到符合的聯絡人。',
+        selectAtLeastOne: '請至少選擇一位收件者。',
+        sentOne: '已透過私訊轉寄貼文。',
+        sentMany: '已轉寄貼文至 {n} 個對話。',
+        partialFail: '成功 {ok} 筆，失敗 {fail} 筆。',
+        failed: '轉寄貼文失敗。',
+        hint: 'Ctrl+Enter 傳送 · Esc 取消'
       },
       status: {
         items: (n) => `項目: ${n}`,

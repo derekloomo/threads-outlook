@@ -255,6 +255,17 @@
   const DM_QUERY_FRIENDLY_RE = /Slide.*Message|THMessaging.*Message|BarcelonaMessages|Direct.*Message|Thread.*Message|Message.*Pagination|MessageList/i;
   const DM_QUERY_BLACKLIST_RE = /ThreadList|Inbox|Mailbox|Folder|ThreadsByFolder|Pending|Request|Search/i;
   const DM_SEND_MUTATION_RE = /Send|Reply|Reaction|Unsend|Direct.*Mutation|Slide.*Mutation|THMessaging.*Mutation/i;
+  const DM_SHARE_MUTATION_RE = /^WmiSlideThreadsPostShareMutation$/i;
+  const DM_NON_TEXT_SEND_MUTATION_RE = /(?:PostShareMutation|Create1To1Mutation)/i;
+  const DEFAULT_SHARE_POST_TO_DM_QUERY = {
+    friendlyName: 'WmiSlideThreadsPostShareMutation',
+    docId: '29652099357732624',
+    pvFlags: {
+      __relay_internal__pv__BarcelonaMessagesHasLiveChatMessagingrelayprovider: true,
+      __relay_internal__pv__BarcelonaMessagingHasMetaAIBotrelayprovider: true,
+      __relay_internal__pv__BarcelonaHasLiveChatHostlessUIrelayprovider: true
+    }
+  };
   const loggedDmSendShapes = new Set();
   const DM_THREAD_ID_KEYS = ['thread_id', 'threadId', 'threadID', 'thread_fbid', 'threadFbid', 'slide_thread_id', 'id'];
   const DM_CURSOR_KEYS = [
@@ -284,9 +295,48 @@
   const dmRelaySessionCache = {
     lsd: '',
     fbDtsg: '',
-    olderMessagesQuery: null
+    olderMessagesQuery: null,
+    sharePostQuery: null,
+    pvFlags: {}
   };
   const dmOlderInFlight = new Map();
+
+  function harvestPvFlags(vars, target) {
+    if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return {};
+    const found = {};
+    for (const [k, v] of Object.entries(vars)) {
+      if (k.startsWith('__relay_internal__pv__') && (typeof v === 'boolean' || typeof v === 'number' || typeof v === 'string')) {
+        found[k] = v;
+        if (target) target[k] = v;
+      }
+    }
+    return found;
+  }
+
+  function generateOfflineThreadingId() {
+    try {
+      if (typeof BigInt === 'function') {
+        const ms = BigInt(Date.now());
+        const rand = BigInt(Math.floor(Math.random() * 0x400000));
+        return ((ms << 22n) | rand).toString();
+      }
+    } catch (_) {}
+    const msPart = String(Date.now());
+    const randPart = String(Math.floor(Math.random() * 1000000)).padStart(6, '0');
+    return `${msPart}${randPart}`;
+  }
+
+  function ensureDmRelayTokens() {
+    extractDmTokensFromDom();
+    TCO.FeedAdapter?.ensureRelayTokens?.();
+    const feedTokens = TCO.FeedAdapter?.getRelayTokens?.() || null;
+    if (!dmRelaySessionCache.lsd && feedTokens?.lsd) {
+      dmRelaySessionCache.lsd = String(feedTokens.lsd);
+    }
+    if (!dmRelaySessionCache.fbDtsg && feedTokens?.fbDtsg) {
+      dmRelaySessionCache.fbDtsg = String(feedTokens.fbDtsg);
+    }
+  }
 
   function getCursorDirection(cursorKey) {
     const k = String(cursorKey || '').trim();
@@ -530,6 +580,7 @@
     const docId = String(meta.docId || '').trim();
     const vars = meta.variables;
     const varKeys = collectVarKeyNames(vars);
+    const harvestedPv = harvestPvFlags(vars, dmRelaySessionCache.pvFlags);
     const { hasThreadsByFolder, hasMessages } = inspectDmResponsePayloads(payloads);
 
     if (
@@ -546,6 +597,28 @@
           varKeys
         });
       }
+    }
+
+    if (friendlyName && DM_SHARE_MUTATION_RE.test(friendlyName)) {
+      if (docId) {
+        let clonedVars = {};
+        try {
+          if (vars && typeof vars === 'object') {
+            clonedVars = JSON.parse(JSON.stringify(vars));
+          }
+        } catch (_) {}
+        dmRelaySessionCache.sharePostQuery = {
+          friendlyName,
+          docId,
+          variables: clonedVars,
+          pvFlags: { ...harvestedPv }
+        };
+      }
+      return false;
+    }
+
+    if (friendlyName && DM_NON_TEXT_SEND_MUTATION_RE.test(friendlyName)) {
+      return false;
     }
 
     if (
@@ -2211,6 +2284,170 @@
     }
   }
 
+  function ensureDmThreadsLoaded() {
+    const existing = TCO.Store?.getDmThreads?.() || [];
+    if (existing.length > 0) {
+      return Promise.resolve({ ok: true, cached: true, threads: existing });
+    }
+    return fetchDmInbox().then((res) => ({
+      ...(res || { ok: false }),
+      threads: TCO.Store?.getDmThreads?.() || []
+    }));
+  }
+
+  function sharePostToDm({ postId, postPk, threadId, recipientFbid, textBody } = {}) {
+    if (typeof fetch !== 'function') {
+      return Promise.resolve({ ok: false, reason: 'unavailable' });
+    }
+    const rawPk = String(
+      postPk ||
+      TCO.Store?.getPost?.(postId)?.pk ||
+      TCO.FeedAdapter?.getMediaPkByCode?.(postId) ||
+      ''
+    ).trim();
+    const threadsPostIgid = rawPk.split('_')[0].trim();
+    if (!/^\d+$/.test(threadsPostIgid)) {
+      return Promise.resolve({ ok: false, reason: 'missing_media_id' });
+    }
+
+    const tid = String(threadId || '').trim();
+    const rFbid = String(recipientFbid || '').trim();
+    if (!tid && !rFbid) {
+      return Promise.resolve({ ok: false, reason: 'missing_recipient' });
+    }
+
+    ensureDmRelayTokens();
+    const cached = dmRelaySessionCache.sharePostQuery;
+    const query = cached && cached.docId ? cached : DEFAULT_SHARE_POST_TO_DM_QUERY;
+    const feedPv = TCO.FeedAdapter?.getRelayPvFlags?.() || {};
+    const mergedPv = {
+      ...DEFAULT_SHARE_POST_TO_DM_QUERY.pvFlags,
+      ...feedPv,
+      ...(dmRelaySessionCache.pvFlags || {}),
+      ...(query.pvFlags || {})
+    };
+    const trimmedNote = (typeof textBody === 'string' && textBody.trim()) ? textBody.trim() : null;
+    const otid = generateOfflineThreadingId();
+    const variables = {
+      ...mergedPv,
+      threads_post_igid: threadsPostIgid,
+      thread_fbid: tid || null,
+      recipient_fbids: (!tid && rFbid) ? [rFbid] : null,
+      text_body: trimmedNote,
+      offline_threading_id: otid,
+      forwarded_message_id: null,
+      xma_context: null,
+      logging_data: { nav_chain: '' }
+    };
+
+    const body = new URLSearchParams();
+    body.set('fb_api_caller_class', 'RelayModern');
+    body.set('fb_api_req_friendly_name', query.friendlyName || DEFAULT_SHARE_POST_TO_DM_QUERY.friendlyName);
+    body.set('doc_id', query.docId || DEFAULT_SHARE_POST_TO_DM_QUERY.docId);
+    body.set('variables', JSON.stringify(variables));
+    if (dmRelaySessionCache.lsd) body.set('lsd', dmRelaySessionCache.lsd);
+    if (dmRelaySessionCache.fbDtsg) body.set('fb_dtsg', dmRelaySessionCache.fbDtsg);
+
+    const meta = {
+      source: 'dm-share-post',
+      friendlyName: query.friendlyName || DEFAULT_SHARE_POST_TO_DM_QUERY.friendlyName,
+      docId: query.docId || DEFAULT_SHARE_POST_TO_DM_QUERY.docId,
+      variables
+    };
+
+    try {
+      return fetch(`${getBaseOrigin()}/api/graphql`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      })
+        .then((resp) => {
+          const finalUrl = String(resp?.url || '');
+          if (finalUrl && /\/login(?:\/|\?|$)/i.test(finalUrl)) {
+            return { __tcoShareError: 'session_expired' };
+          }
+          if (!resp || !resp.ok) {
+            return { __tcoShareError: 'graphql_error' };
+          }
+          return resp.text();
+        })
+        .then((raw) => {
+          if (raw && typeof raw === 'object' && raw.__tcoShareError) {
+            return { ok: false, reason: raw.__tcoShareError };
+          }
+          const chunks = parseGraphqlResponseChunks(String(raw || ''));
+          if (!chunks.length) {
+            return { ok: false, reason: 'graphql_error' };
+          }
+          let sharePayload = null;
+          let shareChunk = null;
+          for (const chunk of chunks) {
+            if (Array.isArray(chunk?.errors) && chunk.errors.length > 0) {
+              return { ok: false, reason: 'graphql_error' };
+            }
+            if (chunk?.data && chunk.data.send_slide_threads_post_share) {
+              sharePayload = chunk.data.send_slide_threads_post_share;
+              shareChunk = chunk;
+            }
+          }
+          if (!sharePayload || !shareChunk) {
+            return { ok: false, reason: 'graphql_error' };
+          }
+          const msgNode =
+            sharePayload.message ||
+            sharePayload.slide_message ||
+            sharePayload.node ||
+            sharePayload;
+          const miNode = (msgNode?.as_micg_interface && typeof msgNode.as_micg_interface === 'object')
+            ? msgNode.as_micg_interface
+            : msgNode;
+          const messageId = String(
+            miNode?.message_id ||
+            miNode?.id ||
+            msgNode?.id ||
+            miNode?.offline_threading_id ||
+            otid
+          ).trim();
+          const resolvedTid = String(
+            sharePayload.thread_fbid ||
+            sharePayload.thread_id ||
+            sharePayload.thread?.id ||
+            sharePayload.thread?.thread_fbid ||
+            miNode?.thread_fbid ||
+            miNode?.thread_id ||
+            tid ||
+            ''
+          ).trim();
+
+          try {
+            ingestDmBatch(shareChunk, meta, null, {
+              source: 'dm-share-post',
+              targetThreadId: resolvedTid
+            });
+            if (resolvedTid && TCO.Store?.entities?.dmThreads?.[resolvedTid]) {
+              const prevThread = TCO.Store.entities.dmThreads[resolvedTid];
+              const now = Date.now();
+              TCO.Store.upsertDmData({
+                threads: [{
+                  ...prevThread,
+                  preview: trimmedNote || '[Shared Post]',
+                  lastActivityAt: Math.max(Number(prevThread.lastActivityAt || 0), now),
+                  unread: false
+                }],
+                silent: false
+              });
+            }
+          } catch (_) {}
+
+          return { ok: true, messageId, threadId: resolvedTid || tid };
+        })
+        .catch(() => ({ ok: false, reason: 'graphql_error' }));
+    } catch (_) {
+      return Promise.resolve({ ok: false, reason: 'graphql_error' });
+    }
+  }
+
   TCO.DmAdapter = {
     isOnMessagesPage,
     getDmThreadId,
@@ -2218,6 +2455,7 @@
     normalizeDmRelayPayload: (payload, meta = null) => TCO.RelayParser?.normalizeDmPayload?.(payload, meta, { activeThreadId: getDmThreadId() }),
     fetchDmInbox,
     fetchDmThreadMessages,
+    ensureDmThreadsLoaded,
     navigateMessages,
     ensureNativeDmPage,
     ensureNativeDmThread,
@@ -2226,11 +2464,13 @@
     scrollDmLatest,
     sendDm,
     sendDmMessage,
+    sharePostToDm,
     unsendDm,
     startDmPolling,
     stopDmPolling,
     pokeDmPolling,
     _learnDmQueryFromMeta: learnDmQueryFromMeta,
+    _generateOfflineThreadingId: generateOfflineThreadingId,
     _pickRowReplyButton: pickRowReplyButton,
     _pickRowMoreButton: pickRowMoreButton,
     _findNativeMsgRow: findNativeMsgRow,
@@ -2239,6 +2479,9 @@
       fbDtsg: dmRelaySessionCache.fbDtsg,
       olderMessagesQuery: dmRelaySessionCache.olderMessagesQuery
         ? { ...dmRelaySessionCache.olderMessagesQuery }
+        : null,
+      sharePostQuery: dmRelaySessionCache.sharePostQuery
+        ? { ...dmRelaySessionCache.sharePostQuery }
         : null
     })
   };

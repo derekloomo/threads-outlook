@@ -5573,6 +5573,258 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     '46e Shift + R shortcut docs, popup scRefresh, and refresh spinner CSS must be present'
   );
 
+  // Case 47: Native Forward Post to DM (WmiSlideThreadsPostShareMutation) + cache isolation + reading pane UI
+  casesRun += 1;
+  const fwCalls47 = [];
+  let fwFetchHandler47 = () => mkSyncThenable({ ok: true, status: 200, url: 'https://www.threads.com/api/graphql', text: () => mkSyncThenable('{}') });
+  const fwSandbox47 = {
+    console,
+    Date,
+    Math,
+    JSON,
+    Object,
+    Array,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    RegExp,
+    URL,
+    URLSearchParams,
+    Number,
+    String,
+    Boolean,
+    BigInt,
+    Promise: Object.assign(function SyncPromiseProxy(...args) { return new Promise(...args); }, {
+      resolve: (v) => (v && typeof v.then === 'function' ? v : mkSyncThenable(v)),
+      reject: (e) => Promise.reject(e)
+    }),
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    requestAnimationFrame: (fn) => fn(),
+    location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+    window: null,
+    self: null,
+    globalThis: null,
+    fetch: (url, init) => {
+      fwCalls47.push({ url, init });
+      return fwFetchHandler47(url, init);
+    },
+    document: {
+      body: { contains: () => true },
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (String(sel).includes('script')) {
+          return [{ textContent: '["LSD",[],{"token":"lsd_fw_47"}] ["DTSGInitialData",[],{"token":"dtsg_fw_47"}]' }];
+        }
+        return [];
+      }
+    }
+  };
+  fwSandbox47.window = fwSandbox47;
+  fwSandbox47.self = fwSandbox47;
+  fwSandbox47.globalThis = fwSandbox47;
+  const fwCtx47 = vm.createContext(fwSandbox47);
+  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js', 'app/extractors/dm-adapter.js', 'app/extractors/index.js']) {
+    const abs = path.join(EXTENSION_DIR, rel);
+    new vm.Script(fs.readFileSync(abs, 'utf8'), { filename: rel }).runInContext(fwCtx47);
+  }
+  const fwTco47 = fwSandbox47.window.TCO;
+  const fwStore47 = new fwTco47.Store(fwTco47.DEFAULT_CONFIG);
+  fwTco47.Store = fwStore47;
+  fwTco47.Store.getPost = (id) => fwStore47.postsById.get(id) || fwStore47.entities.posts[id] || null;
+  fwTco47.Store.getDmThreads = () => fwStore47.collections.dmThreadIds.map((id) => fwStore47.entities.dmThreads[id]).filter(Boolean);
+  fwTco47.Store.getDmMessages = (tid) => (fwStore47.collections.dmMessageIdsByThreadId[tid] || []).map((id) => fwStore47.entities.dmMessages[id]).filter(Boolean);
+  fwTco47.Store.ingestBatch = fwStore47.ingestBatch.bind(fwStore47);
+  fwTco47.Store.upsertDmData = fwStore47.upsertDmData.bind(fwStore47);
+
+  fwStore47.entities.posts.FW_POST_47 = fwTco47.Schema.createPostRecord({
+    id: 'FW_POST_47',
+    pk: '37991122334455_987654321',
+    url: 'https://www.threads.com/@alice/post/FW_POST_47',
+    author: { username: 'alice' },
+    content: { text: 'Hello from forward test' }
+  });
+  fwStore47.postsById.set('FW_POST_47', fwStore47.entities.posts.FW_POST_47);
+  fwStore47.upsertDmData({
+    threads: [{ id: '900123456', name: 'Bob', partnerUsername: 'bob', preview: 'hi', lastActivityAt: 1730000000000 }]
+  });
+
+  // 47a: sharePostToDm payload shape + local Store sync of THTextPostAppLinkXMA
+  fwFetchHandler47 = () => mkSyncThenable({
+    ok: true,
+    status: 200,
+    url: 'https://www.threads.com/api/graphql',
+    text: () => mkSyncThenable('for (;;);' + JSON.stringify({
+      data: {
+        send_slide_threads_post_share: {
+          thread_fbid: '900123456',
+          message: {
+            __typename: 'SlideMessage',
+            as_micg_interface: {
+              message_id: 'mid_share_47',
+              timestamp_ms: '1730000500000',
+              is_sent_by_viewer: true,
+              content: {
+                __typename: 'THTextPostAppLinkXMA',
+                text: 'Check this out',
+                threads_post_json: JSON.stringify({
+                  post: { code: 'FW_POST_47', user: { username: 'alice' }, caption: { text: 'Hello from forward test' } }
+                })
+              }
+            }
+          }
+        }
+      }
+    }))
+  });
+  let fwRes47a = null;
+  fwTco47.Extractor.sharePostToDm({ postId: 'FW_POST_47', threadId: '900123456', textBody: '  Check this out  ' }).then((r) => { fwRes47a = r; });
+  const fwParams47a = new URLSearchParams(fwCalls47[0]?.init?.body || '');
+  const fwVars47a = JSON.parse(fwParams47a.get('variables') || '{}');
+  const fwMsgs47a = fwStore47.getDmMessages('900123456');
+  assert(
+    fwCalls47.length === 1 &&
+    fwParams47a.get('doc_id') === '29652099357732624' &&
+    fwParams47a.get('fb_api_req_friendly_name') === 'WmiSlideThreadsPostShareMutation' &&
+    fwParams47a.get('lsd') === 'lsd_fw_47' &&
+    fwParams47a.get('fb_dtsg') === 'dtsg_fw_47' &&
+    fwVars47a.threads_post_igid === '37991122334455' &&
+    fwVars47a.thread_fbid === '900123456' &&
+    fwVars47a.recipient_fbids === null &&
+    fwVars47a.text_body === 'Check this out' &&
+    /^\d+$/.test(String(fwVars47a.offline_threading_id || '')) &&
+    fwVars47a.__relay_internal__pv__BarcelonaMessagesHasLiveChatMessagingrelayprovider === true &&
+    fwRes47a?.ok === true &&
+    fwRes47a?.messageId === 'mid_share_47' &&
+    fwMsgs47a.some((m) => m.id === 'mid_share_47' && m.sharedPosts?.length > 0),
+    `47a sharePostToDm payload or Store sync mismatch: res=${JSON.stringify(fwRes47a)} vars=${JSON.stringify(fwVars47a)} msgs=${JSON.stringify(fwMsgs47a)}`
+  );
+
+  // 47b: null text_body when note blank + missing_media_id guard
+  fwCalls47.length = 0;
+  let fwRes47b = null;
+  fwTco47.DmAdapter.sharePostToDm({ postId: 'FW_POST_47', threadId: '900123456', textBody: '   ' }).then((r) => { fwRes47b = r; });
+  const fwVars47b = JSON.parse(new URLSearchParams(fwCalls47[0]?.init?.body || '').get('variables') || '{}');
+  let fwMissing47 = null;
+  fwTco47.DmAdapter.sharePostToDm({ postId: 'NO_PK_47', threadId: '900123456' }).then((r) => { fwMissing47 = r; });
+  assert(
+    fwRes47b?.ok === true &&
+    fwVars47b.text_body === null &&
+    fwMissing47?.ok === false &&
+    fwMissing47?.reason === 'missing_media_id',
+    `47b blank note or missing_media_id mismatch: res=${JSON.stringify(fwRes47b)} text_body=${JSON.stringify(fwVars47b.text_body)} missing=${JSON.stringify(fwMissing47)}`
+  );
+
+  // 47c: Cache isolation — share/create mutations never overwrite olderMessagesQuery
+  fwTco47.DmAdapter._learnDmQueryFromMeta(
+    {
+      friendlyName: 'BarcelonaMessageListPaginationQuery',
+      docId: '111222333',
+      variables: { thread_id: '900123456', before: 'CUR_OLD_47' }
+    },
+    [{ data: { messages: { edges: [{ node: { message_id: 'm1' } }] } } }]
+  );
+  fwTco47.DmAdapter._learnDmQueryFromMeta(
+    {
+      friendlyName: 'WmiSlideThreadsPostShareMutation',
+      docId: '29652099357799999',
+      variables: { thread_fbid: '900123456', before: 'POLLUTED_CUR', __relay_internal__pv__TestFlag: false }
+    },
+    [{ data: { messages: { edges: [{ node: { message_id: 'm2' } }] } } }]
+  );
+  fwTco47.DmAdapter._learnDmQueryFromMeta(
+    {
+      friendlyName: 'WmiSlideThreadMutationsCreate1To1Mutation',
+      docId: '888999777',
+      variables: { thread_fbid: '900123456', before: 'POLLUTED_CUR_2' }
+    },
+    [{ data: { messages: { edges: [{ node: { message_id: 'm3' } }] } } }]
+  );
+  const fwCache47 = fwTco47.DmAdapter._inspectPaginationCache();
+  assert(
+    fwCache47.olderMessagesQuery?.docId === '111222333' &&
+    fwCache47.olderMessagesQuery?.friendlyName === 'BarcelonaMessageListPaginationQuery' &&
+    fwCache47.sharePostQuery?.docId === '29652099357799999',
+    `47c cache isolation failed: ${JSON.stringify(fwCache47)}`
+  );
+
+  // 47d: /login redirect returns session_expired
+  fwFetchHandler47 = () => mkSyncThenable({
+    ok: true,
+    status: 200,
+    url: 'https://www.threads.com/login?next=%2Fmessages',
+    text: () => mkSyncThenable('')
+  });
+  let fwExpired47 = null;
+  fwTco47.DmAdapter.sharePostToDm({ postId: 'FW_POST_47', threadId: '900123456' }).then((r) => { fwExpired47 = r; });
+  assert(
+    fwExpired47?.ok === false && fwExpired47?.reason === 'session_expired',
+    `47d /login redirect must return session_expired, got ${JSON.stringify(fwExpired47)}`
+  );
+
+  // 47e: Reading pane contains data-act="forward-post" in both themes + modal CSS + I18N
+  const makeModernPane47 = () => {
+    const modernBarEl = { innerHTML: '' };
+    const subjectEl = { innerHTML: '' };
+    const mainEl = { innerHTML: '', querySelector() { return null; }, querySelectorAll() { return []; } };
+    const repEl = { innerHTML: '', style: {}, children: [], childNodes: [], childElementCount: 0, appendChild() {}, insertBefore() {}, querySelector() { return null; }, querySelectorAll() { return []; } };
+    const scrollerEl = { scrollTop: 0, isConnected: true, querySelector() { return null; }, querySelectorAll() { return []; } };
+    const shellEl = {
+      dataset: { postId: '' },
+      querySelector(sel) {
+        if (sel === '.tco-modern-read-toolbar') return modernBarEl;
+        if (sel === '.tco-subject-bar') return subjectEl;
+        if (sel === '.tco-reading-scroll') return scrollerEl;
+        if (sel === '.tco-detail-main') return mainEl;
+        if (sel === '.tco-replies-list') return repEl;
+        return null;
+      }
+    };
+    const pane = {
+      innerHTML: '',
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      querySelector(sel) {
+        if (sel === '.tco-detail-shell') return shellEl;
+        if (sel === '.tco-reading-scroll') return scrollerEl;
+        return null;
+      }
+    };
+    return { pane, modernBarEl, mainEl };
+  };
+  const renderFwdCheck47 = (theme) => {
+    const st = new tco.Store({ ...tco.DEFAULT_CONFIG, theme });
+    st.entities.posts.RP_47 = tco.Schema.createPostRecord({
+      id: 'RP_47',
+      pk: '9988776655',
+      url: 'https://www.threads.com/@bob/post/RP_47',
+      author: { username: 'bob' },
+      content: { text: 'Post body 47' }
+    });
+    st.postsById.set('RP_47', st.entities.posts.RP_47);
+    st.selectedId = 'RP_47';
+    const mp = makeModernPane47();
+    tco.FeedView.resetReadingCache();
+    tco.FeedView.renderPostReading({ store: st, root: { dataset: { theme }, querySelector: () => null }, videoMirror: { stop() {}, isActive() { return false; } }, render() {}, renderAll() {} }, mp.pane);
+    return mp;
+  };
+  const classicPane47 = renderFwdCheck47('classic-mail');
+  const modernPane47 = renderFwdCheck47('modern-inbox');
+  const css47 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
+  assert(
+    classicPane47.mainEl.innerHTML.includes('data-act="forward-post"') &&
+    modernPane47.modernBarEl.innerHTML.includes('data-act="forward-post"') &&
+    Boolean(tco.I18N.en.forward?.title && tco.I18N['zh-Hant'].forward?.title) &&
+    Boolean(tco.I18N.en.reading?.forward && tco.I18N['zh-Hant'].reading?.forward) &&
+    css47.includes('.tco-forward-backdrop') &&
+    css47.includes('.tco-forward-modal') &&
+    css47.includes('.tco-forward-quote') &&
+    css47.includes('.tco-forward-chips') &&
+    css47.includes('.tco-forward-list') &&
+    css47.includes('.tco-forward-row'),
+    '47e reading pane forward button (both themes), I18N keys, and forward modal CSS must be present'
+  );
+
   return casesRun;
 }
 

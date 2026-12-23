@@ -2503,6 +2503,45 @@
         ingestStandaloneDmMessages(cur);
       }
 
+      const shareObj = cur.send_slide_threads_post_share;
+      if (shareObj && typeof shareObj === 'object') {
+        const msgCandidate =
+          (shareObj.message && typeof shareObj.message === 'object' ? shareObj.message : null) ||
+          (shareObj.slide_message && typeof shareObj.slide_message === 'object' ? shareObj.slide_message : null) ||
+          (shareObj.node && typeof shareObj.node === 'object' ? shareObj.node : null) ||
+          shareObj;
+        const shareTid = String(
+          shareObj.thread_fbid ||
+          shareObj.thread_id ||
+          shareObj.thread?.id ||
+          shareObj.thread?.thread_fbid ||
+          msgCandidate?.thread_fbid ||
+          msgCandidate?.thread_id ||
+          msgCandidate?.as_micg_interface?.thread_id ||
+          opts.targetThreadId ||
+          extractThreadIdFromMeta(meta) ||
+          activeId ||
+          ''
+        ).trim();
+        if (shareTid) {
+          const parsedShare = parseSlideMessageEntry(msgCandidate, shareTid, 0);
+          if (parsedShare) {
+            const miShare = (msgCandidate.as_micg_interface && typeof msgCandidate.as_micg_interface === 'object')
+              ? msgCandidate.as_micg_interface
+              : msgCandidate;
+            const explicitViewerFlag =
+              typeof miShare.is_sent_by_viewer === 'boolean' ? miShare.is_sent_by_viewer :
+              (typeof msgCandidate.is_sent_by_viewer === 'boolean' ? msgCandidate.is_sent_by_viewer : undefined);
+            const senderFbid = String(miShare.sender_fbid || miShare.sender?.id || msgCandidate.sender_fbid || '').trim();
+            const knownOther = Boolean(viewerFbid && senderFbid && senderFbid !== viewerFbid);
+            const finalShare = (explicitViewerFlag === undefined && !knownOther && !parsedShare.isSelf)
+              ? { ...parsedShare, isSelf: true }
+              : parsedShare;
+            mergeThreadMessagesIntoBatch(shareTid, [finalShare]);
+          }
+        }
+      }
+
       const vals = Object.values(cur);
       for (let i = vals.length - 1; i >= 0; i--) {
         const val = vals[i];

@@ -74,6 +74,7 @@
         <footer class="tco-statusbar" id="tco-status"></footer>
         <div id="tco-compose-dock"></div>
         <div id="tco-modal"></div>
+        <div id="tco-forward-modal"></div>
         <div id="tco-menu-slot"></div>
         <div class="tco-toast" id="tco-toast"></div>
       `;
@@ -162,6 +163,7 @@
       this.activeView()?.onLeave?.(ctx);
       this.videoMirror.stop();
       this.chromeView.dispose();
+      TCO.FeedView?.closeForwardModal?.(ctx, true);
       TCO.FeedView?.clearComposeFiles?.();
       document.removeEventListener('keydown', this._onKeydown, { capture: true });
       document.removeEventListener('click', this._onDocClick, { capture: true });
@@ -255,6 +257,12 @@
 
       if (e.key === 'Escape') {
         if (document.fullscreenElement) return;
+        if (TCO.FeedView?.isForwardModalOpen?.()) {
+          e.preventDefault();
+          e.stopPropagation();
+          TCO.FeedView.closeForwardModal(this.buildCtx());
+          return;
+        }
         if (this.chromeView.lightbox || this.chromeView.helpOpen) {
           e.preventDefault();
           e.stopPropagation();
@@ -290,6 +298,10 @@
             return;
           }
         }
+        return;
+      }
+
+      if (TCO.FeedView?.isForwardModalOpen?.()) {
         return;
       }
 
