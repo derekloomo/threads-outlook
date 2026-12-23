@@ -1278,6 +1278,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   const simCtx = vm.createContext(simSandbox);
   for (const rel of [
     'app/config.js',
+    'app/core/relay-client.js',
     'app/schema.js',
     'app/core/store.js',
     'app/extractors/dom-utils.js',
@@ -1454,6 +1455,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   const drawerCtx = vm.createContext(drawerSandbox);
   for (const rel of [
     'app/config.js',
+    'app/core/relay-client.js',
     'app/schema.js',
     'app/core/store.js',
     'app/extractors/dom-utils.js',
@@ -1896,6 +1898,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   const learnCtx = vm.createContext(learnSandbox);
   for (const rel of [
     'app/config.js',
+    'app/core/relay-client.js',
     'app/schema.js',
     'app/core/store.js',
     'app/extractors/dom-utils.js',
@@ -2620,6 +2623,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   const repCtx = vm.createContext(repSandbox);
   for (const rel of [
     'app/config.js',
+    'app/core/relay-client.js',
     'app/schema.js',
     'app/core/store.js',
     'app/extractors/dom-utils.js',
@@ -2870,6 +2874,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   const dm2bCtx = vm.createContext(dm2bSandbox);
   for (const rel of [
     'app/config.js',
+    'app/core/relay-client.js',
     'app/schema.js',
     'app/core/store.js',
     'app/extractors/dom-utils.js',
@@ -3039,6 +3044,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   const dm30Ctx = vm.createContext(dm30Sandbox);
   for (const rel of [
     'app/config.js',
+    'app/core/relay-client.js',
     'app/schema.js',
     'app/core/store.js',
     'app/extractors/dom-utils.js',
@@ -3108,6 +3114,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   const dm31Ctx = vm.createContext(dm31Sandbox);
   for (const rel of [
     'app/config.js',
+    'app/core/relay-client.js',
     'app/schema.js',
     'app/core/store.js',
     'app/extractors/dom-utils.js',
@@ -3592,7 +3599,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   svSandbox.self = svSandbox;
   svSandbox.globalThis = svSandbox;
   const svCtx = vm.createContext(svSandbox);
-  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+  for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
     const abs = path.join(EXTENSION_DIR, rel);
     new vm.Script(fs.readFileSync(abs, 'utf8'), { filename: rel }).runInContext(svCtx);
   }
@@ -4226,7 +4233,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   pgSandbox36.self = pgSandbox36;
   pgSandbox36.globalThis = pgSandbox36;
   const pgCtx36 = vm.createContext(pgSandbox36);
-  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+  for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
     const abs = path.join(EXTENSION_DIR, rel);
     new vm.Script(fs.readFileSync(abs, 'utf8'), { filename: rel }).runInContext(pgCtx36);
   }
@@ -4464,7 +4471,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   mpSandbox36h.self = mpSandbox36h;
   mpSandbox36h.globalThis = mpSandbox36h;
   const mpCtx36h = vm.createContext(mpSandbox36h);
-  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+  for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
     new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(mpCtx36h);
   }
   const mpTco = mpSandbox36h.window.TCO;
@@ -4498,7 +4505,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   mpSandbox36hB.self = mpSandbox36hB;
   mpSandbox36hB.globalThis = mpSandbox36hB;
   const mpCtx36hB = vm.createContext(mpSandbox36hB);
-  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+  for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
     new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(mpCtx36hB);
   }
   const mpTcoB = mpSandbox36hB.window.TCO;
@@ -4833,7 +4840,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   lkSandbox41.self = lkSandbox41;
   lkSandbox41.globalThis = lkSandbox41;
   const lkCtx41 = vm.createContext(lkSandbox41);
-  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+  for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
     const abs = path.join(EXTENSION_DIR, rel);
     new vm.Script(fs.readFileSync(abs, 'utf8'), { filename: rel }).runInContext(lkCtx41);
   }
@@ -5392,7 +5399,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   rfSandbox46.self = rfSandbox46;
   rfSandbox46.globalThis = rfSandbox46;
   const rfCtx46 = vm.createContext(rfSandbox46);
-  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+  for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
     const abs = path.join(EXTENSION_DIR, rel);
     new vm.Script(fs.readFileSync(abs, 'utf8'), { filename: rel }).runInContext(rfCtx46);
   }
@@ -5625,7 +5632,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   fwSandbox47.self = fwSandbox47;
   fwSandbox47.globalThis = fwSandbox47;
   const fwCtx47 = vm.createContext(fwSandbox47);
-  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js', 'app/extractors/dm-adapter.js', 'app/extractors/index.js']) {
+  for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js', 'app/extractors/dm-adapter.js', 'app/extractors/index.js']) {
     const abs = path.join(EXTENSION_DIR, rel);
     new vm.Script(fs.readFileSync(abs, 'utf8'), { filename: rel }).runInContext(fwCtx47);
   }
@@ -6836,7 +6843,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   rsSandbox53.self = rsSandbox53;
   rsSandbox53.globalThis = rsSandbox53;
   const rsCtx53 = vm.createContext(rsSandbox53);
-  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+  for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
     new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(rsCtx53);
   }
   const rsTco53 = rsSandbox53.window.TCO;
@@ -7037,7 +7044,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   dmSandbox54.self = dmSandbox54;
   dmSandbox54.globalThis = dmSandbox54;
   const dmCtx54 = vm.createContext(dmSandbox54);
-  for (const rel of ['app/config.js', 'app/schema.js', 'app/extractors/dom-utils.js', 'app/extractors/dm-adapter.js']) {
+  for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/extractors/dom-utils.js', 'app/extractors/dm-adapter.js']) {
     new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(dmCtx54);
   }
   const dmTco54 = dmSandbox54.window.TCO;
@@ -7480,6 +7487,312 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
   } finally {
     tco.Dom.patchKeyedChildren = origPatchDm56;
     tco.DmView.resetReadingCache();
+  }
+
+  // Case 57: Phase 1 refactor — TCO.RelayClient, toggleRepost migration, P0 compose attach dedupe, DM video height lock, static guardrails
+  casesRun++;
+  {
+    // 57a: TCO.RelayClient contract
+    const calls57 = [];
+    let mockFetchImpl57 = () => Promise.resolve({ ok: true, status: 200, url: 'https://www.threads.com/api/graphql', text: () => Promise.resolve('for (;;);\n{"data":{"ok":1}}\n{"data":{"ok":2}}') });
+    const rcSandbox57 = {
+      console,
+      URL,
+      URLSearchParams,
+      JSON,
+      RegExp,
+      Promise,
+      Set,
+      Map,
+      WeakSet,
+      WeakMap,
+      Error,
+      Object,
+      Array,
+      String,
+      Number,
+      Boolean,
+      Math,
+      Date,
+      setTimeout,
+      clearTimeout,
+      location: { origin: 'https://www.threads.com', protocol: 'https:', pathname: '/', href: 'https://www.threads.com/' },
+      document: {
+        cookie: 'csrftoken=csrf%5Ftok',
+        querySelector: () => null,
+        querySelectorAll: () => []
+      },
+      fetch: (url, opts) => {
+        calls57.push({ url, opts });
+        return mockFetchImpl57(url, opts);
+      }
+    };
+    rcSandbox57.window = rcSandbox57;
+    rcSandbox57.self = rcSandbox57;
+    rcSandbox57.globalThis = rcSandbox57;
+    const rcCtx57 = vm.createContext(rcSandbox57);
+    for (const rel of [
+      'app/config.js',
+      'app/core/relay-client.js',
+      'app/schema.js',
+      'app/core/store.js',
+      'app/extractors/dom-utils.js',
+      'app/extractors/relay-parser.js',
+      'app/extractors/feed-adapter.js'
+    ]) {
+      const code = fs.readFileSync(path.resolve(EXTENSION_DIR, rel), 'utf8');
+      vm.runInContext(code, rcCtx57, { filename: rel });
+    }
+    const rc57 = rcSandbox57.TCO.RelayClient;
+    assert(rc57 && typeof rc57.postGraphql === 'function', '57a TCO.RelayClient missing');
+    rc57._resetForTest();
+    rc57.setTokens({ lsd: 'lsd_tok_57', fbDtsg: 'dtsg_tok_57' });
+    rc57.harvestPvFlags({ __relay_internal__pv__TestFlagrelayprovider: true, nonPv: 123 });
+    assert(rc57.getTokens().lsd === 'lsd_tok_57' && rc57.getTokens().fbDtsg === 'dtsg_tok_57', '57a token cache mismatch');
+    const mergedPv57 = rc57.mergePvFlags(
+      { __relay_internal__pv__BaseFlagrelayprovider: false, __relay_internal__pv__TestFlagrelayprovider: false },
+      { __relay_internal__pv__OverFlagrelayprovider: 'yes' }
+    );
+    assert(
+      mergedPv57.__relay_internal__pv__BaseFlagrelayprovider === false &&
+      mergedPv57.__relay_internal__pv__TestFlagrelayprovider === true &&
+      mergedPv57.__relay_internal__pv__OverFlagrelayprovider === 'yes' &&
+      mergedPv57.nonPv === undefined,
+      `57a mergePvFlags mismatch: ${JSON.stringify(mergedPv57)}`
+    );
+
+    const parsedSingle57 = rc57.parseStreamedJson('for (;;); {"data":{"a":1}}');
+    const parsedNdjson57 = rc57.parseStreamedJson('for (;;);\n{"data":{"a":1}}\n{"data":{"b":2}}');
+    assert(parsedSingle57.length === 1 && parsedSingle57[0].data.a === 1, '57a parseStreamedJson single failed');
+    assert(parsedNdjson57.length === 2 && parsedNdjson57[1].data.b === 2, '57a parseStreamedJson NDJSON failed');
+
+    // Sync thenable assertion helper
+    const makeSyncThen57 = (val) => {
+      const th = {
+        then(onFulfilled) {
+          if (typeof onFulfilled !== 'function') return th;
+          try {
+            const res = onFulfilled(val);
+            return res && typeof res.then === 'function' ? res : makeSyncThen57(res);
+          } catch (err) {
+            return { then() { return this; }, catch(onRej) { const r = onRej(err); return r && typeof r.then === 'function' ? r : makeSyncThen57(r); } };
+          }
+        },
+        catch() { return th; }
+      };
+      return th;
+    };
+    const runSync57 = (p) => {
+      let out = null;
+      p.then((v) => { out = v; });
+      return out;
+    };
+    const mkResp57 = (opts) => ({
+      ok: opts.ok !== false,
+      status: opts.status ?? 200,
+      url: opts.url ?? 'https://www.threads.com/api/graphql',
+      text: () => makeSyncThen57(opts.body ?? '')
+    });
+    const mkSyncFetch57 = (opts) => () => makeSyncThen57(mkResp57(opts));
+
+    // Successful NDJSON postGraphql + headers check
+    mockFetchImpl57 = mkSyncFetch57({ body: 'for (;;);\n{"data":{"x":1}}\n{"data":{"y":2}}' });
+    let okRes57 = null;
+    rc57.postGraphql({ friendlyName: 'TestQuery57', docId: '12345', variables: { foo: 'bar' } }).then((r) => { okRes57 = r; });
+    const req57 = calls57[calls57.length - 1];
+    assert(
+      req57 &&
+      req57.url === 'https://www.threads.com/api/graphql' &&
+      req57.opts.headers['X-IG-App-ID'] === '238260118697367' &&
+      req57.opts.headers['X-FB-Friendly-Name'] === 'TestQuery57' &&
+      req57.opts.headers['X-FB-LSD'] === 'lsd_tok_57' &&
+      req57.opts.headers['X-CSRFToken'] === 'csrf_tok' &&
+      req57.opts.body.includes('fb_api_caller_class=RelayModern') &&
+      req57.opts.body.includes('lsd=lsd_tok_57') &&
+      req57.opts.body.includes('fb_dtsg=dtsg_tok_57'),
+      `57a postGraphql headers/body mismatch: ${JSON.stringify(req57)}`
+    );
+    assert(okRes57 && okRes57.ok === true && okRes57.chunks.length === 2, `57a postGraphql NDJSON result mismatch: ${JSON.stringify(okRes57)}`);
+
+    // 401 / 403 / /login -> session_expired
+    for (const cfg of [{ ok: false, status: 401 }, { ok: false, status: 403 }, { ok: true, status: 200, url: 'https://www.threads.com/login/?next=/' }]) {
+      mockFetchImpl57 = mkSyncFetch57(cfg);
+      const r = runSync57(rc57.postGraphql({ friendlyName: 'AuthTest', docId: '1' }));
+      assert(r && r.ok === false && r.reason === 'session_expired', `57a expected session_expired for ${JSON.stringify(cfg)}, got ${JSON.stringify(r)}`);
+    }
+    // 500 -> http_error
+    mockFetchImpl57 = mkSyncFetch57({ ok: false, status: 500 });
+    const r500 = runSync57(rc57.postGraphql({ friendlyName: 'Err500', docId: '1' }));
+    assert(r500 && r500.ok === false && r500.reason === 'http_error' && r500.status === 500, `57a expected http_error 500, got ${JSON.stringify(r500)}`);
+    // Empty body -> graphql_error
+    mockFetchImpl57 = mkSyncFetch57({ ok: true, status: 200, body: '   ' });
+    const rEmpty = runSync57(rc57.postGraphql({ friendlyName: 'Empty57', docId: '1' }));
+    assert(rEmpty && rEmpty.ok === false && rEmpty.reason === 'graphql_error', `57a expected graphql_error for empty body, got ${JSON.stringify(rEmpty)}`);
+    // AbortError -> aborted
+    mockFetchImpl57 = () => ({ then() { return this; }, catch(cb) { const e = new Error('aborted'); e.name = 'AbortError'; return makeSyncThen57(cb(e)); } });
+    const rAbort = runSync57(rc57.postGraphql({ friendlyName: 'Abort57', docId: '1' }));
+    assert(rAbort && rAbort.ok === false && rAbort.reason === 'aborted', `57a expected aborted, got ${JSON.stringify(rAbort)}`);
+    // Network error -> network_error
+    mockFetchImpl57 = () => ({ then() { return this; }, catch(cb) { return makeSyncThen57(cb(new Error('offline'))); } });
+    const rNet = runSync57(rc57.postGraphql({ friendlyName: 'Net57', docId: '1' }));
+    assert(rNet && rNet.ok === false && rNet.reason === 'network_error', `57a expected network_error, got ${JSON.stringify(rNet)}`);
+
+    // 57b: toggleRepost migrated — /login -> session_expired & NDJSON success; static zero direct /api/graphql fetch
+    rcSandbox57.TCO.FeedAdapter.handleRelayTapMessage({
+      meta: { friendlyName: 'useTHCreateRepostMutation', docId: '999999', lsd: 'lsd_tok_57', fbDtsg: 'dtsg_tok_57', ok: true, variables: { media_id: '111' } },
+      payload: {}
+    });
+    mockFetchImpl57 = mkSyncFetch57({ ok: true, status: 200, url: 'https://www.threads.com/login/' });
+    const repExp57 = runSync57(rcSandbox57.TCO.FeedAdapter.toggleRepost('p57', true));
+    assert(repExp57 && repExp57.ok === false && repExp57.reason === 'session_expired', `57b toggleRepost /login must return session_expired, got ${JSON.stringify(repExp57)}`);
+    mockFetchImpl57 = mkSyncFetch57({ ok: true, status: 200, body: 'for (;;);\n{"data":{"create_repost":{"ok":true}}}\n{"extensions":{"is_final":true}}' });
+    const repOk57 = runSync57(rcSandbox57.TCO.FeedAdapter.toggleRepost('p57', true));
+    assert(repOk57 && repOk57.ok === true && repOk57.via === 'graphql', `57b toggleRepost NDJSON must succeed, got ${JSON.stringify(repOk57)}`);
+
+    const faSrc57 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/extractors/feed-adapter.js'), 'utf8');
+    const dmSrc57 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/extractors/dm-adapter.js'), 'utf8');
+    assert(!/fetch\s*\([^)]*\/api\/graphql/.test(faSrc57), '57b feed-adapter.js must not call fetch("/api/graphql") directly');
+    assert(!/fetch\s*\([^)]*\/api\/graphql/.test(dmSrc57), '57b dm-adapter.js must not call fetch("/api/graphql") directly');
+    assert(!/FeedAdapter\??\.getRelayPvFlags/.test(dmSrc57), '57b dm-adapter.js must not call FeedAdapter.getRelayPvFlags');
+
+    // 57c: P0-2 compose file attach dispatches strictly 1 change event (0 input) and deduplicates
+    const fired57 = [];
+    const added57 = [];
+    rcSandbox57.DataTransfer = class {
+      constructor() {
+        this.files = [];
+        this.items = { add: (f) => { added57.push(f); this.files = added57.slice(); } };
+      }
+    };
+    rcSandbox57.Event = class {
+      constructor(type, opts) { this.type = type; this.bubbles = Boolean(opts?.bubbles); }
+    };
+    const mockFileInput57 = {
+      files: [],
+      dispatchEvent(ev) { fired57.push(ev.type); }
+    };
+    const f1 = { name: 'photo.png', size: 100, type: 'image/png', lastModified: 1 };
+    const f1dup = { name: 'photo.png', size: 100, type: 'image/png', lastModified: 1 };
+    const f2 = { name: 'photo2.png', size: 200, type: 'image/png', lastModified: 2 };
+    const attachOk57 = rcSandbox57.TCO.FeedAdapter._attachFilesToComposeInput(mockFileInput57, [f1, f1dup, f2]);
+    assert(
+      attachOk57 === true &&
+      fired57.length === 1 &&
+      fired57[0] === 'change' &&
+      !fired57.includes('input') &&
+      mockFileInput57.files.length === 2,
+      `57c compose attach must fire single change event with deduped files, got ok=${attachOk57}, events=${JSON.stringify(fired57)}, count=${mockFileInput57.files.length}`
+    );
+
+    // 57d: P0-3 DM video box height lock retains minHeight until loadedmetadata
+    const vidListeners57 = {};
+    const mockVid57 = {
+      readyState: 0,
+      videoHeight: 0,
+      addEventListener(type, fn) { vidListeners57[type] = fn; }
+    };
+    const mockBox57 = {
+      dataset: { mkey: 'dm_vid_57' },
+      style: { minHeight: '' },
+      isConnected: true,
+      querySelector(sel) { return sel === 'video' ? mockVid57 : null; }
+    };
+    const mockContainer57 = {
+      querySelectorAll(sel) { return sel === '.tco-media-box[data-mkey]' ? [mockBox57] : []; }
+    };
+    const hMap57 = new Map([['dm_vid_57', 240]]);
+    tco.DmView.applyDmMediaHeights(mockContainer57, hMap57);
+    assert(mockBox57.style.minHeight === '240px', `57d video box must retain minHeight while readyState=0, got "${mockBox57.style.minHeight}"`);
+    assert(typeof vidListeners57.loadedmetadata === 'function', '57d video box must listen for loadedmetadata');
+    vidListeners57.loadedmetadata();
+    assert(mockBox57.style.minHeight === '', `57d video box must clear minHeight on loadedmetadata, got "${mockBox57.style.minHeight}"`);
+
+    // 57e: Static guardrails — snake_case reason codes + no hardcoded CJK/lang ternary UI strings in app/views/*.js
+    const reasonRe57 = /reason\s*:\s*(['"`])([^'"`]+)\1/g;
+    for (const sub of ['app/extractors', 'app/views']) {
+      const dir = path.join(EXTENSION_DIR, sub);
+      for (const fname of fs.readdirSync(dir).filter((f) => f.endsWith('.js'))) {
+        const text = fs.readFileSync(path.join(dir, fname), 'utf8');
+        let m;
+        while ((m = reasonRe57.exec(text)) !== null) {
+          const code = m[2];
+          assert(
+            /^[a-z][a-z0-9_]*$/.test(code) && code !== 'graphql_failed' && !code.includes('http_${'),
+            `57e non-snake_case or deprecated reason code "${code}" in ${sub}/${fname}`
+          );
+        }
+      }
+    }
+    const stripCommentsAndRegex57 = (code) => {
+      let out = '';
+      let i = 0;
+      let prevNonWs = '';
+      const regexAllowedAfter = new Set(['', '(', '[', '{', ',', ';', ':', '=', '?', '!', '&', '|', '^', '~', '+', '-', '*', '/', '%', '<', '>']);
+      while (i < code.length) {
+        const ch = code[i];
+        const next = code[i + 1];
+        if (ch === '/' && next === '*') {
+          i += 2;
+          while (i < code.length && !(code[i] === '*' && code[i + 1] === '/')) i++;
+          i += 2;
+          continue;
+        }
+        if (ch === '/' && next === '/') {
+          i += 2;
+          while (i < code.length && code[i] !== '\n') i++;
+          continue;
+        }
+        if (ch === '\'' || ch === '"' || ch === '`') {
+          const quote = ch;
+          let buf = ch;
+          i++;
+          while (i < code.length) {
+            const c = code[i];
+            buf += c;
+            if (c === '\\') {
+              i++;
+              if (i < code.length) buf += code[i];
+            } else if (c === quote) {
+              i++;
+              break;
+            }
+            i++;
+          }
+          out += buf;
+          prevNonWs = quote;
+          continue;
+        }
+        if (ch === '/' && regexAllowedAfter.has(prevNonWs)) {
+          i++;
+          let inClass = false;
+          while (i < code.length) {
+            const c = code[i];
+            if (c === '\\') { i += 2; continue; }
+            if (c === '[') inClass = true;
+            else if (c === ']') inClass = false;
+            else if (c === '/' && !inClass) { i++; break; }
+            else if (c === '\n') break;
+            i++;
+          }
+          while (i < code.length && /[a-z]/i.test(code[i])) i++;
+          out += ' ';
+          prevNonWs = 'r';
+          continue;
+        }
+        out += ch;
+        if (!/\s/.test(ch)) prevNonWs = ch;
+        i++;
+      }
+      return out;
+    };
+    const viewsDir57 = path.join(EXTENSION_DIR, 'app/views');
+    for (const fname of fs.readdirSync(viewsDir57).filter((f) => f.endsWith('.js'))) {
+      const stripped = stripCommentsAndRegex57(fs.readFileSync(path.join(viewsDir57, fname), 'utf8'));
+      const cjkLit = stripped.match(/(['"`])[^'"`]*[\u4e00-\u9fff][^'"`]*\1/);
+      assert(!cjkLit, `57e hardcoded CJK UI literal in app/views/${fname}: ${cjkLit?.[0]}`);
+      const langTernary = stripped.match(/\b(?:store\.lang\(\)|lang)\s*===\s*['"]zh-Hant['"]\s*\?/);
+      assert(!langTernary, `57e hardcoded lang === 'zh-Hant' ? ternary in app/views/${fname}`);
+    }
   }
 
   return casesRun;

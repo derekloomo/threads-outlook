@@ -326,6 +326,7 @@
     return heights;
   }
 
+  const ERR = TCO.ERR || {};
   function applyDmMediaHeights(container, heightMap) {
     if (!container || !heightMap || !heightMap.size) return;
     container.querySelectorAll('.tco-media-box[data-mkey]').forEach((box) => {
@@ -334,16 +335,40 @@
       if (!h) return;
       box.style.minHeight = `${h}px`;
       const img = box.querySelector('img');
-      if (!img || img.complete) {
-        box.style.minHeight = '';
+      if (img) {
+        if (img.complete) {
+          box.style.minHeight = '';
+          return;
+        }
+        let done = false;
+        const clear = () => {
+          if (done) return;
+          done = true;
+          if (box.isConnected) box.style.minHeight = '';
+        };
+        img.addEventListener('load', clear, { once: true });
+        img.addEventListener('error', clear, { once: true });
+        setTimeout(clear, 1200);
         return;
       }
-      const clear = () => {
-        if (box.isConnected) box.style.minHeight = '';
-      };
-      img.addEventListener('load', clear, { once: true });
-      img.addEventListener('error', clear, { once: true });
-      setTimeout(clear, 1200);
+      const vid = box.querySelector('video');
+      if (vid) {
+        if (Number(vid.readyState || 0) >= 1 || Number(vid.videoHeight || 0) > 0) {
+          box.style.minHeight = '';
+          return;
+        }
+        let done = false;
+        const clear = () => {
+          if (done) return;
+          done = true;
+          if (box.isConnected) box.style.minHeight = '';
+        };
+        vid.addEventListener('loadedmetadata', clear, { once: true });
+        vid.addEventListener('error', clear, { once: true });
+        setTimeout(clear, 800);
+        return;
+      }
+      box.style.minHeight = '';
     });
   }
 
@@ -426,12 +451,9 @@
         const ok = res === true || res?.ok === true;
         if (!ok) {
           store.dmOlderWindowUntil = 0;
-          if (!isAuto && res?.reason && res.reason !== 'no_thread') {
-            ctx.toast?.(
-              store.lang() === 'zh-Hant'
-                ? '無法同步原對話以載入較早訊息 — 請按「同步」或 Alt+Shift+O'
-                : 'Could not load older messages — sync or press Alt+Shift+O'
-            );
+          if (!isAuto && res?.reason && res.reason !== ERR.NO_THREAD) {
+            const tr = store.t?.() || TCO.I18N[store.lang()] || TCO.I18N.en;
+            ctx.toast?.(tr.toasts.dmOlderSyncFail);
           }
           return;
         }
@@ -580,13 +602,13 @@
     }
     TCO.Dom?.restoreButtonState?.(sendBtn);
     syncComposerExtras(ctx, viewEl, tid);
-    if (res?.reason === 'wrong_thread') {
+    if (res?.reason === ERR.WRONG_THREAD) {
       ctx.toast?.(tr.toasts.dmWrongThread || tr.toasts.dmSendFail);
-    } else if (res?.reason === 'no-reply-target') {
+    } else if (res?.reason === ERR.NO_REPLY_TARGET) {
       ctx.toast?.(tr.toasts.dmReplyNoTarget || tr.toasts.dmSendFail);
-    } else if (res?.reason === 'no-file-input') {
+    } else if (res?.reason === ERR.NO_FILE_INPUT) {
       ctx.toast?.(tr.toasts.dmAttachFail || tr.toasts.dmSendFail);
-    } else if (res?.reason !== 'busy' && res?.reason !== 'empty') {
+    } else if (res?.reason !== ERR.BUSY && res?.reason !== ERR.EMPTY) {
       ctx.toast?.(tr.toasts.dmSendFail);
     }
     return false;
@@ -1064,7 +1086,7 @@
         ? matchedName
         : (chatPartnerName || matchedName || 'Direct Message');
       const partnerHandle = chat?.partnerUsername || matchedThread?.partnerUsername || '';
-      const selfLabel = (store.config.displayName || '').trim() || (lang === 'zh-Hant' ? '我' : 'You');
+      const selfLabel = (store.config.displayName || '').trim() || tr.reading.you;
       const canReply = Boolean(chat?.canReply);
       const hasDmMedia = msgs.some((m) =>
         (m.media || []).some((x) => x && x.type !== 'audio') ||
@@ -1703,6 +1725,7 @@
 
   TCO.DmView = {
     module: DmViewModule,
+    applyDmMediaHeights,
     addPendingImageFiles,
     sendActiveDm,
     finalizeDmSendResult,

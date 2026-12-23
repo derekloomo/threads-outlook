@@ -159,6 +159,28 @@
     }
   }
 
+  function dedupeImageFiles(files) {
+    if (!Array.isArray(files) || !files.length) return [];
+    const out = [];
+    const seenRefs = new Set();
+    const seenSigs = new Set();
+    for (const f of files) {
+      if (!f || typeof f !== 'object') continue;
+      if (typeof f.type === 'string' && f.type && !/^image\//i.test(f.type)) continue;
+      if (seenRefs.has(f)) continue;
+      seenRefs.add(f);
+      const name = String(f.name || '');
+      const size = Number(f.size || 0);
+      if (size > 0 || name) {
+        const sig = `${name}|${size}|${String(f.type || '')}|${Number(f.lastModified || 0)}`;
+        if (seenSigs.has(sig)) continue;
+        seenSigs.add(sig);
+      }
+      out.push(f);
+    }
+    return out;
+  }
+
   TCO.ExtractUtils = {
     ROOT_ID,
     postNodeIndex,
@@ -189,6 +211,7 @@
     mostlyOverlaps,
     isOnScreen,
     pruneCaches,
-    safeParseUrl
+    safeParseUrl,
+    dedupeImageFiles
   };
 })();

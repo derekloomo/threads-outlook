@@ -1590,9 +1590,10 @@
 
   function buildReadingMainContext(store, post, revealedOverride) {
     const lang = store.lang();
+    const tr = store.t?.() || TCO.I18N[lang] || TCO.I18N.en;
     const subject = TCO.deriveSubject(post, store.config);
     const rawName = (store.config.displayName || '').trim();
-    const recipient = TCO.escapeHtml(rawName || (lang === 'zh-Hant' ? '目前使用者' : 'Current User'));
+    const recipient = TCO.escapeHtml(rawName || tr.reading.defaultRecipient);
     const revealed = typeof revealedOverride === 'boolean'
       ? revealedOverride
       : (!store.config.blurMedia || store.revealedIds.has(post.id));
@@ -1968,7 +1969,7 @@
       if (imgs.length) parts.push(rd.imgUnit(imgs.length));
       if (vids.length) parts.push(rd.vidUnit(vids.length));
       if (hasLinkThumbs || (hasInlineVisual && !imgs.length && !vids.length) || (repliesOpen && replyHasVisual)) parts.push(rd.extraMedia);
-      const sep = lang === 'zh-Hant' ? '、' : ', ';
+      const sep = rd.listSep;
 
       if (modernBarEl) {
         const backSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>';

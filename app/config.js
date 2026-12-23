@@ -4,8 +4,8 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.2';
-  TCO.VERSION_DISPLAY = '1.8.2';
+  TCO.VERSION = '1.8.3.1';
+  TCO.VERSION_DISPLAY = '1.8.3-dev.1 (1223-1638)';
 
   TCO.getBuildVersion = () => {
     try {
@@ -29,6 +29,50 @@
   TCO.isBetaActive = (cfg) => Boolean(cfg?.enableBetaFeatures);
 
   TCO.resolveColorScheme = (cfg) => (cfg?.colorScheme === 'dark' ? 'dark' : 'light');
+
+  TCO.ERR = Object.freeze({
+    SESSION_EXPIRED: 'session_expired',
+    HTTP_ERROR: 'http_error',
+    NETWORK_ERROR: 'network_error',
+    GRAPHQL_ERROR: 'graphql_error',
+    ABORTED: 'aborted',
+    NO_TOKENS: 'no_tokens',
+    NO_FETCH: 'no_fetch',
+    FETCH_FAILED: 'fetch_failed',
+    MISSING_ID: 'missing_id',
+    MISSING_PK: 'missing_pk',
+    MISSING_MEDIA_ID: 'missing_media_id',
+    MISSING_RECIPIENT: 'missing_recipient',
+    MISSING_PK_OR_TOKEN: 'missing_pk_or_token',
+    MISSING_NODE: 'missing_node',
+    MISSING_BTN: 'missing_btn',
+    MISSING_REPLY: 'missing_reply',
+    NO_MORE: 'no_more',
+    NO_MORE_BTN: 'no_more_btn',
+    NO_INPUT: 'no_input',
+    NO_FILE_INPUT: 'no_file_input',
+    NO_REPLY_TARGET: 'no_reply_target',
+    NO_UNSEND: 'no_unsend',
+    NO_REPLY_BUTTON: 'no_reply_button',
+    NO_COMPOSER: 'no_composer',
+    NO_SUBMIT_BUTTON: 'no_submit_button',
+    NO_CREATE_BUTTON: 'no_create_button',
+    NO_REPLIES_FOUND: 'no_replies_found',
+    NO_THREAD: 'no_thread',
+    INSERT_FAILED: 'insert_failed',
+    CLICK_FAILED: 'click_failed',
+    DIALOG_NO_CONFIRM: 'dialog_no_confirm',
+    WRONG_THREAD: 'wrong_thread',
+    NOT_FOUND: 'not_found',
+    UNKNOWN_KIND: 'unknown_kind',
+    BUSY: 'busy',
+    EMPTY: 'empty',
+    DETACHED: 'detached',
+    CANCELLED: 'cancelled',
+    COOLDOWN: 'cooldown',
+    UNAVAILABLE: 'unavailable',
+    EXCEPTION: 'exception'
+  });
 
   TCO.DEFAULT_CONFIG = {
     enabled: true,
@@ -417,6 +461,8 @@
         hideMedia: 'Hide media',
         dmLoading: 'Loading conversation…',
         dmEmpty: 'No messages visible in this conversation yet.',
+        defaultRecipient: 'Current User',
+        listSep: ', ',
         you: 'You',
         unsend: 'Unsend',
         confirmUnsend: 'Confirm Unsend?',
@@ -549,6 +595,7 @@
         loadingOlder: 'Loading older messages…',
         dmSent: 'Message sent',
         dmSendFail: 'Could not locate Threads reply box — sync or press Alt+Shift+O',
+        dmOlderSyncFail: 'Could not load older messages — sync or press Alt+Shift+O',
         dmReplyNoTarget: 'Could not locate target message for reply',
         dmAttachFail: 'Could not attach image to native composer',
         dmWrongThread: 'Conversation changed; message was not sent',
@@ -765,6 +812,8 @@
         hideMedia: '隱藏媒體',
         dmLoading: '正在載入對話內容…',
         dmEmpty: '目前尚未載入到此對話的訊息。',
+        defaultRecipient: '目前使用者',
+        listSep: '、',
         you: '我',
         unsend: '收回',
         confirmUnsend: '確定收回？',
@@ -897,6 +946,7 @@
         loadingOlder: '正在載入較早訊息…',
         dmSent: '已傳送私人訊息',
         dmSendFail: '找不到原始回覆輸入框，請重新同步或按 Alt+Shift+O',
+        dmOlderSyncFail: '無法同步原對話以載入較早訊息 — 請按「同步」或 Alt+Shift+O',
         dmReplyNoTarget: '找不到可回覆的原始訊息',
         dmAttachFail: '無法將圖片附加至原生輸入框',
         dmWrongThread: '對話已切換，訊息未送出',

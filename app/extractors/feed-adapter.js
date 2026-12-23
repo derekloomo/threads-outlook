@@ -3,6 +3,8 @@
 
   const TCO = (window.TCO = window.TCO || {});
   const U = TCO.ExtractUtils;
+  const ERR = TCO.ERR || {};
+  const RC = () => TCO.RelayClient;
 
   const {
     postNodeIndex,
@@ -213,9 +215,21 @@
   };
 
   const relaySessionCache = {
-    lsd: null,
-    fbDtsg: null,
-    pvFlags: Object.create(null),
+    get lsd() {
+      return RC()?.getTokens?.().lsd || '';
+    },
+    set lsd(val) {
+      if (val) RC()?.setTokens?.({ lsd: String(val) });
+    },
+    get fbDtsg() {
+      return RC()?.getTokens?.().fbDtsg || '';
+    },
+    set fbDtsg(val) {
+      if (val) RC()?.setTokens?.({ fbDtsg: String(val) });
+    },
+    get pvFlags() {
+      return RC()?.getPvFlags?.() || Object.create(null);
+    },
     postDetailQuery: null,
     postPageDownwardQuery: null,
     postPageDefaultSortOrder: '',
@@ -289,11 +303,7 @@
     if (meta.lsd) relaySessionCache.lsd = String(meta.lsd);
     if (meta.fbDtsg) relaySessionCache.fbDtsg = String(meta.fbDtsg);
     if (meta.ok !== false && meta.variables && typeof meta.variables === 'object') {
-      for (const [vk, vv] of Object.entries(meta.variables)) {
-        if (vk.startsWith('__relay_internal__pv__')) {
-          relaySessionCache.pvFlags[vk] = vv;
-        }
-      }
+      RC()?.harvestPvFlags?.(meta.variables);
     }
     if (
       meta.friendlyName &&
@@ -441,31 +451,7 @@
   }
 
   function ensureRelayTokens() {
-    if (relaySessionCache.lsd && relaySessionCache.fbDtsg) return;
-    if (typeof document === 'undefined') return;
-    try {
-      if (!relaySessionCache.fbDtsg) {
-        const dtsgInput = document.querySelector?.('input[name="fb_dtsg"]');
-        if (dtsgInput?.value) relaySessionCache.fbDtsg = String(dtsgInput.value);
-      }
-      const scripts = document.querySelectorAll?.('script[type="application/json"], script:not([src])') || [];
-      for (const sc of scripts) {
-        const raw = sc?.textContent || '';
-        if (!raw) continue;
-        if (!relaySessionCache.lsd) {
-          const mLsd = raw.match(/"LSD"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
-            raw.match(/"lsd"\s*:\s*"([^"]+)"/);
-          if (mLsd?.[1]) relaySessionCache.lsd = String(mLsd[1]);
-        }
-        if (!relaySessionCache.fbDtsg) {
-          const mDtsg = raw.match(/"DTSGInitialData"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
-            raw.match(/"DTSGInitData"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
-            raw.match(/"fb_dtsg"\s*:\s*"([^"]+)"/);
-          if (mDtsg?.[1]) relaySessionCache.fbDtsg = String(mDtsg[1]);
-        }
-        if (relaySessionCache.lsd && relaySessionCache.fbDtsg) break;
-      }
-    } catch (_) {}
+    RC()?.ensureTokens?.();
   }
 
   const FEED_ROUTES = {
@@ -1075,60 +1061,49 @@
     nextVars[q.cursorKey || 'after'] = prevCursor;
     nextVars.first = Math.max(Number(nextVars.first) || 0, 8);
 
-    const body = new URLSearchParams();
-    body.set('doc_id', String(q.docId));
-    body.set('variables', JSON.stringify(nextVars));
-    body.set('fb_api_req_friendly_name', String(q.friendlyName));
-    body.set('fb_api_caller_class', 'RelayModern');
-    if (relaySessionCache.lsd) body.set('lsd', String(relaySessionCache.lsd));
-    if (relaySessionCache.fbDtsg) body.set('fb_dtsg', String(relaySessionCache.fbDtsg));
-
     const prevCount = (TCO.Store?.getFeedPosts?.(canonicalKey) || []).length;
     TCO.Store?.setFeedPageLoading?.(canonicalKey, true);
 
-    const task = fetch(`${getBaseOrigin()}/api/graphql`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString()
+    const task = RC().postGraphql({
+      friendlyName: String(q.friendlyName),
+      docId: String(q.docId),
+      variables: nextVars
     })
-      .then((resp) => {
-        const finalUrl = String(resp?.url || '');
-        if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
-          return { ok: false, reason: 'session_expired' };
-        }
-        if (!resp || !resp.ok) {
-          return { ok: false, reason: `http_${resp?.status || 0}` };
-        }
-        return resp.text().then((raw) => {
-          const payloads = parseFallbackTapPayloads({ rawText: raw });
-          for (const json of payloads) {
-            const batch = TCO.RelayParser?.normalizeRelayPayload?.(
-              json,
-              { source: 'relay', friendlyName: q.friendlyName },
-              { feedKey: canonicalKey, pathname: `/${canonicalKey}`, source: 'relay', strictCollection: true }
-            );
-            if (batch) {
-              ingestParsedBatch(batch, { commitFeed: true, append: true });
-            }
-          }
-          const nextCount = (TCO.Store?.getFeedPosts?.(canonicalKey) || []).length;
-          const addedCount = Math.max(0, nextCount - prevCount);
-          let nextPi = TCO.Store?.getFeedPageInfo?.(canonicalKey) || null;
-          if (addedCount === 0 && nextPi?.endCursor === prevCursor && nextPi?.hasNextPage !== false) {
-            TCO.Store?.commitFeedPageInfo?.(canonicalKey, { endCursor: prevCursor, hasNextPage: false });
-            nextPi = TCO.Store?.getFeedPageInfo?.(canonicalKey) || nextPi;
-          }
-          TCO.Runtime?.resync?.();
+      .then((res) => {
+        if (!res?.ok) {
           return {
-            ok: true,
-            via: 'graphql',
-            addedCount,
-            hasNextPage: Boolean(nextPi?.hasNextPage)
+            ok: false,
+            reason: res?.reason || ERR.NETWORK_ERROR,
+            status: Number(res?.status || 0)
           };
-        });
+        }
+        const payloads = Array.isArray(res.chunks) ? res.chunks : [];
+        for (const json of payloads) {
+          const batch = TCO.RelayParser?.normalizeRelayPayload?.(
+            json,
+            { source: 'relay', friendlyName: q.friendlyName },
+            { feedKey: canonicalKey, pathname: `/${canonicalKey}`, source: 'relay', strictCollection: true }
+          );
+          if (batch) {
+            ingestParsedBatch(batch, { commitFeed: true, append: true });
+          }
+        }
+        const nextCount = (TCO.Store?.getFeedPosts?.(canonicalKey) || []).length;
+        const addedCount = Math.max(0, nextCount - prevCount);
+        let nextPi = TCO.Store?.getFeedPageInfo?.(canonicalKey) || null;
+        if (addedCount === 0 && nextPi?.endCursor === prevCursor && nextPi?.hasNextPage !== false) {
+          TCO.Store?.commitFeedPageInfo?.(canonicalKey, { endCursor: prevCursor, hasNextPage: false });
+          nextPi = TCO.Store?.getFeedPageInfo?.(canonicalKey) || nextPi;
+        }
+        TCO.Runtime?.resync?.();
+        return {
+          ok: true,
+          via: 'graphql',
+          addedCount,
+          hasNextPage: Boolean(nextPi?.hasNextPage)
+        };
       })
-      .catch(() => ({ ok: false, reason: 'network_error' }))
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }))
       .finally(() => {
         TCO.Store?.setFeedPageLoading?.(canonicalKey, false);
         feedMoreInFlight.delete(canonicalKey);
@@ -1233,7 +1208,7 @@
             return { ok: false, reason: 'session_expired', addedCount: 0 };
           }
           if (!resp || !resp.ok) {
-            return { ok: false, reason: `http_${resp?.status || 0}`, addedCount: 0 };
+            return { ok: false, reason: ERR.HTTP_ERROR, status: Number(resp?.status || 0), addedCount: 0 };
           }
           return resp.text().then((html) => {
             const blocks = extractSjsScriptsFromHtml(html);
@@ -1304,59 +1279,47 @@
     let task;
     if (q && q.docId && hasTokens && typeof fetch === 'function' && typeof URLSearchParams === 'function') {
       const nextVars = cloneFeedVars(q, isStrict ? 12 : 0);
-      const body = new URLSearchParams();
-      body.set('doc_id', String(q.docId));
-      body.set('variables', JSON.stringify(nextVars));
-      body.set('fb_api_req_friendly_name', String(q.friendlyName));
-      body.set('fb_api_caller_class', 'RelayModern');
-      if (relaySessionCache.lsd) body.set('lsd', String(relaySessionCache.lsd));
-      if (relaySessionCache.fbDtsg) body.set('fb_dtsg', String(relaySessionCache.fbDtsg));
-
-      task = fetch(`${getBaseOrigin()}/api/graphql`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
+      task = RC().postGraphql({
+        friendlyName: String(q.friendlyName),
+        docId: String(q.docId),
+        variables: nextVars
       })
-        .then((resp) => {
-          const finalUrl = String(resp?.url || '');
-          if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
-            return { ok: false, reason: 'session_expired', addedCount: 0 };
+        .then((res) => {
+          if (res?.reason === ERR.SESSION_EXPIRED) {
+            return { ok: false, reason: ERR.SESSION_EXPIRED, addedCount: 0 };
           }
-          if (!resp || !resp.ok) {
+          if (!res?.ok) {
             return runHtmlFallback(isStrict);
           }
-          return resp.text().then((raw) => {
-            const payloads = parseFallbackTapPayloads({ rawText: raw });
-            let firstCommit = true;
-            let totalParsed = 0;
-            for (const json of payloads) {
-              const batch = TCO.RelayParser?.normalizeRelayPayload?.(
-                json,
-                { source: 'relay', friendlyName: q.friendlyName },
-                {
-                  feedKey: canonicalKey,
-                  pathname: canonicalKey === 'for_you' ? '/' : `/${canonicalKey}`,
-                  source: 'relay',
-                  strictCollection: isStrict
-                }
-              );
-              const len = batch?.collections?.feedsByKey?.[canonicalKey]?.length || 0;
-              if (batch && (len > 0 || batch.collections?.feedPageInfoByKey?.[canonicalKey])) {
-                if (isStrict) {
-                  ingestParsedBatch(batch, { commitFeed: true, append: !firstCommit });
-                } else {
-                  ingestParsedBatch(batch, { commitFeed: true, prepend: true });
-                }
-                if (len > 0) firstCommit = false;
-                totalParsed += len;
+          const payloads = Array.isArray(res.chunks) ? res.chunks : [];
+          let firstCommit = true;
+          let totalParsed = 0;
+          for (const json of payloads) {
+            const batch = TCO.RelayParser?.normalizeRelayPayload?.(
+              json,
+              { source: 'relay', friendlyName: q.friendlyName },
+              {
+                feedKey: canonicalKey,
+                pathname: canonicalKey === 'for_you' ? '/' : `/${canonicalKey}`,
+                source: 'relay',
+                strictCollection: isStrict
               }
+            );
+            const len = batch?.collections?.feedsByKey?.[canonicalKey]?.length || 0;
+            if (batch && (len > 0 || batch.collections?.feedPageInfoByKey?.[canonicalKey])) {
+              if (isStrict) {
+                ingestParsedBatch(batch, { commitFeed: true, append: !firstCommit });
+              } else {
+                ingestParsedBatch(batch, { commitFeed: true, prepend: true });
+              }
+              if (len > 0) firstCommit = false;
+              totalParsed += len;
             }
-            if (totalParsed === 0 && !isStrict) {
-              return runHtmlFallback(false);
-            }
-            return { ok: true, via: 'graphql', addedCount: countAdded() };
-          });
+          }
+          if (totalParsed === 0 && !isStrict) {
+            return runHtmlFallback(false);
+          }
+          return { ok: true, via: 'graphql', addedCount: countAdded() };
         })
         .catch(() => runHtmlFallback(isStrict));
     } else {
@@ -1650,29 +1613,9 @@
     return '';
   }
 
-  function parseStreamedGraphqlText(raw) {
-    const cleaned = String(raw || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
-    if (!cleaned) return [];
-    const lines = cleaned.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const out = [];
-    for (const line of lines) {
-      try {
-        const obj = JSON.parse(line);
-        if (obj && typeof obj === 'object') out.push(obj);
-      } catch (_) {}
-    }
-    if (out.length) return out;
-    try {
-      const single = JSON.parse(cleaned);
-      return single && typeof single === 'object' ? [single] : [];
-    } catch (_) {
-      return [];
-    }
-  }
-
   function fetchSortedPostReplies(post, sortOrder = 'TOP', opts = {}) {
     const id = String(post?.id || '').trim();
-    if (!id) return Promise.resolve({ ok: false, reason: 'missing-id' });
+    if (!id) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
     const normSort = normalizeReplySortOrder(sortOrder);
     const opAuthor = String(post?.author?.username || TCO.Store?.getPost?.(id)?.author?.username || '');
 
@@ -1687,23 +1630,18 @@
     }));
 
     const runWithPk = (numericPk) => {
-      if (!numericPk) return Promise.resolve({ ok: false, reason: 'missing-pk' });
+      if (!numericPk) return Promise.resolve({ ok: false, reason: ERR.MISSING_PK });
       ensureRelayTokens();
       if ((!relaySessionCache.lsd && !relaySessionCache.fbDtsg) || typeof fetch !== 'function' || typeof URLSearchParams !== 'function') {
         if (normSort === 'TOP' && !opts.after) return fallbackToPermalink();
-        return Promise.resolve({ ok: false, reason: 'no_tokens' });
+        return Promise.resolve({ ok: false, reason: ERR.NO_TOKENS });
       }
 
       const cachedQ = relaySessionCache.postPageDownwardQuery;
-      const variables = { ...DEFAULT_POST_PAGE_DOWNWARD_QUERY.pvFlags };
-      for (const [vk, vv] of Object.entries(relaySessionCache.pvFlags || {})) {
-        if (vk.startsWith('__relay_internal__pv__')) variables[vk] = vv;
-      }
-      if (cachedQ?.variables && typeof cachedQ.variables === 'object') {
-        for (const [vk, vv] of Object.entries(cachedQ.variables)) {
-          if (vk.startsWith('__relay_internal__pv__')) variables[vk] = vv;
-        }
-      }
+      const variables = RC().mergePvFlags(
+        DEFAULT_POST_PAGE_DOWNWARD_QUERY.pvFlags,
+        cachedQ?.variables
+      );
       variables.filterType = String(cachedQ?.variables?.filterType || DEFAULT_POST_PAGE_DOWNWARD_QUERY.filterType);
       variables.postID = numericPk;
       variables.sortOrder = normSort === 'RECENT'
@@ -1713,14 +1651,6 @@
         variables[cachedQ?.cursorKey || 'after'] = String(opts.after);
       }
 
-      const body = new URLSearchParams();
-      body.set('fb_api_caller_class', 'RelayModern');
-      body.set('fb_api_req_friendly_name', cachedQ?.friendlyName || DEFAULT_POST_PAGE_DOWNWARD_QUERY.friendlyName);
-      body.set('doc_id', cachedQ?.docId || DEFAULT_POST_PAGE_DOWNWARD_QUERY.docId);
-      body.set('variables', JSON.stringify(variables));
-      if (relaySessionCache.lsd) body.set('lsd', relaySessionCache.lsd);
-      if (relaySessionCache.fbDtsg) body.set('fb_dtsg', relaySessionCache.fbDtsg);
-
       const reqMeta = {
         friendlyName: DEFAULT_POST_PAGE_DOWNWARD_QUERY.friendlyName,
         targetPostId: id,
@@ -1729,74 +1659,70 @@
         source: 'reply-sort'
       };
 
-      return fetch(`${getBaseOrigin()}/api/graphql`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
+      return RC().postGraphql({
+        friendlyName: cachedQ?.friendlyName || DEFAULT_POST_PAGE_DOWNWARD_QUERY.friendlyName,
+        docId: cachedQ?.docId || DEFAULT_POST_PAGE_DOWNWARD_QUERY.docId,
+        variables
       })
-        .then((resp) => {
-          const finalUrl = String(resp?.url || '');
-          if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
-            return { ok: false, reason: 'session_expired' };
+        .then((res) => {
+          if (res?.reason === ERR.SESSION_EXPIRED) {
+            return { ok: false, reason: ERR.SESSION_EXPIRED };
           }
-          if (!resp || !resp.ok) {
+          if (!res?.ok && res?.reason !== ERR.GRAPHQL_ERROR) {
             if (normSort === 'TOP' && !opts.after) return fallbackToPermalink();
-            return { ok: false, reason: 'http_error' };
+            return { ok: false, reason: res?.reason || ERR.HTTP_ERROR };
           }
-          return resp.text().then((raw) => {
-            const payloads = parseStreamedGraphqlText(raw);
-            let hasErrors = false;
-            const seenReplyIds = new Set();
-            const replies = [];
-            let pageInfo = null;
-            for (const obj of payloads) {
-              if (Array.isArray(obj?.errors) && obj.errors.length) {
-                hasErrors = true;
-              }
-              const batch = TCO.RelayParser?.normalizeRelayPayload?.(obj, reqMeta, {
-                focalPostId: id,
-                targetPostId: id,
-                targetPostPk: numericPk,
-                opAuthor,
-                detailOnly: true,
-                source: 'reply-sort'
-              });
-              if (!batch) continue;
-              const repIds = batch.collections?.repliesByPostId?.[id] || [];
-              for (const rid of repIds) {
-                if (!rid || seenReplyIds.has(rid)) continue;
-                const rec = batch.entities?.posts?.[rid];
-                if (rec) {
-                  seenReplyIds.add(rid);
-                  replies.push(rec);
-                }
-              }
-              const batchPage = batch.collections?.replyPageInfoByPostId?.[id];
-              if (batchPage) {
-                pageInfo = {
-                  endCursor: batchPage.endCursor ? String(batchPage.endCursor) : '',
-                  hasNextPage: Boolean(batchPage.hasNextPage && batchPage.endCursor),
-                  loadingMore: false
-                };
+          const payloads = Array.isArray(res?.chunks) ? res.chunks : [];
+          let hasErrors = !res?.ok;
+          const seenReplyIds = new Set();
+          const replies = [];
+          let pageInfo = null;
+          for (const obj of payloads) {
+            if (Array.isArray(obj?.errors) && obj.errors.length) {
+              hasErrors = true;
+            }
+            const batch = TCO.RelayParser?.normalizeRelayPayload?.(obj, reqMeta, {
+              focalPostId: id,
+              targetPostId: id,
+              targetPostPk: numericPk,
+              opAuthor,
+              detailOnly: true,
+              source: 'reply-sort'
+            });
+            if (!batch) continue;
+            const repIds = batch.collections?.repliesByPostId?.[id] || [];
+            for (const rid of repIds) {
+              if (!rid || seenReplyIds.has(rid)) continue;
+              const rec = batch.entities?.posts?.[rid];
+              if (rec) {
+                seenReplyIds.add(rid);
+                replies.push(rec);
               }
             }
-            if (hasErrors && replies.length === 0) {
-              if (normSort === 'TOP' && !opts.after) return fallbackToPermalink();
-              return { ok: false, reason: 'graphql_error' };
+            const batchPage = batch.collections?.replyPageInfoByPostId?.[id];
+            if (batchPage) {
+              pageInfo = {
+                endCursor: batchPage.endCursor ? String(batchPage.endCursor) : '',
+                hasNextPage: Boolean(batchPage.hasNextPage && batchPage.endCursor),
+                loadingMore: false
+              };
             }
-            return {
-              ok: true,
-              replies,
-              pageInfo: pageInfo || { endCursor: '', hasNextPage: false, loadingMore: false },
-              sortOrder: normSort,
-              via: 'graphql'
-            };
-          });
+          }
+          if (hasErrors && replies.length === 0) {
+            if (normSort === 'TOP' && !opts.after) return fallbackToPermalink();
+            return { ok: false, reason: ERR.GRAPHQL_ERROR };
+          }
+          return {
+            ok: true,
+            replies,
+            pageInfo: pageInfo || { endCursor: '', hasNextPage: false, loadingMore: false },
+            sortOrder: normSort,
+            via: 'graphql'
+          };
         })
         .catch(() => {
           if (normSort === 'TOP' && !opts.after) return fallbackToPermalink();
-          return { ok: false, reason: 'network_error' };
+          return { ok: false, reason: ERR.NETWORK_ERROR };
         });
     };
 
@@ -1811,7 +1737,7 @@
 
   function fetchPostDetailReplies(post, opts = {}) {
     const id = post?.id;
-    if (!id) return Promise.resolve({ ok: false, reason: 'missing-id' });
+    if (!id) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
     if (opts?.sortOrder && normalizeReplySortOrder(opts.sortOrder) === 'RECENT') {
       return fetchSortedPostReplies(post, 'RECENT', opts);
     }
@@ -1869,27 +1795,15 @@
             nextVars[ck] = null;
           }
         }
-        const body = new URLSearchParams();
-        body.set('lsd', relaySessionCache.lsd);
-        if (relaySessionCache.fbDtsg) body.set('fb_dtsg', relaySessionCache.fbDtsg);
-        body.set('doc_id', dq.docId);
-        body.set('fb_api_req_friendly_name', dq.friendlyName);
-        body.set('variables', JSON.stringify(nextVars));
-
-        return fetch(`${getBaseOrigin()}/api/graphql`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: body.toString()
+        return RC().postGraphql({
+          friendlyName: dq.friendlyName,
+          docId: dq.docId,
+          variables: nextVars
         })
-          .then((resp) => {
-            const finalUrl = String(resp?.url || '');
-            if (/\/login(?:\/|\?|$)/i.test(finalUrl)) return { sessionExpired: true };
-            if (!resp || !resp.ok) return { ok: false };
-            return resp.text().then((raw) => {
-              const cleaned = String(raw || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
-              if (!cleaned) return { ok: false };
-              const json = JSON.parse(cleaned);
+          .then((res) => {
+            if (res?.reason === ERR.SESSION_EXPIRED) return { sessionExpired: true };
+            if (!res?.ok) return { ok: false };
+            for (const json of (res.chunks || [])) {
               const batch = TCO.RelayParser?.normalizeRelayPayload?.(json, reqMeta, {
                 focalPostId: id,
                 targetPostId: id,
@@ -1899,8 +1813,8 @@
                 source: 'permalink_sjs'
               });
               if (batch) ingestParsedBatch(batch, { commitFeed: false, detailId: id });
-              return { ok: true };
-            });
+            }
+            return { ok: true };
           })
           .catch(() => ({ ok: false }));
       } catch (_) {
@@ -2071,7 +1985,7 @@
   }
 
   function fetchMorePostReplies(postId) {
-    if (!postId) return Promise.resolve({ ok: false, reason: 'missing-id' });
+    if (!postId) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
     const pageInfo = TCO.Store?.getReplyPageInfo?.(postId);
     if (!pageInfo?.hasNextPage || !pageInfo?.endCursor) {
       return Promise.resolve({ ok: false, reason: 'no_more' });
@@ -2143,13 +2057,6 @@
         nextVars.sortOrder = relaySessionCache.postPageDefaultSortOrder;
       }
 
-      const body = new URLSearchParams();
-      body.set('lsd', relaySessionCache.lsd);
-      if (relaySessionCache.fbDtsg) body.set('fb_dtsg', relaySessionCache.fbDtsg);
-      body.set('doc_id', q.docId);
-      body.set('fb_api_req_friendly_name', q.friendlyName);
-      body.set('variables', JSON.stringify(nextVars));
-
       const reqMeta = {
         source: 'permalink_sjs',
         targetPostId: postId,
@@ -2157,42 +2064,55 @@
         opAuthor
       };
 
-      return fetch(`${getBaseOrigin()}/api/graphql`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
+      return RC().postGraphql({
+        friendlyName: q.friendlyName,
+        docId: q.docId,
+        variables: nextVars
       })
-        .then((resp) => {
-          const finalUrl = String(resp?.url || '');
-          if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
-            const err = new Error('session_expired');
-            err.reason = 'session_expired';
-            throw err;
+        .then((res) => {
+          if (res?.reason === ERR.SESSION_EXPIRED) {
+            return { ok: false, reason: ERR.SESSION_EXPIRED };
           }
-          if (!resp || !resp.ok) throw new Error(`HTTP ${resp?.status || 0}`);
-          return resp.text();
-        })
-        .then((raw) => {
-          const cleaned = String(raw || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
-          const json = JSON.parse(cleaned);
-          const batch = TCO.RelayParser?.normalizeRelayPayload?.(json, reqMeta, {
-            focalPostId: postId,
-            targetPostId: postId,
-            targetPostPk: pk,
-            opAuthor,
-            detailOnly: true,
-            source: 'permalink_sjs'
-          });
+          if (!res?.ok) {
+            if (TCO.isDevBuild?.()) {
+              console.debug('[TCO][replies-more]', {
+                postId,
+                hasQuery: true,
+                docId: q.docId,
+                hasLsd: true,
+                cursor: true,
+                errors: String(res?.reason || ''),
+                addedCount: 0
+              });
+            }
+            return { ok: false, reason: ERR.NO_REPLIES_FOUND };
+          }
+          const chunks = Array.isArray(res.chunks) ? res.chunks : [];
           const prevReplyCount = (TCO.Store?.getReplies?.(postId) || []).length;
-          ingestParsedBatch(batch, { commitFeed: false, detailId: postId });
+          let batch = null;
+          let batchRepliesLen = 0;
+          let errMsg = '';
+          for (const json of chunks) {
+            const b = TCO.RelayParser?.normalizeRelayPayload?.(json, reqMeta, {
+              focalPostId: postId,
+              targetPostId: postId,
+              targetPostPk: pk,
+              opAuthor,
+              detailOnly: true,
+              source: 'permalink_sjs'
+            });
+            if (b) {
+              batch = b;
+              ingestParsedBatch(b, { commitFeed: false, detailId: postId });
+              batchRepliesLen += b?.collections?.repliesByPostId?.[postId]?.length || 0;
+            }
+            if (!errMsg && Array.isArray(json?.errors) && json.errors.length) {
+              errMsg = String(json.errors[0]?.message || ERR.GRAPHQL_ERROR);
+            }
+          }
           TCO.Store?.saveReplySortCache?.(postId, activeSort);
           const nextReplyCount = (TCO.Store?.getReplies?.(postId) || []).length;
           const addedCount = Math.max(0, nextReplyCount - prevReplyCount);
-          const batchRepliesLen = batch?.collections?.repliesByPostId?.[postId]?.length || 0;
-          const errMsg = Array.isArray(json?.errors) && json.errors.length
-            ? String(json.errors[0]?.message || 'graphql_error')
-            : '';
           if (errMsg || !batch || (!addedCount && !batchRepliesLen)) {
             if (TCO.isDevBuild?.()) {
               console.debug('[TCO][replies-more]', {
@@ -2207,7 +2127,7 @@
             }
           }
           if (!addedCount && !batchRepliesLen) {
-            return { ok: false, reason: 'no_replies_found' };
+            return { ok: false, reason: ERR.NO_REPLIES_FOUND };
           }
           return { ok: true, addedCount };
         })
@@ -2565,64 +2485,31 @@
         }
         nextVars.requestData = cleanReqData;
 
-        const body = new URLSearchParams();
-        if (relaySessionCache.lsd) body.set('lsd', relaySessionCache.lsd);
-        if (relaySessionCache.fbDtsg) body.set('fb_dtsg', relaySessionCache.fbDtsg);
-        body.set('doc_id', q.docId);
-        body.set('fb_api_req_friendly_name', q.friendlyName);
-        body.set('variables', JSON.stringify(nextVars));
-
-        return fetch(`${getBaseOrigin()}/api/graphql`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: body.toString()
+        return RC().postGraphql({
+          friendlyName: q.friendlyName,
+          docId: q.docId,
+          variables: nextVars
         })
-          .then((resp) => {
-            const respUrl = String(resp?.url || '');
-            if (respUrl && /\/login(?:\/|\?|$)/i.test(respUrl)) {
+          .then((res) => {
+            if (res?.reason === ERR.SESSION_EXPIRED) {
               TCO.Store?.reconcileLikeMutation?.(postId, { ok: false });
-              return { __tcoSessionExpired: true };
+              return { ok: false, reason: ERR.SESSION_EXPIRED };
             }
-            if (!resp || !resp.ok) throw new Error(`HTTP ${resp?.status || 0}`);
-            return resp.text();
-          })
-          .then((raw) => {
-            if (raw && typeof raw === 'object' && raw.__tcoSessionExpired) {
-              return { ok: false, reason: 'session_expired' };
+            if (!res?.ok) {
+              TCO.Store?.reconcileLikeMutation?.(postId, { ok: false });
+              return { ok: false, reason: ERR.GRAPHQL_ERROR };
             }
-            const cleaned = String(raw || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
-            let hasErrors = false;
-            if (cleaned) {
-              try {
-                const json = JSON.parse(cleaned);
-                hasErrors = Array.isArray(json?.errors) && json.errors.length > 0;
-              } catch (_) {
-                const lines = cleaned.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-                let parsedAny = false;
-                for (const line of lines) {
-                  try {
-                    const obj = JSON.parse(line);
-                    parsedAny = true;
-                    if (Array.isArray(obj?.errors) && obj.errors.length > 0) {
-                      hasErrors = true;
-                      break;
-                    }
-                  } catch (_e) {}
-                }
-                if (!parsedAny) hasErrors = true;
-              }
-            }
+            const hasErrors = (res.chunks || []).some((obj) => Array.isArray(obj?.errors) && obj.errors.length > 0);
             if (!hasErrors) {
               TCO.Store?.reconcileLikeMutation?.(postId, { ok: true, isLiked: likeFlag });
               return { ok: true, via: 'graphql' };
             }
             TCO.Store?.reconcileLikeMutation?.(postId, { ok: false });
-            return { ok: false, reason: 'graphql_error' };
+            return { ok: false, reason: ERR.GRAPHQL_ERROR };
           })
           .catch(() => {
             TCO.Store?.reconcileLikeMutation?.(postId, { ok: false });
-            return { ok: false, reason: 'graphql_error' };
+            return { ok: false, reason: ERR.GRAPHQL_ERROR };
           });
       } catch (_) {
         TCO.Store?.reconcileLikeMutation?.(postId, { ok: false });
@@ -2683,33 +2570,27 @@
           }
         }
 
-        const body = new URLSearchParams();
-        if (relaySessionCache.lsd) body.set('lsd', relaySessionCache.lsd);
-        if (relaySessionCache.fbDtsg) body.set('fb_dtsg', relaySessionCache.fbDtsg);
-        body.set('doc_id', q.docId);
-        body.set('fb_api_req_friendly_name', q.friendlyName);
-        body.set('variables', JSON.stringify(nextVars));
-
-        return fetch(`${getBaseOrigin()}/api/graphql`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: body.toString()
+        return RC().postGraphql({
+          friendlyName: q.friendlyName,
+          docId: q.docId,
+          variables: nextVars
         })
-          .then((resp) => {
-            if (!resp || !resp.ok) throw new Error(`HTTP ${resp?.status || 0}`);
-            return resp.text();
-          })
-          .then((raw) => {
-            const cleaned = String(raw || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
-            const json = cleaned ? JSON.parse(cleaned) : {};
-            const ok = !Array.isArray(json?.errors) || json.errors.length === 0;
-            TCO.Store?.reconcileRepostMutation?.(postId, { ok });
-            return ok ? { ok: true, via: 'graphql' } : { ok: false, reason: 'graphql_error' };
+          .then((res) => {
+            if (res?.reason === ERR.SESSION_EXPIRED) {
+              TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
+              return { ok: false, reason: ERR.SESSION_EXPIRED, via: 'graphql' };
+            }
+            if (!res?.ok) {
+              TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
+              return { ok: false, reason: ERR.GRAPHQL_ERROR };
+            }
+            const hasErrors = (res.chunks || []).some((obj) => Array.isArray(obj?.errors) && obj.errors.length > 0);
+            TCO.Store?.reconcileRepostMutation?.(postId, { ok: !hasErrors });
+            return !hasErrors ? { ok: true, via: 'graphql' } : { ok: false, reason: ERR.GRAPHQL_ERROR };
           })
           .catch(() => {
             TCO.Store?.reconcileRepostMutation?.(postId, { ok: false });
-            return { ok: false, reason: 'graphql_failed' };
+            return { ok: false, reason: ERR.GRAPHQL_ERROR };
           });
       } catch (_) {}
     }
@@ -2766,41 +2647,35 @@
         nextVars.entry_point = nextVars.entry_point || 'feed_ufi';
       }
 
-      const body = new URLSearchParams();
-      if (relaySessionCache.lsd) body.set('lsd', relaySessionCache.lsd);
-      if (relaySessionCache.fbDtsg) body.set('fb_dtsg', relaySessionCache.fbDtsg);
-      body.set('doc_id', q.docId);
-      body.set('fb_api_req_friendly_name', q.friendlyName);
-      body.set('variables', JSON.stringify(nextVars));
-
-      return fetch(`${getBaseOrigin()}/api/graphql`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
+      return RC().postGraphql({
+        friendlyName: q.friendlyName,
+        docId: q.docId,
+        variables: nextVars
       })
-        .then((resp) => {
-          const respUrl = String(resp?.url || '');
-          if (respUrl && /\/login(\/|\?|$)/i.test(respUrl)) {
+        .then((res) => {
+          if (res?.reason === ERR.SESSION_EXPIRED) {
             TCO.Store?.reconcileSaveMutation?.(postId, { ok: false });
-            return { __tcoSessionExpired: true };
+            return { ok: false, reason: ERR.SESSION_EXPIRED };
           }
-          if (!resp || !resp.ok) throw new Error(`HTTP ${resp?.status || 0}`);
-          return resp.text();
-        })
-        .then((raw) => {
-          if (raw && typeof raw === 'object' && raw.__tcoSessionExpired) {
-            return { ok: false, reason: 'session_expired' };
+          if (!res?.ok) {
+            TCO.Store?.reconcileSaveMutation?.(postId, { ok: false });
+            return { ok: false, reason: ERR.GRAPHQL_ERROR };
           }
-          const cleaned = String(raw || '').replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
-          const json = cleaned ? JSON.parse(cleaned) : {};
-          const hasErrors = Array.isArray(json?.errors) && json.errors.length > 0;
-          const mediaObj =
-            json?.data?.data?.media ||
-            json?.data?.media ||
-            json?.data?.xdt_save_media?.media ||
-            json?.data?.xdt_unsave_media?.media ||
-            null;
+          const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+          const hasErrors = chunks.some((obj) => Array.isArray(obj?.errors) && obj.errors.length > 0);
+          let mediaObj = null;
+          for (const json of chunks) {
+            const m =
+              json?.data?.data?.media ||
+              json?.data?.media ||
+              json?.data?.xdt_save_media?.media ||
+              json?.data?.xdt_unsave_media?.media ||
+              null;
+            if (m) {
+              mediaObj = m;
+              break;
+            }
+          }
           let stateOk = true;
           if (mediaObj && Object.prototype.hasOwnProperty.call(mediaObj, 'has_viewer_saved')) {
             const val = mediaObj.has_viewer_saved;
@@ -2812,14 +2687,14 @@
             return { ok: true, via: 'graphql' };
           }
           TCO.Store?.reconcileSaveMutation?.(postId, { ok: false });
-          return { ok: false, reason: 'graphql_error' };
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
         })
         .catch(() => {
           TCO.Store?.reconcileSaveMutation?.(postId, { ok: false });
-          return { ok: false, reason: 'graphql_failed' };
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
         });
     } catch (_) {
-      return Promise.resolve({ ok: false, reason: 'graphql_failed' });
+      return Promise.resolve({ ok: false, reason: ERR.GRAPHQL_ERROR });
     }
   }
 
@@ -3226,13 +3101,29 @@
     return box.parentElement || document.body;
   }
 
+  function attachFilesToComposeInput(fileInput, files) {
+    const deduped = typeof U.dedupeImageFiles === 'function'
+      ? U.dedupeImageFiles(files)
+      : (Array.isArray(files) ? files.filter((f) => f && typeof f === 'object') : []);
+    if (!fileInput || !deduped.length) return false;
+    try {
+      const dt = new DataTransfer();
+      for (const f of deduped) dt.items.add(f);
+      fileInput.files = dt.files;
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   async function attachImagesToComposer(composerRoot, textbox, files) {
-    const valid = Array.isArray(files) ? files.filter((f) => f && typeof f === 'object') : [];
+    const valid = typeof U.dedupeImageFiles === 'function'
+      ? U.dedupeImageFiles(files)
+      : (Array.isArray(files) ? files.filter((f) => f && typeof f === 'object') : []);
     if (!valid.length) return true;
 
     const root = composerRoot || document.body;
-    const dt = new DataTransfer();
-    for (const f of valid) dt.items.add(f);
 
     const findFileInput = () => {
       const inputs = Array.from(root.querySelectorAll('input[type="file"]'))
@@ -3255,17 +3146,14 @@
       }
     }
 
-    if (fileInput) {
-      try {
-        fileInput.files = dt.files;
-        fileInput.dispatchEvent(new Event('input', { bubbles: true }));
-        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-        return true;
-      } catch (_) {}
+    if (fileInput && attachFilesToComposeInput(fileInput, valid)) {
+      return true;
     }
 
     if (textbox && document.contains(textbox) && typeof ClipboardEvent === 'function') {
       try {
+        const dt = new DataTransfer();
+        for (const f of valid) dt.items.add(f);
         textbox.focus();
         textbox.dispatchEvent(new ClipboardEvent('paste', {
           bubbles: true,
@@ -3311,18 +3199,18 @@
         if (inlineTrigger) {
           clickWithoutWindowScroll(inlineTrigger);
         } else if (!findComposerTextbox(false)) {
-          return { ok: false, reason: 'no-reply-button' };
+          return { ok: false, reason: ERR.NO_REPLY_BUTTON };
         }
       } else if (!findComposerTextbox(false)) {
-        return { ok: false, reason: 'no-reply-button' };
+        return { ok: false, reason: ERR.NO_REPLY_BUTTON };
       }
 
       const box = await waitForComposerTextbox(true, 1500);
-      if (!box) return { ok: false, reason: 'no-composer' };
+      if (!box) return { ok: false, reason: ERR.NO_COMPOSER };
 
       if (clean) {
         const inserted = await injectLexicalText(box, clean);
-        if (!inserted) return { ok: false, reason: 'insert-failed' };
+        if (!inserted) return { ok: false, reason: ERR.INSERT_FAILED };
       }
 
       if (imgFiles.length) {
@@ -3336,7 +3224,7 @@
         imgFiles.length ? 4500 : 560,
         imgFiles.length ? 150 : 80
       );
-      if (!submitBtn) return { ok: false, reason: 'no-submit-button' };
+      if (!submitBtn) return { ok: false, reason: ERR.NO_SUBMIT_BUTTON };
 
       clickWithoutWindowScroll(submitBtn);
       await waitMs(120);
@@ -3368,15 +3256,15 @@
       if (!box) {
         const opened = openNativeComposer();
         if (!opened && !findComposerTextbox(true)) {
-          return { ok: false, reason: 'no-create-button' };
+          return { ok: false, reason: ERR.NO_CREATE_BUTTON };
         }
         box = await waitForComposerTextbox(true, 1500, 180);
       }
-      if (!box) return { ok: false, reason: 'no-composer' };
+      if (!box) return { ok: false, reason: ERR.NO_COMPOSER };
 
       if (clean) {
         const inserted = await injectLexicalText(box, clean);
-        if (!inserted) return { ok: false, reason: 'insert-failed' };
+        if (!inserted) return { ok: false, reason: ERR.INSERT_FAILED };
       }
 
       if (imgFiles.length) {
@@ -3390,7 +3278,7 @@
         imgFiles.length ? 4500 : 560,
         imgFiles.length ? 150 : 80
       );
-      if (!submitBtn) return { ok: false, reason: 'no-submit-button' };
+      if (!submitBtn) return { ok: false, reason: ERR.NO_SUBMIT_BUTTON };
 
       clickWithoutWindowScroll(submitBtn);
       await waitMs(120);
@@ -3493,8 +3381,9 @@
     toggleSave,
     ensureRelayTokens,
     getMediaPkByCode: (code) => apiMediaPkByCode.get(String(code || '')) || '',
-    getRelayPvFlags: () => ({ ...(relaySessionCache.pvFlags || {}) }),
-    getRelayTokens: () => ({ lsd: relaySessionCache.lsd || '', fbDtsg: relaySessionCache.fbDtsg || '' }),
+    getRelayPvFlags: () => RC()?.getPvFlags?.() || {},
+    getRelayTokens: () => RC()?.getTokens?.() || { lsd: '', fbDtsg: '' },
+    _attachFilesToComposeInput: attachFilesToComposeInput,
     handleRelayTapMessage,
     _inspectRelaySessionCache: () => ({ ...relaySessionCache }),
     normalizeRelayPayload: (payload, focalPostId = '') => TCO.RelayParser?.normalizeRelayPayload?.(payload, null, { focalPostId }),

@@ -3,6 +3,8 @@
 
   const TCO = (window.TCO = window.TCO || {});
   const U = TCO.ExtractUtils;
+  const ERR = TCO.ERR || {};
+  const RC = () => TCO.RelayClient;
 
   const {
     dmThreadIndex,
@@ -171,7 +173,7 @@
 
   function fetchDmThreadMessages(threadId) {
     const tid = String(threadId || '').trim();
-    if (!tid) return Promise.resolve({ ok: false, reason: 'missing-id' });
+    if (!tid) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
     if (dmThreadFetchInFlight.has(tid)) return dmThreadFetchInFlight.get(tid);
     if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: 'unavailable' });
 
@@ -294,22 +296,31 @@
   const DM_FORWARD_CURSOR_RE = /^(?:after|end_cursor|messages_after)$/i;
 
   const dmRelaySessionCache = {
-    lsd: '',
-    fbDtsg: '',
+    get lsd() {
+      return RC()?.getTokens?.().lsd || '';
+    },
+    set lsd(val) {
+      if (val) RC()?.setTokens?.({ lsd: String(val) });
+    },
+    get fbDtsg() {
+      return RC()?.getTokens?.().fbDtsg || '';
+    },
+    set fbDtsg(val) {
+      if (val) RC()?.setTokens?.({ fbDtsg: String(val) });
+    },
     olderMessagesQuery: null,
     sharePostQuery: null,
-    pvFlags: {}
+    get pvFlags() {
+      return RC()?.getPvFlags?.() || Object.create(null);
+    }
   };
   const dmOlderInFlight = new Map();
 
   function harvestPvFlags(vars, target) {
     if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return {};
-    const found = {};
-    for (const [k, v] of Object.entries(vars)) {
-      if (k.startsWith('__relay_internal__pv__') && (typeof v === 'boolean' || typeof v === 'number' || typeof v === 'string')) {
-        found[k] = v;
-        if (target) target[k] = v;
-      }
+    const found = RC()?.harvestPvFlags?.(vars) || {};
+    if (target && target !== dmRelaySessionCache.pvFlags) {
+      Object.assign(target, found);
     }
     return found;
   }
@@ -328,15 +339,7 @@
   }
 
   function ensureDmRelayTokens() {
-    extractDmTokensFromDom();
-    TCO.FeedAdapter?.ensureRelayTokens?.();
-    const feedTokens = TCO.FeedAdapter?.getRelayTokens?.() || null;
-    if (!dmRelaySessionCache.lsd && feedTokens?.lsd) {
-      dmRelaySessionCache.lsd = String(feedTokens.lsd);
-    }
-    if (!dmRelaySessionCache.fbDtsg && feedTokens?.fbDtsg) {
-      dmRelaySessionCache.fbDtsg = String(feedTokens.fbDtsg);
-    }
+    RC()?.ensureTokens?.();
   }
 
   function getCursorDirection(cursorKey) {
@@ -424,35 +427,7 @@
   }
 
   function extractDmTokensFromDom() {
-    if (dmRelaySessionCache.lsd && dmRelaySessionCache.fbDtsg) return;
-    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
-    try {
-      const scripts = document.querySelectorAll('script');
-      for (const el of scripts) {
-        if (isForeign(el)) continue;
-        const txt = el?.textContent || '';
-        if (!txt) continue;
-        if (!dmRelaySessionCache.lsd && txt.includes('LSD')) {
-          const m =
-            txt.match(/\["LSD"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
-            txt.match(/"LSD"[^}]{0,120}"token"\s*:\s*"([^"]+)"/);
-          if (m?.[1]) dmRelaySessionCache.lsd = String(m[1]);
-        }
-        if (!dmRelaySessionCache.fbDtsg && txt.includes('DTSGInitialData')) {
-          const m =
-            txt.match(/\["DTSGInitialData"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
-            txt.match(/"DTSGInitialData"[^}]{0,120}"token"\s*:\s*"([^"]+)"/);
-          if (m?.[1]) dmRelaySessionCache.fbDtsg = String(m[1]);
-        }
-        if (dmRelaySessionCache.lsd && dmRelaySessionCache.fbDtsg) break;
-      }
-      if (!dmRelaySessionCache.fbDtsg && typeof document.querySelector === 'function') {
-        const dtsgInput = document.querySelector('input[name="fb_dtsg"]');
-        if (dtsgInput && !isForeign(dtsgInput) && dtsgInput.value) {
-          dmRelaySessionCache.fbDtsg = String(dtsgInput.value);
-        }
-      }
-    } catch (_) {}
+    RC()?.extractTokensFromDom?.();
   }
 
   const hasNonEmptyVarValue = (val) => val !== null && val !== undefined && String(val).trim() !== '';
@@ -1063,50 +1038,23 @@
     };
 
     const vars = cloneVarsWithDmParams(q, tid, canUseCursor ? cursor : '', canUseTs ? oldestTs : 0);
-    const body = new URLSearchParams();
-    body.set('doc_id', q.docId);
-    body.set('fb_api_req_friendly_name', q.friendlyName);
-    body.set('variables', JSON.stringify(vars));
-    body.set('server_timestamps', 'true');
-    body.set('fb_api_caller_class', 'RelayModern');
-    if (dmRelaySessionCache.lsd) body.set('lsd', dmRelaySessionCache.lsd);
-    if (dmRelaySessionCache.fbDtsg) body.set('fb_dtsg', dmRelaySessionCache.fbDtsg);
-
-    const headers = {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'X-FB-Friendly-Name': q.friendlyName,
-      'X-IG-App-ID': '238260118697367'
-    };
-    if (dmRelaySessionCache.lsd) headers['X-FB-LSD'] = dmRelaySessionCache.lsd;
-    if (typeof document !== 'undefined' && typeof document.cookie === 'string') {
-      const csrfMatch = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
-      if (csrfMatch?.[1]) {
-        try {
-          headers['X-CSRFToken'] = decodeURIComponent(csrfMatch[1]);
-        } catch (_) {
-          headers['X-CSRFToken'] = csrfMatch[1];
-        }
-      }
-    }
-
-    const resp = await fetch(`${getBaseOrigin()}/api/graphql`, {
-      method: 'POST',
-      credentials: 'include',
-      cache: 'no-store',
-      headers,
-      body: body.toString()
+    const res = await RC().postGraphql({
+      friendlyName: q.friendlyName,
+      docId: q.docId,
+      variables: vars,
+      cacheMode: 'no-store'
     });
-    const finalUrl = String(resp?.url || '');
-    if (resp?.status === 401 || resp?.status === 403 || /\/login(?:\/|\?|$)/i.test(finalUrl)) {
-      return { ok: false, via: 'graphql', addedCount: 0, reason: 'session_expired' };
+    if (res?.reason === ERR.SESSION_EXPIRED) {
+      return { ok: false, via: 'graphql', addedCount: 0, reason: ERR.SESSION_EXPIRED };
     }
-    if (!resp || !resp.ok) {
-      clearMismatchedQuery('http_error', { status: resp?.status || 0 });
+    if (!res?.ok) {
+      clearMismatchedQuery(res?.reason === ERR.GRAPHQL_ERROR ? 'empty_chunks' : (res?.reason || ERR.HTTP_ERROR), {
+        status: Number(res?.status || 0)
+      });
       return null;
     }
 
-    const rawText = await resp.text();
-    const chunks = parseGraphqlResponseChunks(rawText);
+    const chunks = Array.isArray(res.chunks) ? res.chunks : [];
     if (!chunks.length) {
       clearMismatchedQuery('empty_chunks');
       return null;
@@ -1629,7 +1577,7 @@
         newBtnCount: 0,
         textGrew: false
       });
-      return { ok: false, reason: 'no-reply-target' };
+      return { ok: false, reason: ERR.NO_REPLY_TARGET };
     }
 
     const closeAnyMenu = () => {
@@ -1724,7 +1672,7 @@
         newBtnCount: 0,
         textGrew: false
       });
-      return { ok: false, reason: 'no-reply-target' };
+      return { ok: false, reason: ERR.NO_REPLY_TARGET };
     }
 
     let lastAfterCount = 0;
@@ -1760,41 +1708,23 @@
       newBtnCount: lastNewCount,
       textGrew: lastTextGrew
     });
-    return { ok: false, reason: 'no-reply-target' };
+    return { ok: false, reason: ERR.NO_REPLY_TARGET };
   }
 
   function dedupeDmFiles(files) {
-    if (!Array.isArray(files) || !files.length) return [];
-    const out = [];
-    const seenRefs = new Set();
-    const seenSigs = new Set();
-    for (const f of files) {
-      if (!f) continue;
-      if (typeof f.type === 'string' && f.type && !/^image\//i.test(f.type)) continue;
-      if (seenRefs.has(f)) continue;
-      seenRefs.add(f);
-      const name = String(f.name || '');
-      const size = Number(f.size || 0);
-      if (size > 0 || name) {
-        const sig = `${name}|${size}|${String(f.type || '')}|${Number(f.lastModified || 0)}`;
-        if (seenSigs.has(sig)) continue;
-        seenSigs.add(sig);
-      }
-      out.push(f);
-    }
-    return out;
+    return typeof U.dedupeImageFiles === 'function' ? U.dedupeImageFiles(files) : [];
   }
 
   async function attachFilesToNativeDm(files) {
     const validFiles = dedupeDmFiles(files);
-    if (!validFiles.length) return { ok: false, reason: 'no-file-input' };
+    if (!validFiles.length) return { ok: false, reason: ERR.NO_FILE_INPUT };
 
     let dt;
     try {
       dt = new DataTransfer();
       for (const f of validFiles) dt.items.add(f);
     } catch (_) {
-      return { ok: false, reason: 'no-file-input' };
+      return { ok: false, reason: ERR.NO_FILE_INPUT };
     }
 
     const box = findDmInput();
@@ -1838,7 +1768,7 @@
       } catch (_) {}
     }
 
-    if (!triggered) return { ok: false, reason: 'no-file-input' };
+    if (!triggered) return { ok: false, reason: ERR.NO_FILE_INPUT };
 
     await new Promise((r) => setTimeout(r, 350));
     return { ok: true };
@@ -1988,15 +1918,15 @@
     }
     if (sendLocked) return { ok: false, reason: 'busy' };
     const box = findDmInput();
-    if (!box) return { ok: false, reason: 'no-input' };
+    if (!box) return { ok: false, reason: ERR.NO_INPUT };
     return insertAndSubmitDmBox(box, clean, { allowEmpty: false, timeoutMs: 450 });
   }
 
   async function sendDmMessage({ threadId, text = '', replyToId = '', replyToText = '', files = [] } = {}) {
     const clean = String(text || '').trim();
     const validFiles = dedupeDmFiles(Array.isArray(files) ? files.filter(Boolean) : []);
-    if (!clean && !validFiles.length) return { ok: false, reason: 'empty' };
-    if (sendLocked) return { ok: false, reason: 'busy' };
+    if (!clean && !validFiles.length) return { ok: false, reason: ERR.EMPTY };
+    if (sendLocked) return { ok: false, reason: ERR.BUSY };
 
     sendLocked = true;
     let handedOffToSubmit = false;
@@ -2005,16 +1935,16 @@
       if (targetTid && getDmThreadId() !== targetTid) {
         await ensureNativeDmThread(targetTid);
         if (getDmThreadId() !== targetTid) {
-          return { ok: false, reason: 'wrong_thread' };
+          return { ok: false, reason: ERR.WRONG_THREAD };
         }
       }
 
       const box = findDmInput();
-      if (!box) return { ok: false, reason: 'no-input' };
+      if (!box) return { ok: false, reason: ERR.NO_INPUT };
 
       if (replyToId) {
         const armed = await armNativeReply(replyToId, replyToText);
-        if (!armed?.ok) return { ok: false, reason: 'no-reply-target' };
+        if (!armed?.ok) return { ok: false, reason: ERR.NO_REPLY_TARGET };
       }
 
       if (validFiles.length) {
@@ -2092,7 +2022,7 @@
         dialogCount: 0,
         dialogBtnLabels: []
       });
-      return { ok: false, reason: 'no-more' };
+      return { ok: false, reason: ERR.NO_MORE_BTN };
     }
 
     const UNSEND_PAT = /^(Unsend|Unsend message|收回|收回訊息|取消傳送|撤回)$/i;
@@ -2122,7 +2052,7 @@
     try {
       moreBtn.click();
     } catch (_) {
-      return { ok: false, reason: 'click-failed' };
+      return { ok: false, reason: ERR.CLICK_FAILED };
     }
 
     let menuItem = null;
@@ -2144,7 +2074,7 @@
         dialogCount: 0,
         dialogBtnLabels: []
       });
-      return { ok: false, reason: 'no-unsend' };
+      return { ok: false, reason: ERR.NO_UNSEND };
     }
 
     try {
@@ -2187,7 +2117,7 @@
       dialogCount: lastDialogs.length,
       dialogBtnLabels
     });
-    return { ok: false, reason: 'dialog-no-confirm' };
+    return { ok: false, reason: ERR.DIALOG_NO_CONFIRM };
   }
 
   const POLL_DM_ACTIVE_MS = 8000;
@@ -2354,13 +2284,10 @@
     ensureDmRelayTokens();
     const cached = dmRelaySessionCache.sharePostQuery;
     const query = cached && cached.docId ? cached : DEFAULT_SHARE_POST_TO_DM_QUERY;
-    const feedPv = TCO.FeedAdapter?.getRelayPvFlags?.() || {};
+    const allMergedPv = RC().mergePvFlags(REQUIRED_SHARE_POST_PV_FLAGS, query.pvFlags);
     const mergedPv = { ...REQUIRED_SHARE_POST_PV_FLAGS };
     for (const key of Object.keys(REQUIRED_SHARE_POST_PV_FLAGS)) {
-      if (feedPv[key] !== undefined) mergedPv[key] = feedPv[key];
-      if (dmRelaySessionCache.pvFlags && dmRelaySessionCache.pvFlags[key] !== undefined) {
-        mergedPv[key] = dmRelaySessionCache.pvFlags[key];
-      }
+      if (allMergedPv[key] !== undefined) mergedPv[key] = allMergedPv[key];
     }
     if (query.pvFlags && typeof query.pvFlags === 'object') {
       for (const [k, v] of Object.entries(query.pvFlags)) {
@@ -2384,14 +2311,6 @@
       logging_data: { nav_chain: 'BarcelonaHomeRoot:ig_text_feed_timeline:1:via_cold_start' }
     };
 
-    const body = new URLSearchParams();
-    body.set('fb_api_caller_class', 'RelayModern');
-    body.set('fb_api_req_friendly_name', query.friendlyName || DEFAULT_SHARE_POST_TO_DM_QUERY.friendlyName);
-    body.set('doc_id', query.docId || DEFAULT_SHARE_POST_TO_DM_QUERY.docId);
-    body.set('variables', JSON.stringify(variables));
-    if (dmRelaySessionCache.lsd) body.set('lsd', dmRelaySessionCache.lsd);
-    if (dmRelaySessionCache.fbDtsg) body.set('fb_dtsg', dmRelaySessionCache.fbDtsg);
-
     const meta = {
       source: 'dm-share-post',
       friendlyName: query.friendlyName || DEFAULT_SHARE_POST_TO_DM_QUERY.friendlyName,
@@ -2400,29 +2319,21 @@
     };
 
     try {
-      return fetch(`${getBaseOrigin()}/api/graphql`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
+      return RC().postGraphql({
+        friendlyName: query.friendlyName || DEFAULT_SHARE_POST_TO_DM_QUERY.friendlyName,
+        docId: query.docId || DEFAULT_SHARE_POST_TO_DM_QUERY.docId,
+        variables
       })
-        .then((resp) => {
-          const finalUrl = String(resp?.url || '');
-          if (finalUrl && /\/login(?:\/|\?|$)/i.test(finalUrl)) {
-            return { __tcoShareError: 'session_expired' };
+        .then((res) => {
+          if (res?.reason === ERR.SESSION_EXPIRED) {
+            return { ok: false, reason: ERR.SESSION_EXPIRED };
           }
-          if (!resp || !resp.ok) {
-            return { __tcoShareError: 'graphql_error' };
+          if (!res?.ok) {
+            return { ok: false, reason: ERR.GRAPHQL_ERROR };
           }
-          return resp.text();
-        })
-        .then((raw) => {
-          if (raw && typeof raw === 'object' && raw.__tcoShareError) {
-            return { ok: false, reason: raw.__tcoShareError };
-          }
-          const chunks = parseGraphqlResponseChunks(String(raw || ''));
+          const chunks = Array.isArray(res.chunks) ? res.chunks : [];
           if (!chunks.length) {
-            return { ok: false, reason: 'graphql_error' };
+            return { ok: false, reason: ERR.GRAPHQL_ERROR };
           }
           let sharePayload = null;
           let shareChunk = null;
