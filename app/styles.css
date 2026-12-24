@@ -2277,7 +2277,7 @@ html.tco-dark.tco-ready::before {
 }
 
 .tco-dm-msg-wrap.is-armed {
-  z-index: 25;
+  z-index: 40;
 }
 
 .tco-dm-msg {
@@ -2353,6 +2353,7 @@ html.tco-dark.tco-ready::before {
 .tco-dm-msg-actions.is-armed {
   opacity: 1;
   pointer-events: auto;
+  z-index: 40;
 }
 
 @media (hover: none) {
@@ -2419,11 +2420,12 @@ html.tco-dark.tco-ready::before {
 
 .tco-dm-react-picker {
   position: absolute;
-  bottom: calc(100% + 6px);
+  bottom: calc(100% + 8px);
+  top: auto;
   right: 0;
   left: auto;
   transform: none;
-  z-index: 35;
+  z-index: 50;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -2434,13 +2436,23 @@ html.tco-dark.tco-ready::before {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
 }
 
+.tco-dm-msg-row.other .tco-dm-react-picker {
+  left: 0;
+  right: auto;
+}
+
+.tco-dm-msg-row.self .tco-dm-react-picker {
+  right: 0;
+  left: auto;
+}
+
 .tco-dm-react-picker::after {
   content: '';
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -8px;
-  height: 8px;
+  bottom: -10px;
+  height: 10px;
 }
 
 .tco-dm-react-opt {
