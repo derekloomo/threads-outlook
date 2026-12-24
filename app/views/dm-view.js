@@ -1408,9 +1408,10 @@
             </div>
           `;
           const rowCls = `tco-dm-msg-row ${m.isSelf ? 'self' : 'other'}${isUnavailable ? ' is-unavailable' : ''}`;
+          const wrapCls = `tco-dm-msg-wrap${(isArmed || isPickerOpen) ? ' is-armed' : ''}`;
           return {
             key: `msg:${m.id}`,
-            html: `<div class="${rowCls}">${m.isSelf ? `${actionsHtml}${bubbleHtml}` : `${bubbleHtml}${actionsHtml}`}</div>`
+            html: `<div class="${rowCls}"><div class="${wrapCls}">${m.isSelf ? `${actionsHtml}${bubbleHtml}` : `${bubbleHtml}${actionsHtml}`}</div></div>`
           };
         });
       };
