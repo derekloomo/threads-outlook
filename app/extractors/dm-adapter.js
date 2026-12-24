@@ -193,6 +193,7 @@
     let readReceipts = [];
     let endCursor = '';
     let hasMore;
+    let hasMessagesConn = false;
 
     for (const chunk of list) {
       const st = chunk?.data?.get_slide_thread;
@@ -206,8 +207,14 @@
       } else {
         readReceipts = [];
       }
-      const pi = st.messages?.page_info && typeof st.messages.page_info === 'object'
-        ? st.messages.page_info
+      const msgConn = (st.messages && typeof st.messages === 'object')
+        ? st.messages
+        : ((st.as_micg_interface?.messages && typeof st.as_micg_interface.messages === 'object')
+          ? st.as_micg_interface.messages
+          : null);
+      hasMessagesConn = Boolean(msgConn);
+      const pi = msgConn?.page_info && typeof msgConn.page_info === 'object'
+        ? msgConn.page_info
         : null;
       if (pi) {
         endCursor = String(pi.end_cursor || '').trim();
@@ -216,7 +223,7 @@
       break;
     }
 
-    return { found, slideThread, readReceipts, endCursor, hasMore };
+    return { found, slideThread, readReceipts, endCursor, hasMore, hasMessagesConn };
   }
 
   function fetchDmInboxFromHtml() {
@@ -573,7 +580,7 @@
       const friendlyName = q.friendlyName || DEFAULT_DM_CONTAINER_QUERY.friendlyName;
       const docId = q.docId || DEFAULT_DM_CONTAINER_QUERY.docId;
       const variables = {
-        min_uq_seq_id: 0,
+        min_uq_seq_id: q.minUqSeqId !== undefined ? q.minUqSeqId : 0,
         thread_fbid: tid,
         ...pickKnownDmPvFlags(DEFAULT_DM_MESSAGE_LIST_PV_FLAGS, q.pvFlags)
       };
@@ -612,6 +619,10 @@
               threadsCount += ingestRes.threadsCount;
               messagesCount += ingestRes.messagesCount;
             }
+          }
+
+          if (messagesCount === 0 && (hasErrors || !threadMeta.hasMessagesConn)) {
+            return fetchDmThreadMessagesFromHtml(tid);
           }
 
           const storePi = TCO.Store?.getDmPageInfo?.(tid) || null;
@@ -1167,11 +1178,15 @@
 
     if (friendlyName && DM_CONTAINER_QUERY_RE.test(friendlyName)) {
       if (docId) {
-        dmRelaySessionCache.containerQuery = {
+        const entry = {
           friendlyName,
           docId,
           pvFlags: { ...harvestedPv }
         };
+        if (vars && typeof vars === 'object' && Object.prototype.hasOwnProperty.call(vars, 'min_uq_seq_id')) {
+          entry.minUqSeqId = vars.min_uq_seq_id;
+        }
+        dmRelaySessionCache.containerQuery = entry;
       }
       return false;
     }

@@ -20,6 +20,7 @@
   const dmReplyTargetByThread = new Map();
   const dmPendingFilesByThread = new Map();
   const optBlobUrlsByThread = new Map();
+  const dmInitialBackfillDone = new Set();
   const MAX_DM_IMAGES = 10;
   const DM_QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '🙏', '👍'];
   let dmReactionPickerMid = '';
@@ -648,6 +649,32 @@
 
   const isFallbackThreadName = (s) => !s || /^Thread\s+\S{1,8}$/i.test(String(s).trim());
 
+  function resolveDmPartner(store, thread, chat) {
+    const partnerHandle = String(thread?.partnerUsername || chat?.partnerUsername || '').trim();
+    const isHandleOnly = (name) => {
+      const n = String(name || '').trim().replace(/^@/, '').toLowerCase();
+      const h = partnerHandle.replace(/^@/, '').toLowerCase();
+      return Boolean(n && h && n === h);
+    };
+    const userRec = partnerHandle ? (store?.entities?.users?.[partnerHandle] || null) : null;
+    const candidates = [
+      thread?.displayName,
+      thread?.fullName,
+      thread?.name,
+      chat?.displayName,
+      chat?.fullName,
+      chat?.partnerName,
+      userRec?.fullName,
+      userRec?.displayName
+    ].map((v) => String(v || '').trim()).filter(Boolean);
+
+    const isWeak = (c) => isFallbackThreadName(c) || /^Direct Message$/i.test(c);
+    const rich = candidates.find((c) => !isWeak(c) && !isHandleOnly(c));
+    const nonFallback = rich || candidates.find((c) => !isWeak(c));
+    const partner = nonFallback || partnerHandle || 'Direct Message';
+    return { partner, partnerHandle };
+  }
+
   function safeStringify(val) {
     try {
       return JSON.stringify(val);
@@ -1113,6 +1140,16 @@
         .then((res) => {
           if (res?.reason === 'session_expired') {
             ctx.toast?.(store.t().toasts.sessionExpired);
+            return;
+          }
+          if (store.dmActiveThreadId === tid && !dmInitialBackfillDone.has(tid)) {
+            const curMsgs = getStoreMessages(store, tid);
+            const curPi = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
+            if (curMsgs.length > 0 && curMsgs.length <= 3 && curPi?.hasMore === true && curPi?.endCursor) {
+              dmInitialBackfillDone.add(tid);
+              store.dmBusy = false;
+              pullOlderDm(ctx, { trigger: 'auto' });
+            }
           }
         })
         .catch(() => {})
@@ -1403,7 +1440,7 @@
           <div class="tco-row ${t.unread ? 'unread' : ''} ${t.id === store.dmActiveThreadId ? 'selected' : ''}" data-act="dm-open" data-tid="${esc(t.id)}">
             <div class="tco-row-main">
               <div class="tco-row-top">
-                <span class="tco-row-sender">${esc(t.name)}</span>
+                <span class="tco-row-sender">${esc(resolveDmPartner(store, t, null).partner)}</span>
                 <span class="tco-row-time">${esc(t.timeLabel)}</span>
               </div>
               <div class="tco-row-mid"><span class="tco-row-subject">${ls.dmSub}</span></div>
@@ -1465,16 +1502,7 @@
       const storeMsgs = getStoreMessages(store, tid);
       const msgs = storeMsgs.length ? storeMsgs : (chat?.messages || []);
       const matchedThread = allThreads.find((t) => t.id === tid) || null;
-      const chatPartnerName = String(chat?.partnerName || '').trim();
-      const matchedName = String(matchedThread?.name || '').trim();
-      const partner = (
-        (!chatPartnerName || isFallbackThreadName(chatPartnerName) || /^Direct Message$/i.test(chatPartnerName)) &&
-        matchedName &&
-        !isFallbackThreadName(matchedName)
-      )
-        ? matchedName
-        : (chatPartnerName || matchedName || 'Direct Message');
-      const partnerHandle = chat?.partnerUsername || matchedThread?.partnerUsername || '';
+      const { partner, partnerHandle } = resolveDmPartner(store, matchedThread, chat);
       const selfLabel = (store.config.displayName || '').trim() || tr.reading.you;
       const canReply = Boolean(chat?.canReply);
       const hasDmMedia = msgs.some((m) =>
@@ -1689,6 +1717,22 @@
 
         const subj = existing.querySelector('.tco-subject-text');
         if (subj) subj.textContent = rd.dmTitle(partner);
+        const subjLine = existing.querySelector('.tco-subject-line');
+        const subjMeta = subjLine?.firstElementChild || subjLine;
+        const emailEl = subjMeta?.querySelector?.('.tco-sender-email') || null;
+        if (partnerHandle) {
+          const emailText = `<${partnerHandle}@threads.mail>`;
+          if (emailEl) {
+            emailEl.textContent = emailText;
+          } else if (subjMeta && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+            const span = document.createElement('span');
+            span.className = 'tco-sender-email';
+            span.textContent = emailText;
+            subjMeta.appendChild(span);
+          }
+        } else if (emailEl && typeof emailEl.remove === 'function') {
+          emailEl.remove();
+        }
         dmSuppressScrollPull = true;
         TCO.Dom.setHtml(existing.querySelector('.tco-dm-banner'), bannerHtml);
         const olderSlot = existing.querySelector('.tco-dm-older-slot');

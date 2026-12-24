@@ -2134,7 +2134,7 @@ html.tco-dark.tco-ready::before {
 .tco-dm-scroll {
   display: flex;
   flex-direction: column;
-  padding: 14px 20px 18px;
+  padding: 16px 24px 20px;
   overflow-anchor: none;
   scrollbar-gutter: stable;
 }
@@ -2199,8 +2199,8 @@ html.tco-dark.tco-ready::before {
 .tco-dm-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 0 14px;
+  gap: 12px;
+  padding: 10px 0 16px;
 }
 
 .tco-dm-divider {
@@ -2237,7 +2237,7 @@ html.tco-dark.tco-ready::before {
   display: inline-flex;
   flex-direction: column;
   align-items: stretch;
-  max-width: 74%;
+  max-width: min(76%, 640px);
   min-width: 0;
   pointer-events: auto;
 }
@@ -2254,33 +2254,41 @@ html.tco-dark.tco-ready::before {
 .tco-dm-msg {
   position: relative;
   flex: 0 1 auto;
-  min-width: 112px;
+  min-width: 168px;
   max-width: 100%;
-  padding: 9px 13px;
-  border-radius: 6px;
+  padding: 11px 16px;
+  border-radius: 12px;
   border: 1px solid var(--tco-border);
   background: var(--tco-surface);
   color: var(--tco-ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
   align-self: auto;
   pointer-events: auto;
   word-break: break-word;
   transition: background-color 0.2s, border-color 0.2s, box-shadow 0.2s;
 }
 
+.tco-dm-msg.other {
+  border-top-left-radius: 4px;
+}
+
 .tco-dm-msg.self {
   background: var(--tco-selected-soft);
   border-color: var(--tco-accent-border);
+  border-top-right-radius: 4px;
 }
 
 .tco-dm-msg-head {
   display: flex;
   align-items: center;
-  margin-bottom: 4px;
+  gap: 8px;
+  margin-bottom: 5px;
 }
 
 .tco-dm-sender {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--tco-accent);
   min-width: 0;
   overflow: hidden;
@@ -2539,8 +2547,8 @@ html.tco-dark.tco-ready::before {
 }
 
 .tco-dm-text {
-  font-size: 13.5px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.55;
   white-space: pre-wrap;
 }
 
@@ -3389,6 +3397,10 @@ input.tco-dm-file-input {
 #tco-app-root[data-color-scheme="dark"] .tco-dm-reaction-pill.is-self {
   background: var(--tco-selected);
   border-color: var(--tco-accent-border);
+}
+
+#tco-app-root[data-color-scheme="dark"] .tco-dm-msg {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
 #tco-app-root[data-color-scheme="dark"] .tco-dm-msg-actions {

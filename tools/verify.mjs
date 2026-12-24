@@ -9970,6 +9970,111 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
       `65b fetchDmThreadMessages 401 guard mismatch: calls=${dm65.calls.length} res=${JSON.stringify(authThRes65)}`
     );
 
+    // 65c: fetchDmThreadMessages parses ALL edges (4 messages) and falls back to HTML when GraphQL returns errors with 0 messages
+    dm65.calls.length = 0;
+    dm65.setHandler(() => mkGql65({
+      data: {
+        get_slide_thread: {
+          id: 'SYN_TID_65_4',
+          messages: {
+            edges: [1, 2, 3, 4].map((n) => ({
+              node: {
+                as_micg_interface: {
+                  message_id: `SYN_MSG_65_E${n}`,
+                  timestamp_ms: String(1732100000000 + n * 1000),
+                  text: `edge msg ${n}`,
+                  is_sent_by_viewer: n % 2 === 0
+                }
+              }
+            })),
+            page_info: { end_cursor: 'SYN_MSG_CUR_4', has_next_page: false, has_previous_page: false }
+          }
+        }
+      }
+    }));
+    let th4Res65 = null;
+    dm65.vmTco.DmAdapter.fetchDmThreadMessages('SYN_TID_65_4').then((r) => { th4Res65 = r; });
+    assert(
+      th4Res65?.ok === true && th4Res65?.via === 'graphql' &&
+      th4Res65?.messagesCount === 4 &&
+      (dm65.vmStore.getDmMessages('SYN_TID_65_4') || []).length === 4,
+      `65c fetchDmThreadMessages must parse all 4 edges, got ${JSON.stringify(th4Res65)} len=${(dm65.vmStore.getDmMessages('SYN_TID_65_4') || []).length}`
+    );
+
+    dm65.calls.length = 0;
+    dm65.setHandler((url) => {
+      if (String(url).includes('/api/graphql')) {
+        return mkGql65({ errors: [{ message: 'syn fail' }], data: { get_slide_thread: { id: 'SYN_TID_65_ERR' } } });
+      }
+      return mkSyncThenable({ ok: true, status: 200, url: 'https://www.threads.com/messages/t/SYN_TID_65_ERR/', text: () => mkSyncThenable('<html></html>') });
+    });
+    let thErrRes65 = null;
+    dm65.vmTco.DmAdapter.fetchDmThreadMessages('SYN_TID_65_ERR').then((r) => { thErrRes65 = r; });
+    assert(
+      dm65.calls.length >= 2 &&
+      String(dm65.calls[1].url).includes('/messages/t/SYN_TID_65_ERR/') &&
+      thErrRes65?.ok === true && thErrRes65?.via === 'html',
+      `65c GraphQL errors with 0 messages must fall back to HTML, calls=${dm65.calls.map((c) => c.url).join(',')} res=${JSON.stringify(thErrRes65)}`
+    );
+
+    // 65d: store.upsertDmData preserves fullName against handle-only update
+    dm65.vmStore.upsertDmData({
+      threads: [{ id: 'SYN_TID_NAME', name: 'Syn Display Name', partnerUsername: 'syn_handle', lastActivityAt: 1732100001000 }]
+    });
+    dm65.vmStore.upsertDmData({
+      threads: [{ id: 'SYN_TID_NAME', name: 'syn_handle', partnerUsername: 'syn_handle', lastActivityAt: 1732100002000 }]
+    });
+    assert(
+      dm65.vmStore.entities.dmThreads.SYN_TID_NAME?.name === 'Syn Display Name',
+      `65d store must preserve fullName over handle-only name, got ${dm65.vmStore.entities.dmThreads.SYN_TID_NAME?.name}`
+    );
+
+    // 65e: dm-view.js unifies displayName in right header & bubble sender while keeping <handle@threads.mail>
+    const origPatchDm65 = tco.Dom.patchKeyedChildren;
+    try {
+      const dmStore65 = new tco.Store({ ...tco.DEFAULT_CONFIG, enableBetaFeatures: true });
+      dmStore65.upsertDmData({
+        threads: [{ id: 'SYN_TID_VIEW', name: 'Syn Display Name', partnerUsername: 'syn_handle', lastActivityAt: 1732100001000 }],
+        messagesByThreadId: {
+          SYN_TID_VIEW: [{ id: 'SYN_M_V1', kind: 'message', isSelf: false, text: 'hello syn', timestamp: 1732100001000 }]
+        }
+      });
+      dmStore65.dmActiveThreadId = 'SYN_TID_VIEW';
+      dmStore65.dmChat = {
+        threadId: 'SYN_TID_VIEW',
+        partnerName: 'syn_handle',
+        partnerUsername: 'syn_handle',
+        canReply: true,
+        messages: [{ id: 'SYN_M_V1', kind: 'message', isSelf: false, text: 'hello syn', timestamp: 1732100001000 }]
+      };
+      const items65 = new Map();
+      tco.Dom.patchKeyedChildren = (_el, items) => {
+        for (const it of items) items65.set(it.key, it.html);
+      };
+      const dmListEl65 = { addEventListener() {}, querySelectorAll() { return []; }, querySelector() { return null; } };
+      const pane65 = {
+        innerHTML: '',
+        classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+        addEventListener() {},
+        querySelector(sel) { return sel === '.tco-dm-list' ? dmListEl65 : null; }
+      };
+      tco.DmView.resetReadingCache();
+      tco.DmView.module.renderReading(
+        { store: dmStore65, root: { querySelector: () => null }, videoMirror: { stop() {}, isActive() { return false; } }, render() {}, renderAll() {} },
+        pane65
+      );
+      const otherHtml65 = items65.get('msg:SYN_M_V1') || '';
+      assert(
+        pane65.innerHTML.includes('Syn Display Name') &&
+        pane65.innerHTML.includes('&lt;syn_handle@threads.mail&gt;') &&
+        otherHtml65.includes('<span class="tco-dm-sender">Syn Display Name</span>'),
+        `65e dm-view header/bubble displayName mismatch: header=${pane65.innerHTML.slice(0, 500)} bubble=${otherHtml65}`
+      );
+    } finally {
+      tco.Dom.patchKeyedChildren = origPatchDm65;
+      tco.DmView.resetReadingCache();
+    }
+
   }
 
   return casesRun;
