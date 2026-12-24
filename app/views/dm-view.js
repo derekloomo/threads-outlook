@@ -15,6 +15,8 @@
   let dmTopObserver = null;
   let dmAutoLoadReadyTid = '';
   let dmUserScrolledTid = '';
+  let dmInitBackfillActiveTid = '';
+  let dmInitBackfillGen = 0;
   let dmScrollerCleanup = null;
   let dmLastAutoPullAt = 0;
   let dmSendInFlight = false;
@@ -617,7 +619,7 @@
     let lastTouchY = null;
 
     const tryAutoPull = () => {
-      if (dmUserScrolledTid !== tid) return;
+      if (dmInitBackfillActiveTid === tid || dmUserScrolledTid !== tid) return;
       if (dmAutoLoadReadyTid !== tid || dmSuppressScrollPull || Date.now() < dmPinToBottomUntil) return;
       if (TCO.Nav?.getActiveViewId?.(store) !== 'dm' || store.dmActiveThreadId !== tid) return;
       if (scroller.scrollHeight <= scroller.clientHeight + 40) return;
@@ -632,7 +634,7 @@
     };
 
     const onWheel = (e) => {
-      if (!dmSuppressScrollPull && Number(e?.deltaY || 0) < 0) {
+      if (!dmSuppressScrollPull && dmInitBackfillActiveTid !== tid && Number(e?.deltaY || 0) < 0) {
         dmUserScrolledTid = tid;
         if (scroller.scrollTop <= 140) tryAutoPull();
       }
@@ -642,7 +644,7 @@
     };
     const onTouchMove = (e) => {
       const y = e?.touches?.[0]?.clientY;
-      if (!dmSuppressScrollPull && lastTouchY !== null && typeof y === 'number' && y > lastTouchY) {
+      if (!dmSuppressScrollPull && dmInitBackfillActiveTid !== tid && lastTouchY !== null && typeof y === 'number' && y > lastTouchY) {
         dmUserScrolledTid = tid;
       }
       if (typeof y === 'number') lastTouchY = y;
@@ -651,7 +653,7 @@
     const hasIO = typeof IntersectionObserver === 'function' && Boolean(sentinel);
     const onScroll = () => {
       const curTop = scroller.scrollTop || 0;
-      if (!dmSuppressScrollPull && curTop < lastScrollTop) {
+      if (!dmSuppressScrollPull && dmInitBackfillActiveTid !== tid && curTop < lastScrollTop) {
         dmUserScrolledTid = tid;
       }
       lastScrollTop = curTop;
@@ -847,26 +849,59 @@
     return { head, scroll };
   }
 
+  function scrollDmToBottom(ctx, tid) {
+    const store = ctx?.store;
+    if (!store || store.dmActiveThreadId !== tid) return;
+    const viewEl = ctx.root?.querySelector?.('.tco-dm-view');
+    const scroller = (viewEl && viewEl.dataset?.tid === tid)
+      ? viewEl.querySelector?.('.tco-dm-scroll')
+      : ctx.root?.querySelector?.('.tco-dm-scroll');
+    if (!scroller) return;
+    dmSuppressScrollPull = true;
+    try {
+      scroller.scrollTop = scroller.scrollHeight;
+    } finally {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          if (store.dmActiveThreadId === tid && scroller && document.contains?.(scroller)) {
+            scroller.scrollTop = scroller.scrollHeight;
+          }
+          dmSuppressScrollPull = false;
+        });
+      } else {
+        dmSuppressScrollPull = false;
+      }
+    }
+  }
+
   function pullOlderDm(ctx, optsOrSilent = false) {
     const store = ctx.store;
-    const isAuto = typeof optsOrSilent === 'object'
-      ? optsOrSilent?.trigger === 'auto'
-      : Boolean(optsOrSilent);
+    const trigger = typeof optsOrSilent === 'object'
+      ? String(optsOrSilent?.trigger || 'manual')
+      : (optsOrSilent ? 'auto' : 'manual');
+    const isInit = trigger === 'init';
+    const isAuto = trigger === 'auto';
+    const isSilent = isAuto || isInit;
     if (!TCO.isBetaActive?.(store.config)) {
-      if (!isAuto) ctx.toast?.(store.t().betaDisabledNotice);
-      return;
+      if (!isSilent) ctx.toast?.(store.t().betaDisabledNotice);
+      return Promise.resolve(null);
     }
     const tid = store.dmActiveThreadId || store.dmChat?.threadId || '';
-    if (!tid) return;
+    if (!tid) return Promise.resolve(null);
     const curInfo = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
-    if (curInfo?.loadingOlder || store.dmLoadingOlder) return;
-    if (curInfo && curInfo.hasMore === false) return;
+    if (curInfo?.loadingOlder || store.dmLoadingOlder) return Promise.resolve(null);
+    if (curInfo && curInfo.hasMore === false) return Promise.resolve(null);
 
-    if (!isAuto) {
+    if (!isSilent) {
       dmZeroAddStreakByTid.set(tid, 0);
     }
     const now = Date.now();
-    store.dmOlderWindowUntil = now + 4500;
+    if (isInit) {
+      store.dmOlderWindowUntil = 0;
+      dmPinToBottomUntil = now + 800;
+    } else {
+      store.dmOlderWindowUntil = now + 4500;
+    }
     if (typeof store.setDmPageLoading === 'function') {
       store.setDmPageLoading(tid, true);
     } else {
@@ -874,21 +909,25 @@
     }
     renderParts(ctx, ['reading', 'status']);
 
-    Promise.resolve(TCO.Extractor?.loadOlderDm?.(tid))
+    return Promise.resolve(TCO.Extractor?.loadOlderDm?.(tid))
       .then((res) => {
+        if (isInit) {
+          store.dmOlderWindowUntil = 0;
+          dmPinToBottomUntil = Date.now() + 800;
+        }
         if (res?.reason === 'session_expired') {
           store.dmOlderWindowUntil = 0;
           ctx.toast?.(store.t().toasts.sessionExpired);
-          return;
+          return res;
         }
         const ok = res === true || res?.ok === true;
         if (!ok) {
           store.dmOlderWindowUntil = 0;
-          if (!isAuto && res?.reason && res.reason !== ERR.NO_THREAD) {
+          if (!isSilent && res?.reason && res.reason !== ERR.NO_THREAD) {
             const tr = store.t?.() || TCO.I18N[store.lang()] || TCO.I18N.en;
             ctx.toast?.(tr.toasts.dmOlderSyncFail);
           }
-          return;
+          return res;
         }
         const added = Number(res?.addedCount || 0);
         if (isAuto) {
@@ -900,9 +939,11 @@
         } else if (added > 0) {
           dmZeroAddStreakByTid.set(tid, 0);
         }
+        return res;
       })
       .catch(() => {
         store.dmOlderWindowUntil = 0;
+        return null;
       })
       .finally(() => {
         if (typeof store.setDmPageLoading === 'function') {
@@ -910,9 +951,51 @@
         } else {
           store.dmLoadingOlder = false;
         }
-        renderParts(ctx, ['reading', 'status']);
-        store.dmOlderWindowUntil = 0;
+        if (isInit) {
+          store.dmOlderWindowUntil = 0;
+          dmPinToBottomUntil = Date.now() + 800;
+          renderParts(ctx, ['reading', 'status']);
+          scrollDmToBottom(ctx, tid);
+        } else {
+          renderParts(ctx, ['reading', 'status']);
+          store.dmOlderWindowUntil = 0;
+        }
       });
+  }
+
+  async function runInitBackfill(ctx, tid, gen, maxRounds = 2) {
+    const store = ctx.store;
+    if (!store || gen !== dmInitBackfillGen || store.dmActiveThreadId !== tid) return;
+    const initialMsgs = getStoreMessages(store, tid);
+    const initialPi = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
+    if (!initialMsgs.length || initialMsgs.length >= 10 || initialPi?.hasMore !== true || !initialPi?.endCursor) {
+      return;
+    }
+
+    dmInitBackfillActiveTid = tid;
+    store.dmOlderWindowUntil = 0;
+    dmPinToBottomUntil = Date.now() + 800;
+    try {
+      for (let round = 0; round < maxRounds; round++) {
+        if (gen !== dmInitBackfillGen || store.dmActiveThreadId !== tid) break;
+        const curMsgs = getStoreMessages(store, tid);
+        const curPi = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
+        if (!curMsgs.length || curMsgs.length >= 10 || curPi?.hasMore !== true || !curPi?.endCursor) break;
+        const res = await pullOlderDm(ctx, { trigger: 'init' });
+        if (!res || !(res === true || res.ok === true)) break;
+        if (Number(res.addedCount || 0) <= 0 || res.hasMore === false) break;
+      }
+    } finally {
+      if (dmInitBackfillActiveTid === tid) {
+        dmInitBackfillActiveTid = '';
+      }
+      if (gen === dmInitBackfillGen && store.dmActiveThreadId === tid) {
+        store.dmOlderWindowUntil = 0;
+        dmPinToBottomUntil = Date.now() + 800;
+        renderParts(ctx, ['reading', 'status']);
+        scrollDmToBottom(ctx, tid);
+      }
+    }
   }
 
   function finalizeDmSendResult(ctx, { tid = '', text = '', replyTarget = null, previewItems = [], hadFiles = false, res = null, viewEl = null, input = null, sendBtn = null } = {}) {
@@ -1147,6 +1230,8 @@
     store.folder = 'dm';
     store.readingOverlay = null;
     store.dmActiveThreadId = tid;
+    const initGen = ++dmInitBackfillGen;
+    dmInitBackfillActiveTid = '';
     dmUserScrolledTid = '';
     dmAutoLoadReadyTid = '';
     store.dmOlderWindowUntil = 0;
@@ -1200,29 +1285,15 @@
           }
           renderParts(ctx, ['list', 'reading', 'status']);
           if (stillActive) {
-            const viewEl = ctx.root?.querySelector?.('.tco-dm-view');
-            const scroller = (viewEl && viewEl.dataset?.tid === tid)
-              ? viewEl.querySelector?.('.tco-dm-scroll')
-              : ctx.root?.querySelector?.('.tco-dm-scroll');
-            if (scroller) {
-              dmSuppressScrollPull = true;
-              try {
-                scroller.scrollTop = scroller.scrollHeight;
-              } finally {
-                if (typeof requestAnimationFrame === 'function') {
-                  requestAnimationFrame(() => {
-                    if (store.dmActiveThreadId === tid && scroller && document.contains?.(scroller)) {
-                      scroller.scrollTop = scroller.scrollHeight;
-                    }
-                    dmSuppressScrollPull = false;
-                  });
-                } else {
-                  dmSuppressScrollPull = false;
-                }
-              }
+            scrollDmToBottom(ctx, tid);
+            if (initGen === dmInitBackfillGen) {
+              runInitBackfill(ctx, tid, initGen, 2).catch(() => {});
             }
           }
         });
+    } else {
+      scrollDmToBottom(ctx, tid);
+      runInitBackfill(ctx, tid, initGen, 2).catch(() => {});
     }
   }
 
@@ -1771,8 +1842,9 @@
         const mediaToggle = dmMediaToggleLock;
         dmMediaToggleLock = false;
         const savedMediaHeights = scroller ? captureDmMediaHeights(scroller) : null;
-        const prepending = !mediaToggle && (Date.now() < store.dmOlderWindowUntil || headChanged);
-        const pinBottom = !mediaToggle && Date.now() < dmPinToBottomUntil;
+        const isInitBackfill = dmInitBackfillActiveTid === tid;
+        const prepending = !mediaToggle && !isInitBackfill && (Date.now() < store.dmOlderWindowUntil || headChanged);
+        const pinBottom = !mediaToggle && (isInitBackfill || Date.now() < dmPinToBottomUntil);
         const shouldStickBottom = pinBottom || (nearBottom && !prepending);
 
         let detached = false;
@@ -2047,6 +2119,8 @@
       unsendTimer = null;
       clearDmSliceFlush();
       disconnectTopObserver();
+      dmInitBackfillGen++;
+      dmInitBackfillActiveTid = '';
       dmAutoLoadReadyTid = '';
       dmUserScrolledTid = '';
       dmAutoFetchAttempted = false;
@@ -2234,6 +2308,8 @@
         const store = ctx.store;
         const closingTid = store.dmActiveThreadId || store.dmChat?.threadId || '';
         disconnectTopObserver();
+        dmInitBackfillGen++;
+        dmInitBackfillActiveTid = '';
         dmAutoLoadReadyTid = '';
         dmUserScrolledTid = '';
         clearReplyTarget(closingTid);
