@@ -2296,9 +2296,9 @@ html.tco-dark.tco-ready::before {
   padding-top: 4px;
   flex-shrink: 0;
   white-space: nowrap;
-  opacity: 0.45;
-  pointer-events: auto;
-  transition: opacity 0.14s ease;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
 }
 
 .tco-dm-msg-wrap:hover .tco-dm-msg-actions,
@@ -2307,6 +2307,14 @@ html.tco-dark.tco-ready::before {
 .tco-dm-msg-row:focus-within .tco-dm-msg-actions,
 .tco-dm-msg-actions.is-armed {
   opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .tco-dm-msg-actions {
+    opacity: 0.7;
+    pointer-events: auto;
+  }
 }
 
 .tco-dm-unsend-confirm-wrap {
