@@ -1615,7 +1615,6 @@
             <div class="tco-dm-msg ${m.isSelf ? 'self' : 'other'}${isUnavailable ? ' is-unavailable' : ''}" data-mid="${esc(m.id)}">
               <div class="tco-dm-msg-head">
                 <span class="tco-dm-sender">${esc(who)}</span>
-                ${actionsHtml}
               </div>
               ${replyRefHtml}
               ${bodyHtml}
@@ -1626,9 +1625,10 @@
             </div>
           `;
           const rowCls = `tco-dm-msg-row ${m.isSelf ? 'self' : 'other'}${isUnavailable ? ' is-unavailable' : ''}`;
+          const wrapCls = `tco-dm-msg-wrap${(isArmed || isPickerOpen) ? ' is-armed' : ''}`;
           return {
             key: `msg:${m.id}`,
-            html: `<div class="${rowCls}">${bubbleHtml}</div>`
+            html: `<div class="${rowCls}"><div class="${wrapCls}">${bubbleHtml}${actionsHtml}</div></div>`
           };
         });
       };

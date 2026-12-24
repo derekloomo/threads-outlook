@@ -2232,11 +2232,30 @@ html.tco-dark.tco-ready::before {
   justify-content: flex-start;
 }
 
+.tco-dm-msg-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  max-width: 74%;
+  min-width: 0;
+  pointer-events: auto;
+}
+
+.tco-dm-msg-wrap:hover,
+.tco-dm-msg-wrap:focus-within {
+  z-index: 20;
+}
+
+.tco-dm-msg-wrap.is-armed {
+  z-index: 25;
+}
+
 .tco-dm-msg {
   position: relative;
   flex: 0 1 auto;
   min-width: 112px;
-  max-width: 74%;
+  max-width: 100%;
   padding: 9px 13px;
   border-radius: 6px;
   border: 1px solid var(--tco-border);
@@ -2256,9 +2275,6 @@ html.tco-dark.tco-ready::before {
 .tco-dm-msg-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 26px;
   margin-bottom: 4px;
 }
 
@@ -2273,9 +2289,11 @@ html.tco-dark.tco-ready::before {
 }
 
 .tco-dm-msg-actions {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
+  padding-top: 4px;
   flex-shrink: 0;
   white-space: nowrap;
   opacity: 0.45;
@@ -2283,8 +2301,8 @@ html.tco-dark.tco-ready::before {
   transition: opacity 0.14s ease;
 }
 
-.tco-dm-msg:hover .tco-dm-msg-actions,
-.tco-dm-msg:focus-within .tco-dm-msg-actions,
+.tco-dm-msg-wrap:hover .tco-dm-msg-actions,
+.tco-dm-msg-wrap:focus-within .tco-dm-msg-actions,
 .tco-dm-msg-row:hover .tco-dm-msg-actions,
 .tco-dm-msg-row:focus-within .tco-dm-msg-actions,
 .tco-dm-msg-actions.is-armed {

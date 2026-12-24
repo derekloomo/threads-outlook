@@ -7498,19 +7498,23 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     const optHead56 = extractHead56(htmlOpt56);
     assert(
       htmlSelf56.includes('tco-dm-msg-row self') &&
-      selfHead56.includes('tco-dm-msg-actions') &&
-      selfHead56.includes('dm-react-toggle') &&
-      selfHead56.includes('dm-reply-arm') &&
-      selfHead56.includes('dm-unsend-arm'),
-      `56a self message actions must sit inline inside .tco-dm-msg-head, got ${htmlSelf56}`
+      htmlSelf56.includes('tco-dm-msg-wrap') &&
+      !selfHead56.includes('tco-dm-msg-actions') &&
+      htmlSelf56.indexOf('tco-dm-msg-actions') > htmlSelf56.indexOf('class="tco-dm-msg ') &&
+      htmlSelf56.includes('dm-react-toggle') &&
+      htmlSelf56.includes('dm-reply-arm') &&
+      htmlSelf56.includes('dm-unsend-arm'),
+      `56a self message actions must sit below bubble right-aligned outside .tco-dm-msg-head, got ${htmlSelf56}`
     );
     assert(
       htmlOther56.includes('tco-dm-msg-row other') &&
-      otherHead56.includes('tco-dm-msg-actions') &&
-      otherHead56.includes('dm-react-toggle') &&
-      otherHead56.includes('dm-reply-arm') &&
-      !otherHead56.includes('dm-unsend-arm'),
-      `56b other message actions must sit inline inside .tco-dm-msg-head without unsend, got ${htmlOther56}`
+      htmlOther56.includes('tco-dm-msg-wrap') &&
+      !otherHead56.includes('tco-dm-msg-actions') &&
+      htmlOther56.indexOf('tco-dm-msg-actions') > htmlOther56.indexOf('class="tco-dm-msg ') &&
+      htmlOther56.includes('dm-react-toggle') &&
+      htmlOther56.includes('dm-reply-arm') &&
+      !htmlOther56.includes('dm-unsend-arm'),
+      `56b other message actions must sit below bubble right-aligned without unsend, got ${htmlOther56}`
     );
     assert(
       htmlOpt56.includes('tco-dm-msg-row self') &&
@@ -7527,15 +7531,16 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     );
     const css56 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
     const rowBlock56 = css56.match(/\.tco-dm-msg-row\s*\{[^}]*\}/)?.[0] || '';
-    const headBlock56 = css56.match(/\.tco-dm-msg-head\s*\{[^}]*\}/)?.[0] || '';
+    const actionsBlock56 = css56.match(/\.tco-dm-msg-actions\s*\{[^}]*\}/)?.[0] || '';
     assert(
       Boolean(rowBlock56) &&
       !rowBlock56.includes('position: relative') &&
-      headBlock56.includes('justify-content: space-between') &&
+      actionsBlock56.includes('justify-content: flex-end') &&
       css56.includes('.tco-dm-msg-row:hover .tco-dm-msg-actions') &&
       css56.includes('.tco-dm-msg-row:focus-within .tco-dm-msg-actions') &&
+      css56.includes('.tco-dm-msg-wrap:hover .tco-dm-msg-actions') &&
       css56.includes('.tco-dm-msg-actions.is-armed'),
-      '56e CSS .tco-dm-msg-head / .tco-dm-msg-row rules missing'
+      '56e CSS .tco-dm-msg-actions / .tco-dm-msg-row rules missing'
     );
   } finally {
     tco.Dom.patchKeyedChildren = origPatchDm56;
@@ -9428,7 +9433,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
         videoMirror: { stop() {}, isActive() { return false; } }
       };
 
-      // 63a: Inline actions inside .tco-dm-msg-head
+      // 63a: Below-bubble right-aligned actions inside .tco-dm-msg-wrap
       tco.DmView.resetReadingCache();
       tco.DmView.module.renderReading(ctx63, pane63);
       const selfHtml63 = blocks63.find((b) => b.key === 'msg:SYN_M_SELF_63')?.html || '';
@@ -9437,11 +9442,16 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
       const otherHead63 = otherHtml63.match(/<div class="tco-dm-msg-head">([\s\S]*?)<\/div>/)?.[1] || '';
       const css63 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
       assert(
-        selfHead63.includes('tco-dm-msg-actions') &&
-        otherHead63.includes('tco-dm-msg-actions') &&
+        selfHtml63.includes('tco-dm-msg-wrap') &&
+        otherHtml63.includes('tco-dm-msg-wrap') &&
+        !selfHead63.includes('tco-dm-msg-actions') &&
+        !otherHead63.includes('tco-dm-msg-actions') &&
+        selfHtml63.indexOf('tco-dm-msg-actions') > selfHtml63.indexOf('class="tco-dm-msg ') &&
+        otherHtml63.indexOf('tco-dm-msg-actions') > otherHtml63.indexOf('class="tco-dm-msg ') &&
         css63.includes('min-width: 26px;') &&
+        css63.includes('justify-content: flex-end;') &&
         css63.includes('.tco-dm-ctx-menu'),
-        '63a inline actions must sit inside .tco-dm-msg-head with hitbox & ctx menu CSS'
+        '63a actions must sit below bubble right-aligned inside .tco-dm-msg-wrap with hitbox & ctx menu CSS'
       );
 
       // 63b: Double-click toggles ❤️ reaction and ignores interactive elements
