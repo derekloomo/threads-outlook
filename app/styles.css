@@ -2200,7 +2200,7 @@ html.tco-dark.tco-ready::before {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-top: 10px;
+  padding: 10px 0 14px;
 }
 
 .tco-dm-divider {
@@ -2289,11 +2289,19 @@ html.tco-dark.tco-ready::before {
 }
 
 .tco-dm-msg-actions {
-  display: flex;
+  position: absolute;
+  right: 6px;
+  bottom: -10px;
+  z-index: 20;
+  display: inline-flex;
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
-  padding-top: 4px;
+  padding: 2px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--tco-border);
+  background: var(--tco-surface-elevated);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
   flex-shrink: 0;
   white-space: nowrap;
   opacity: 0;
@@ -3381,6 +3389,12 @@ input.tco-dm-file-input {
 #tco-app-root[data-color-scheme="dark"] .tco-dm-reaction-pill.is-self {
   background: var(--tco-selected);
   border-color: var(--tco-accent-border);
+}
+
+#tco-app-root[data-color-scheme="dark"] .tco-dm-msg-actions {
+  background: var(--tco-surface-elevated);
+  border-color: var(--tco-border-strong);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
 }
 
 #tco-app-root[data-color-scheme="dark"] .tco-dm-react-picker,
