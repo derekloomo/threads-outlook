@@ -6,6 +6,20 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.8.3] - 2026-12-24
+
+- **全面對齊原生 GraphQL／REST 契約與共用架構**：新增共用 `TCO.RelayClient` 與統一 `TCO.ERR` 錯誤碼，將動態牆翻頁（`For You`、`Following`、`Saved`、`Liked`）、`Following` 冷啟動、熱門留言翻頁、子回覆展開（`inline_expansion`）、轉發／取消轉發、追蹤／取消追蹤（接通側欄推薦帳號）、純文字發文與回覆（`POST /api/v1/media/configure_text_only_post/`）全面升級為原生 API，並修復 `page_info` 接力、`isDetailPayload` 誤判與子回覆游標覆蓋等分頁問題。
+- **DM 私訊全流程原生化與互動升級**：接通收件匣冷啟動與分頁、對話冷啟動與舊訊息翻頁、純文字發送／回覆、收回訊息、已讀同步及表情反應寫入／取消原生 GraphQL；新增氣泡右下角懸停浮動操作膠囊（不佔額外垂直空間）、Emoji 快捷反應選單、雙擊氣泡快速加／取消 `❤️` 與右鍵選單（快捷反應／回覆／複製／收回）。
+- **DM 顯示名稱統一、氣泡打磨與流暢初始化體驗**：統一左側清單、右側標題與訊息氣泡優先顯示完整名稱（保留 `<handle@threads.mail>` 副標）並防止僅含 handle 的封包覆蓋；優化氣泡圓角、間距與淺／深色層次；將首次開啟稀疏對話的自動補齊與使用者向上捲動載入舊訊息徹底分離，於初始化期間顯示置中載入浮層，補齊並貼底後一次過柔和淡入，消除畫面跳動。
+- **執行期更新提醒與離線驗證護欄**：新增擴充功能更新提醒與舊環境重新整理橫幅，同步補齊至 68 組離線單元與非同步整合測試及全項目護欄。
+
+---
+
+- **Full Native GraphQL / REST Parity & Shared Core**: Introduces shared `TCO.RelayClient` and unified `TCO.ERR` error codes, migrating feed pagination (`For You`, `Following`, `Saved`, `Liked`), `Following` cold-start refresh, top reply pagination, sub-reply `inline_expansion`, Repost/Unrepost, Follow/Unfollow (wired into suggested sidebar cards), and plain-text Post/Reply (`POST /api/v1/media/configure_text_only_post/`) to native APIs while fixing `page_info` chaining, `isDetailPayload` false positives, and nested cursor hijacking.
+- **Native DM Pipeline & Rich Interactions**: Wires native GraphQL for DM inbox cold-start/pagination, thread container/older-message pagination, plain-text send/reply, unsend, mark-read sync, and emoji set/remove reactions; adds a zero-spacing floating hover action pill at the bottom-right of bubbles, quick emoji picker, double-click `❤️` toggle, and right-click context menu (quick reactions, Reply, Copy, Unsend).
+- **Unified DM Display Names, Bubble Polish & Smooth Thread Open**: Unifies full display names across the inbox list, reading header, and bubble senders (keeping `<handle@threads.mail>` as subtitle) while preventing handle-only overwrites; refines bubble padding, radii, and Light/Dark depth; separates sparse-thread init backfill from user scroll-up older-message loading with a centered loading overlay revealed smoothly only after bottom pinning.
+- **Runtime Update Prompt & Expanded Offline Verification**: Adds an extension update prompt and stale-context refresh banner, backed by 68 offline unit and async integration fixtures with full repository guardrails.
+
 ## [1.8.2] - 2026-12-23
 
 - **貼圖、GIF 與 Emoji 解析渲染**：支援原生行內貼圖（`inline_sticker`）原位渲染與動態 GIF／透明貼圖顯示，補齊彩色 Emoji 字體後備並防截斷損毀，修復純貼圖貼文與回覆誤顯為 `□□□` 或 `▓▓▓` 佔位字元的問題，完整相容模糊媒體保護、列表中性貼圖標籤與淺／深色主題。
