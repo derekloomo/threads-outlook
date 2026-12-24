@@ -22,7 +22,7 @@
 
 ---
 
-## Key Features (v1.8.1)
+## Key Features (v1.8.3)
 
 - **Dual Themes (Light & Dark)**:
   - **Classic Mail**: Familiar three-pane desktop mail layout supporting **For You**, **Following**, **Liked**, **Saved**, and search tabs.
@@ -30,22 +30,25 @@
 
 - **Full Light / Dark Mode**: Synchronized Light and Dark palettes across the main workspace and toolbar Popup with flicker-free page loading.
 
-- **Real Threads Sync & Multi-Page Pagination**: Save/Unsave and Like/Unlike sync directly with Threads, removing unliked/unsaved items right away with stale-cache protection; `Saved` and `Liked` support cursor-based multi-page loading while preserving native order.
+- **Native API Sync & Multi-Page Pagination**: `For You`, `Following` (incl. cold-start refresh), `Saved`, and `Liked` all use native GraphQL cursor pagination preserving native order; Like/Unlike, Save/Unsave, Repost/Unrepost, Follow/Unfollow (suggested sidebar cards), and plain-text Post/Reply (REST) connect directly to native endpoints.
 
-- **Nested Reply Indentation & Manual Feed Refresh (v1.8.1)**:
-  - **Nested Replies & Author Badge**: Preserves nested reply threads and author self-threads with indentation, vertical connector lines, and a subtle **Author** badge across both themes (Light & Dark).
-  - **Manual Active Refresh**: Click the `↻` toolbar button, re-click the active sidebar folder, or press `Shift + R` to fetch fresh posts directly from the server (`For You`, `Following`, `Saved`, `Liked`, and `DM`) with spinning progress and toast feedback.
+- **Reply Experience, Stickers/GIFs & Scroll Stability**:
+  - **Server-Side Sorting & Nested Hierarchy**: Native server-side `Top` / `Recent` reply sorting, indented nested replies with vertical connector lines, subtle **Author** badge, and sub-reply `inline_expansion`.
+  - **Inline Stickers, GIFs & Zero Jitter**: Renders inline stickers, animated GIFs, and transparent stickers in place (with full blur-media support) while locking video heights and scrollbar layout to prevent jitter.
 
-- **Native Forward via DM (v1.8.1)**: The reading pane paper-plane share menu now combines **Forward via DM** and **Copy link**—sending native post cards with contact search, multi-recipient selection, optional notes, and on-demand DM conversation loading.
+- **Manual Active Refresh & Native Forward via DM**:
+  - Click the `↻` toolbar button, re-click the active sidebar folder, or press `Shift + R` to fetch fresh posts directly from the server (`For You`, `Following`, `Saved`, `Liked`, and `DM`) with spinning progress and toast feedback.
+  - The reading pane paper-plane share menu combines **Forward via DM** and **Copy link**—sending native post cards with contact search, multi-recipient selection, optional notes, and on-demand DM conversation loading.
 
-- **Search, Navigation & Post Context**: Press `/` to focus search with keyword highlighting, filter unread items in one click, keep per-folder scroll positions, inspect reposted sources and parent thread chains in place, and jump back with **Back to previous post**.
+- **Native Direct Messages (Beta) & Rich Interactions**:
+  - Off by default and opt-in from Settings—native GraphQL powers inbox cold-start/pagination, thread container/older-message pagination, plain-text send/reply, unsend, mark-read sync, and emoji set/remove reactions.
+  - Floating hover action pill at the bottom-right of bubbles (zero extra vertical spacing), quick emoji picker, double-click `❤️` toggle, and right-click context menu (quick reactions, Reply, Copy, Unsend).
+  - Unified full display names across inbox, header, and bubbles (keeping `<handle@threads.mail>` subtitle); smooth centered loading overlay pins sparse threads to the bottom before fading in, loading older messages only on user scroll-up.
 
-- **Built-In Privacy Controls & Compact Popup**:
-  - **Blank Reading Pane on Start** and **Media Blur by Default** (hover to peek slightly, press `Space` or click to temporarily reveal, with Lightbox viewing and inline video playback).
-  - **Dynamic Tab Disguise**: Masks your browser tab title and icon as a low-key mail tab.
-  - **Compact Popup**: Quick language, appearance, theme, privacy toggles, and collapsible Identity and Keyboard Shortcuts cards.
-
-- **Direct Messages (Beta)**: Off by default and opt-in from Settings—adds a three-pane inbox with quick reply, clickable reply quotes, emoji reactions, GIFs/stickers, photo/video support, auto-loading older messages on scroll, and unread badges.
+- **Search, Privacy Controls & Runtime Update Prompt**:
+  - Press `/` to focus search with keyword highlighting, filter unread items in one click, keep per-folder scroll positions, inspect reposted sources and parent thread chains in place, and jump back with **Back to previous post**.
+  - **Blank Reading Pane on Start**, **Media Blur by Default** (hover peek, `Space` in-place toggle or click to temporarily reveal, Lightbox, and inline video playback), and **Dynamic Tab Disguise**.
+  - **Compact Popup & Update Banner**: Quick language, appearance, theme, privacy toggles, collapsible Identity and Keyboard Shortcuts cards, plus an extension update prompt and stale-context refresh banner.
 
 ---
 
@@ -58,7 +61,7 @@
 
 ### Manual / Developer Installation
 
-1. Download the latest `threads-outlook-v1.8.1.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
+1. Download the latest `threads-outlook-v1.8.3.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
 2. Unzip the archive into a **permanent folder that you will not move or delete** (e.g., `C:\Extensions\working-with-threads`).
 3. Open `chrome://extensions/` (Chrome) or `edge://extensions/` (Edge) and enable **Developer mode**.
 4. Click **Load unpacked**, select the unzipped root folder (the folder containing `manifest.json`), and refresh [threads.com](https://www.threads.com/) (`F5`).

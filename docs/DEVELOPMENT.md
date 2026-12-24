@@ -39,18 +39,19 @@ threads-outlook/
 │   ├── styles.css                  # Dual-theme (classic-mail / modern-inbox) × Light/Dark stylesheet
 │   ├── preload.js                  # document_start anti-flicker cover (incl. tco-dark) & title lock
 │   ├── net-tap.js                  # MAIN-world document_start passive Relay/Slide/direct_v2 tap
-│   ├── config.js                   # VERSION, isDevBuild/isBetaActive, DEFAULT_CONFIG (12 keys) & TCO.I18N
+│   ├── config.js                   # VERSION, ERR codes, UPDATE_PENDING_KEY, isDevBuild/isBetaActive, DEFAULT_CONFIG & TCO.I18N (349 keys)
 │   ├── schema.js                   # Pure record normalizers, nested replies, hasPostChanged & mergeDmHistory
 │   ├── core/
+│   │   ├── relay-client.js         # TCO.RelayClient shared GraphQL/REST transport, tokens & PV flags cache
 │   │   ├── icons.js                # TCO.Icons SVG library
 │   │   ├── dom.js                  # TCO.Dom (setHtml, patchKeyedChildren, preserveScroll, flashButtonState)
 │   │   ├── store.js                # TCO.Store normalized store (feedsByKey, pageInfo, anti-resurrection, rAF slices)
 │   │   └── view-registry.js        # TCO.ViewRegistry view modules & action dispatch
 │   ├── extractors/
-│   │   ├── relay-parser.js         # TCO.RelayParser (Relay, strict Saved/Liked, nested replies, Slide DM & post share)
+│   │   ├── relay-parser.js         # TCO.RelayParser (Relay, strict Saved/Liked, nested/inline replies, Slide DM & msg_reactions)
 │   │   ├── dom-utils.js            # TCO.ExtractUtils DOM isolation, URL helpers & cache pruning
-│   │   ├── feed-adapter.js         # TCO.FeedAdapter (Relay ingest, multi-page pagination, refreshFeed, GraphQL mutations)
-│   │   ├── dm-adapter.js           # TCO.DmAdapter (Beta DM fetch, dual-track pagination, Lexical reply, Unsend & sharePostToDm)
+│   │   ├── feed-adapter.js         # TCO.FeedAdapter (full GraphQL pagination, inline_expansion, follow/unfollow & REST text post/reply)
+│   │   ├── dm-adapter.js           # TCO.DmAdapter (native GraphQL inbox/thread/older, text send, unsend, mark-read, reactions & sharePostToDm)
 │   │   └── index.js                # TCO.Extractor unified facade
 │   ├── nav/registry.js             # TCO.Nav declarative rail/folder registry & filtering
 │   ├── views/
@@ -58,16 +59,16 @@ threads-outlook/
 │   │   ├── chrome-view.js          # Titlebar, Ribbon, Statusbar, Modal, Lightbox, Help & Toast
 │   │   ├── nav-view.js             # Rail, Modern Compose button & collapsible folder tree
 │   │   ├── feed-view.js            # 'feed' view module (dual themes, refresh, nested replies, share menu, forward modal)
-│   │   ├── dm-view.js              # 'dm' view module (Beta Store-backed DM inbox/chat)
-│   │   ├── sidebar-view.js         # 'sidebar' view module (Trending & Suggested)
+│   │   ├── dm-view.js              # 'dm' view module (hover action pill, dblclick heart, ctx menu, init loading overlay & scroll-up loadOlder)
+│   │   ├── sidebar-view.js         # 'sidebar' view module (Trending & Suggested; prefers native toggleFollowUser)
 │   │   ├── contacts-view.js        # 'contacts' & 'todo' view modules
 │   │   └── shell.js                # TCO.MailboxView orchestrator, theme attrs, Esc priority & routing
-│   ├── runtime.js                  # Slice rAF flush, dynamic tab disguise/favicon, /messages auto-suspend & video pause
-│   └── worker.js                   # MV3 background service worker & global Alt+Shift+O command
+│   ├── runtime.js                  # Slice rAF flush, dynamic tab disguise/favicon, update prompt banner & video pause
+│   └── worker.js                   # MV3 background service worker, Alt+Shift+O command & update check/apply
 ├── popup/
-│   ├── popup.html / popup.css / popup.js  # Compact Light/Dark popup (39 STRINGS keys)
+│   ├── popup.html / popup.css / popup.js  # Compact Light/Dark popup (44 STRINGS keys incl. update prompt)
 ├── tools/
-│   ├── verify.mjs                  # Static + 21-script vm smoke + i18n parity (326 keys) + 47 offline fixtures
+│   ├── verify.mjs                  # Static + 22-script vm smoke + i18n parity (349 keys) + 68 offline sync/async fixtures
 │   ├── pack.mjs                    # Pure-JS CRC32 + node:zlib ZIP packager
 │   └── sync-version.mjs            # Syncs package.json version into manifest.json & app/config.js (--dev supported)
 └── dist/                           # Generated release ZIPs (git-ignored)
@@ -77,8 +78,8 @@ threads-outlook/
 
 1. **`MAIN` world (`document_start`)**: `app/net-tap.js`
 2. **`ISOLATED` world (`document_start`)**: `app/styles.css`, `app/preload.js`
-3. **`ISOLATED` world (`document_end`, strict 21-file DAG)**:
-   `config.js` → `schema.js` → `extractors/relay-parser.js` → `core/{icons,dom,store,view-registry}.js` → `extractors/{dom-utils,feed-adapter,dm-adapter,index}.js` → `nav/registry.js` → `views/{video-mirror,chrome-view,nav-view,feed-view,dm-view,sidebar-view,contacts-view,shell}.js` → `runtime.js`
+3. **`ISOLATED` world (`document_end`, strict 22-file DAG)**:
+   `config.js` → `core/relay-client.js` → `schema.js` → `extractors/relay-parser.js` → `core/{icons,dom,store,view-registry}.js` → `extractors/{dom-utils,feed-adapter,dm-adapter,index}.js` → `nav/registry.js` → `views/{video-mirror,chrome-view,nav-view,feed-view,dm-view,sidebar-view,contacts-view,shell}.js` → `runtime.js`
 
 ---
 
@@ -91,8 +92,10 @@ threads-outlook/
   - Extracts `<script type="application/json" data-sjs>` blocks (with an 8s initial `MutationObserver` auto-disconnect) and wraps same-origin `/api/graphql`, `/graphql/query`, and `/api/v1/direct_v2` `fetch` / `XHR` responses.
   - Bridges zero-clone `rawText` payloads (supporting `for (;;);` prefixes and multi-line NDJSON) with ring buffering, `tco-net-tap-ready` handshake, and request metadata via `window.postMessage({ source: 'tco-net-tap' })`.
   - Parses For You, Following, Liked, Saved (strict Saved key classification), Search, Quoted/Reposted/Parent chains, nested `reply_threads` hierarchy, cursor pagination, and Slide DM payloads (incl. GIFs, XMA cards, `replied_to_message`, `reactions`, and `send_slide_threads_post_share`).
-- **Direct GraphQL Actions, Manual Refresh & Beta Gating**:
-  - Supports direct GraphQL `toggleLike`, `toggleRepost`, `toggleSave`, multi-page `fetchMoreFeed` (`saved`/`liked`), manual `refreshFeed` (prepend + `no-store` HTML fallback), and native `sharePostToDm` (`WmiSlideThreadsPostShareMutation` with required Relay PV flags and isolated `sharePostQuery` cache).
+- **Shared Transport (`TCO.RelayClient`) & Native GraphQL / REST Actions**:
+  - All GraphQL and REST calls share `TCO.RelayClient` (`postGraphql` / `postRest`), centralizing `lsd` / `fb_dtsg` / `csrftoken` / `jazoest` extraction, PV flag harvesting, streamed JSON chunk parsing, and unified `TCO.ERR.*` error codes.
+  - Supports native GraphQL feed pagination (`for_you`, `following`, `saved`, `liked`), `following` cold-start refresh, top reply pagination, sub-reply `inline_expansion`, `toggleLike`, `toggleRepost`, `toggleSave`, `toggleFollowUser`, and REST plain-text `publishTextPostViaRest` (`POST /api/v1/media/configure_text_only_post/`).
+  - DM pipelines use native GraphQL for inbox cold-start/pagination, thread container/older-message pagination, plain-text send/reply, unsend, mark-read sync, emoji set/remove reactions, and `sharePostToDm` (retaining DOM file-input bridging only for local media attachments).
   - **Beta Gating & Diagnostics (`TCO.isBetaActive()` / `TCO.isDevBuild()`)**: `enableBetaFeatures` (`false` by default) controls Direct Messages (Beta) and in-app Compose/Reply across both release and `-dev` builds; `TCO.isDevBuild()` gates `[TCO-*]` diagnostic logging only.
 
 ---
@@ -108,9 +111,9 @@ npm run check
 2. `node --check` syntax validation on all `.js` files under `app/` and `popup/`.
 3. Zero orphan `.js` files under `app/` (every file must be loaded by `manifest.json` or `worker.js`).
 4. Byte-for-byte parity of `DEFAULT_CONFIG` (12 keys) and `THREADS_PATTERNS` across `app/worker.js`, `app/config.js`, `popup/popup.js`, and `manifest.json`.
-5. `node:vm` sandbox execution of the full 21-script `ISOLATED` DAG and the `MAIN`-world `app/net-tap.js` tap.
-6. 100% key and type parity between `TCO.I18N.en` and `TCO.I18N['zh-Hant']` (326 keys).
-7. Offline Relay/permalink/Slide DM/share JSON fixture & UI regression tests (47 cases).
+5. `node:vm` sandbox execution of the full 22-script `ISOLATED` DAG and the `MAIN`-world `app/net-tap.js` tap.
+6. 100% key and type parity between `TCO.I18N.en` and `TCO.I18N['zh-Hant']` (349 keys).
+7. Offline Relay/permalink/Slide DM/share/REST JSON fixture & async integration tests (68 cases).
 
 ---
 
