@@ -2199,8 +2199,8 @@ html.tco-dark.tco-ready::before {
 .tco-dm-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding-top: 14px;
+  gap: 10px;
+  padding-top: 10px;
 }
 
 .tco-dm-divider {
@@ -2232,29 +2232,12 @@ html.tco-dark.tco-ready::before {
   justify-content: flex-start;
 }
 
-.tco-dm-msg-wrap {
-  position: relative;
-  display: inline-flex;
-  flex-direction: column;
-  max-width: 74%;
-  min-width: 0;
-  pointer-events: auto;
-}
-
-.tco-dm-msg-wrap:hover,
-.tco-dm-msg-wrap:focus-within {
-  z-index: 20;
-}
-
-.tco-dm-msg-wrap.is-armed {
-  z-index: 25;
-}
-
 .tco-dm-msg {
+  position: relative;
   flex: 0 1 auto;
-  min-width: 96px;
-  max-width: 100%;
-  padding: 10px 14px;
+  min-width: 112px;
+  max-width: 74%;
+  padding: 9px 13px;
   border-radius: 6px;
   border: 1px solid var(--tco-border);
   background: var(--tco-surface);
@@ -2273,6 +2256,9 @@ html.tco-dark.tco-ready::before {
 .tco-dm-msg-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 26px;
   margin-bottom: 4px;
 }
 
@@ -2280,35 +2266,29 @@ html.tco-dark.tco-ready::before {
   font-size: 12px;
   font-weight: 600;
   color: var(--tco-accent);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tco-dm-msg-actions {
-  position: absolute;
-  top: -12px;
-  right: 8px;
-  z-index: 15;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 4px;
-  border-radius: 999px;
-  border: 1px solid var(--tco-border);
-  background: var(--tco-panel-bg, var(--tco-surface-elevated));
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
   flex-shrink: 0;
   white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s ease, box-shadow 0.12s ease;
+  opacity: 0.45;
+  pointer-events: auto;
+  transition: opacity 0.14s ease;
 }
 
+.tco-dm-msg:hover .tco-dm-msg-actions,
+.tco-dm-msg:focus-within .tco-dm-msg-actions,
 .tco-dm-msg-row:hover .tco-dm-msg-actions,
 .tco-dm-msg-row:focus-within .tco-dm-msg-actions,
-.tco-dm-msg-wrap:hover .tco-dm-msg-actions,
-.tco-dm-msg-wrap:focus-within .tco-dm-msg-actions,
 .tco-dm-msg-actions.is-armed {
   opacity: 1;
-  pointer-events: auto;
 }
 
 .tco-dm-unsend-confirm-wrap {
@@ -2321,9 +2301,9 @@ html.tco-dark.tco-ready::before {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  min-height: 28px;
-  padding: 2px 4px !important;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 2px 5px !important;
   border-radius: 6px;
   color: var(--tco-ink-muted) !important;
   opacity: 1;
@@ -2331,8 +2311,8 @@ html.tco-dark.tco-ready::before {
 }
 
 .tco-dm-reply-btn svg {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
 }
 
 .tco-dm-reply-btn:hover {
@@ -2350,11 +2330,11 @@ html.tco-dark.tco-ready::before {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  min-height: 28px;
-  padding: 2px 4px !important;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 2px 5px !important;
   border-radius: 6px;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1;
   color: var(--tco-ink-muted) !important;
   transition: background 0.12s, color 0.12s;
@@ -2422,14 +2402,95 @@ html.tco-dark.tco-ready::before {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 26px;
+  min-height: 26px;
   font-size: 11.5px;
-  padding: 2px 8px !important;
+  padding: 2px 6px !important;
   border-radius: 6px;
   color: var(--tco-ink-muted) !important;
   opacity: 1;
   transition: background 0.12s, color 0.12s;
+}
+
+.tco-dm-ctx-menu {
+  position: fixed;
+  z-index: 2147483645;
+  min-width: 196px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--tco-border-strong);
+  background: var(--tco-surface-elevated);
+  color: var(--tco-ink);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tco-dm-ctx-emojis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 2px;
+}
+
+.tco-dm-ctx-emoji {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0 !important;
+  border-radius: 999px;
+  font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', 'Segoe UI Symbol', inherit;
+  font-size: 16px;
+  line-height: 1;
+  transition: background 0.12s, transform 0.1s;
+}
+
+.tco-dm-ctx-emoji:hover {
+  background: var(--tco-hover) !important;
+  transform: scale(1.14);
+}
+
+.tco-dm-ctx-emoji.is-active {
+  background: var(--tco-accent-soft) !important;
+  box-shadow: inset 0 0 0 1px var(--tco-accent-border);
+}
+
+.tco-dm-ctx-sep {
+  height: 1px;
+  background: var(--tco-border);
+  margin: 2px 0;
+}
+
+.tco-dm-ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px !important;
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--tco-ink) !important;
+  text-align: left;
+  transition: background 0.12s, color 0.12s;
+}
+
+.tco-dm-ctx-item:hover {
+  background: var(--tco-hover) !important;
+}
+
+.tco-dm-ctx-item.is-danger {
+  color: var(--tco-danger) !important;
+}
+
+.tco-dm-ctx-item svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
 }
 
 .tco-unsend-btn:hover {
@@ -3296,19 +3357,15 @@ input.tco-dm-file-input {
   border-color: var(--tco-accent-border);
 }
 
-#tco-app-root[data-color-scheme="dark"] .tco-dm-msg-actions {
-  background: var(--tco-panel-bg, var(--tco-surface-elevated));
-  border-color: var(--tco-border-strong);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
-}
-
-#tco-app-root[data-color-scheme="dark"] .tco-dm-react-picker {
+#tco-app-root[data-color-scheme="dark"] .tco-dm-react-picker,
+#tco-app-root[data-color-scheme="dark"] .tco-dm-ctx-menu {
   background: var(--tco-surface-elevated);
   border-color: var(--tco-border-strong);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
-#tco-app-root[data-color-scheme="dark"] .tco-dm-react-opt.is-active {
+#tco-app-root[data-color-scheme="dark"] .tco-dm-react-opt.is-active,
+#tco-app-root[data-color-scheme="dark"] .tco-dm-ctx-emoji.is-active {
   background: var(--tco-selected) !important;
   box-shadow: inset 0 0 0 1px var(--tco-accent-border);
 }

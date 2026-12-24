@@ -7494,28 +7494,31 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     const htmlArmed56 = dmItems56.get('msg:mid.$armed') || '';
     const extractHead56 = (html) => (html.match(/<div class="tco-dm-msg-head">([\s\S]*?)<\/div>/)?.[1] || '').trim();
     const selfHead56 = extractHead56(htmlSelf56);
+    const otherHead56 = extractHead56(htmlOther56);
     const optHead56 = extractHead56(htmlOpt56);
     assert(
       htmlSelf56.includes('tco-dm-msg-row self') &&
-      htmlSelf56.indexOf('tco-dm-msg-actions') >= 0 &&
-      htmlSelf56.indexOf('tco-dm-msg-actions') < htmlSelf56.indexOf('class="tco-dm-msg ') &&
-      !selfHead56.includes('tco-dm-msg-actions') &&
-      !selfHead56.includes('dm-reply-arm') &&
-      !selfHead56.includes('dm-unsend-arm'),
-      `56a self message actions must sit left of bubble outside .tco-dm-msg-head, got ${htmlSelf56}`
+      selfHead56.includes('tco-dm-msg-actions') &&
+      selfHead56.includes('dm-react-toggle') &&
+      selfHead56.includes('dm-reply-arm') &&
+      selfHead56.includes('dm-unsend-arm'),
+      `56a self message actions must sit inline inside .tco-dm-msg-head, got ${htmlSelf56}`
     );
     assert(
       htmlOther56.includes('tco-dm-msg-row other') &&
-      htmlOther56.indexOf('tco-dm-msg-actions') > htmlOther56.indexOf('class="tco-dm-msg '),
-      `56b other message actions must sit right of bubble, got ${htmlOther56}`
+      otherHead56.includes('tco-dm-msg-actions') &&
+      otherHead56.includes('dm-react-toggle') &&
+      otherHead56.includes('dm-reply-arm') &&
+      !otherHead56.includes('dm-unsend-arm'),
+      `56b other message actions must sit inline inside .tco-dm-msg-head without unsend, got ${htmlOther56}`
     );
     assert(
       htmlOpt56.includes('tco-dm-msg-row self') &&
-      optHead56 === selfHead56 &&
+      !optHead56.includes('tco-dm-msg-actions') &&
       !htmlOpt56.includes('tco-dm-msg-actions') &&
       !htmlOpt56.includes('dm-reply-arm') &&
       !htmlOpt56.includes('dm-unsend-arm'),
-      `56c opt-* bubble header must match confirmed self message without actions, got ${htmlOpt56}`
+      `56c opt-* bubble header must not show actions, got ${htmlOpt56}`
     );
     assert(
       htmlArmed56.includes('tco-dm-msg-actions is-armed') &&
@@ -7524,13 +7527,15 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     );
     const css56 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
     const rowBlock56 = css56.match(/\.tco-dm-msg-row\s*\{[^}]*\}/)?.[0] || '';
+    const headBlock56 = css56.match(/\.tco-dm-msg-head\s*\{[^}]*\}/)?.[0] || '';
     assert(
       Boolean(rowBlock56) &&
       !rowBlock56.includes('position: relative') &&
+      headBlock56.includes('justify-content: space-between') &&
       css56.includes('.tco-dm-msg-row:hover .tco-dm-msg-actions') &&
       css56.includes('.tco-dm-msg-row:focus-within .tco-dm-msg-actions') &&
       css56.includes('.tco-dm-msg-actions.is-armed'),
-      '56e CSS .tco-dm-msg-row rules missing or contain forbidden position: relative'
+      '56e CSS .tco-dm-msg-head / .tco-dm-msg-row rules missing'
     );
   } finally {
     tco.Dom.patchKeyedChildren = origPatchDm56;
@@ -9376,6 +9381,180 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
       tco.DmAdapter.setDmMessageReactionViaGraphql = origSetRx62;
       tco.DmAdapter.removeDmMessageReactionViaGraphql = origRmRx62;
       tco.Dom.patchKeyedChildren = origPatch62;
+    }
+  }
+
+  // 63. DM inline header actions, double-click heart reaction toggle, and right-click context menu (synthetic fixtures only)
+  {
+    casesRun++;
+    const origSetRx63 = tco.DmAdapter.setDmMessageReactionViaGraphql;
+    const origRmRx63 = tco.DmAdapter.removeDmMessageReactionViaGraphql;
+    const origPatch63 = tco.Dom.patchKeyedChildren;
+    const origWin63 = sandbox.window;
+    const origDocCreate63 = sandbox.document.createElement;
+    const origNav63 = sandbox.navigator;
+    const rxCalls63 = [];
+    const toasts63 = [];
+    const copied63 = [];
+    const blocks63 = [];
+    tco.Dom.patchKeyedChildren = (_el, items) => { blocks63.length = 0; blocks63.push(...(items || [])); };
+    try {
+      const store63 = new tco.Store({ ...tco.DEFAULT_CONFIG, enableBetaFeatures: true, uiLang: 'en', displayName: 'Syn Me' });
+      const msgSelf63 = tco.Schema.createDmMessageRecord({ id: 'SYN_M_SELF_63', isSelf: true, text: 'Syn self text', timestamp: 1732600001000, reactions: [] });
+      const msgOther63 = tco.Schema.createDmMessageRecord({ id: 'SYN_M_OTHER_63', isSelf: false, text: 'Syn other text', timestamp: 1732600002000, reactions: [] });
+      store63.upsertDmData({
+        threads: [tco.Schema.createDmThreadRecord({ id: 'SYN_T_63', name: 'Syn Peer', lastActivityAt: 1732600002000 })],
+        messagesByThreadId: { SYN_T_63: [msgSelf63, msgOther63] },
+        activeThreadId: 'SYN_T_63'
+      });
+      const appendedNodes63 = [];
+      const dummyList63 = { innerHTML: '', children: [], appendChild() {}, insertBefore() {}, querySelectorAll() { return []; }, addEventListener() {} };
+      const pane63 = {
+        innerHTML: '',
+        classList: { add() {}, remove() {}, contains() { return false; } },
+        querySelector(sel) { return sel === '.tco-dm-list' ? dummyList63 : null; },
+        querySelectorAll() { return []; }
+      };
+      const hostRoot63 = {
+        querySelector: (sel) => (sel === '#tco-reading' ? pane63 : null),
+        querySelectorAll: () => [],
+        appendChild(n) { appendedNodes63.push(n); return n; }
+      };
+      const ctx63 = {
+        store: store63,
+        root: hostRoot63,
+        toast: (m) => toasts63.push(m),
+        render: (parts) => { if (Array.isArray(parts) && parts.includes('reading')) tco.DmView.module.renderReading(ctx63, pane63); },
+        videoMirror: { stop() {}, isActive() { return false; } }
+      };
+
+      // 63a: Inline actions inside .tco-dm-msg-head
+      tco.DmView.resetReadingCache();
+      tco.DmView.module.renderReading(ctx63, pane63);
+      const selfHtml63 = blocks63.find((b) => b.key === 'msg:SYN_M_SELF_63')?.html || '';
+      const otherHtml63 = blocks63.find((b) => b.key === 'msg:SYN_M_OTHER_63')?.html || '';
+      const selfHead63 = selfHtml63.match(/<div class="tco-dm-msg-head">([\s\S]*?)<\/div>/)?.[1] || '';
+      const otherHead63 = otherHtml63.match(/<div class="tco-dm-msg-head">([\s\S]*?)<\/div>/)?.[1] || '';
+      const css63 = fs.readFileSync(path.join(EXTENSION_DIR, 'app/styles.css'), 'utf8');
+      assert(
+        selfHead63.includes('tco-dm-msg-actions') &&
+        otherHead63.includes('tco-dm-msg-actions') &&
+        css63.includes('min-width: 26px;') &&
+        css63.includes('.tco-dm-ctx-menu'),
+        '63a inline actions must sit inside .tco-dm-msg-head with hitbox & ctx menu CSS'
+      );
+
+      // 63b: Double-click toggles ❤️ reaction and ignores interactive elements
+      tco.DmAdapter.setDmMessageReactionViaGraphql = (mid, emoji) => {
+        rxCalls63.push({ op: 'set', mid, emoji });
+        return mkSyncThenable({ ok: true, messageId: mid, reaction: emoji, reactions: [{ emoji, count: 1, senderNames: ['Syn Me'], viewerReacted: true }] });
+      };
+      tco.DmAdapter.removeDmMessageReactionViaGraphql = (mid) => {
+        rxCalls63.push({ op: 'remove', mid });
+        return mkSyncThenable({ ok: true, messageId: mid, reactions: [] });
+      };
+      const mkBubbleEl63 = (mid) => ({
+        dataset: { mid },
+        classList: { contains: () => false }
+      });
+      const ignoredRes63 = tco.DmView._handleDmMsgDblclick(ctx63, {
+        target: { closest: (sel) => (sel.includes('button') ? {} : mkBubbleEl63('SYN_M_OTHER_63')) }
+      });
+      assert(ignoredRes63 === null && rxCalls63.length === 0, '63b dblclick on interactive/media child must be ignored');
+
+      tco.DmView._handleDmMsgDblclick(ctx63, {
+        target: { closest: (sel) => (sel.includes('tco-dm-msg[data-mid]') ? mkBubbleEl63('SYN_M_OTHER_63') : null) }
+      });
+      assert(
+        rxCalls63.length === 1 && rxCalls63[0].op === 'set' && rxCalls63[0].emoji === '❤️' &&
+        store63.entities.dmMessages.SYN_M_OTHER_63.reactions.some((r) => r.emoji === '❤️' && r.viewerReacted),
+        `63b first dblclick must set heart, got ${JSON.stringify(rxCalls63)}`
+      );
+      tco.DmView._handleDmMsgDblclick(ctx63, {
+        target: { closest: (sel) => (sel.includes('tco-dm-msg[data-mid]') ? mkBubbleEl63('SYN_M_OTHER_63') : null) }
+      });
+      assert(
+        rxCalls63.length === 2 && rxCalls63[1].op === 'remove' &&
+        store63.entities.dmMessages.SYN_M_OTHER_63.reactions.length === 0,
+        `63b second dblclick must remove heart, got ${JSON.stringify(rxCalls63)}`
+      );
+
+      // 63c: Context menu (self vs other, text selection passthrough, viewport clamp, single popover, Esc, copy)
+      const selfCtxHtml63 = tco.DmView._buildDmContextMenuHtml(ctx63, msgSelf63);
+      const otherCtxHtml63 = tco.DmView._buildDmContextMenuHtml(ctx63, msgOther63);
+      assert(
+        ['❤️', '😂', '😮', '😢', '🙏', '👍'].every((em) => selfCtxHtml63.includes(`data-emoji="${em}"`)) &&
+        selfCtxHtml63.includes('dm-ctx-reply') &&
+        selfCtxHtml63.includes('dm-ctx-copy') &&
+        selfCtxHtml63.includes('dm-ctx-unsend') &&
+        otherCtxHtml63.includes('dm-ctx-reply') &&
+        otherCtxHtml63.includes('dm-ctx-copy') &&
+        !otherCtxHtml63.includes('dm-ctx-unsend'),
+        '63c context menu items mismatch between self and other messages'
+      );
+
+      // Text selection passthrough
+      sandbox.window = { ...origWin63, innerWidth: 800, innerHeight: 600, getSelection: () => ({ toString: () => 'selected text', removeAllRanges() {} }) };
+      let prevented63 = false;
+      const skippedSel63 = tco.DmView._handleDmMsgContextMenu(ctx63, {
+        clientX: 790,
+        clientY: 590,
+        preventDefault() { prevented63 = true; },
+        stopPropagation() {},
+        target: { closest: (sel) => (sel.includes('tco-dm-msg[data-mid]') ? mkBubbleEl63('SYN_M_SELF_63') : null) }
+      });
+      assert(skippedSel63 === null && !prevented63, '63c contextmenu with active text selection must pass through');
+
+      // Open context menu near bottom-right corner -> clamped & closes emoji picker
+      sandbox.window = { ...origWin63, innerWidth: 800, innerHeight: 600, getSelection: () => ({ toString: () => '', removeAllRanges() {} }) };
+      sandbox.document.createElement = () => ({
+        className: '',
+        innerHTML: '',
+        dataset: {},
+        style: {},
+        setAttribute() {},
+        remove() {},
+        getBoundingClientRect: () => ({ width: 220, height: 180 })
+      });
+      tco.DmView.module.actions['dm-react-toggle'](ctx63, { dataset: { mid: 'SYN_M_SELF_63' } });
+      assert(tco.DmView._getReactionPickerMid() === 'SYN_M_SELF_63', '63c picker should open before contextmenu');
+      const openedMenu63 = tco.DmView._handleDmMsgContextMenu(ctx63, {
+        clientX: 790,
+        clientY: 590,
+        preventDefault() { prevented63 = true; },
+        stopPropagation() {},
+        target: { closest: (sel) => (sel.includes('tco-dm-msg[data-mid]') ? mkBubbleEl63('SYN_M_SELF_63') : null) }
+      });
+      assert(
+        prevented63 &&
+        openedMenu63 &&
+        tco.DmView._getReactionPickerMid() === '' &&
+        tco.DmView._getContextMenuState().open === true &&
+        parseInt(openedMenu63.style.left, 10) <= 800 - 220 - 8 &&
+        parseInt(openedMenu63.style.top, 10) <= 600 - 180 - 8,
+        `63c contextmenu clamp/single-popover failed: left=${openedMenu63?.style?.left} top=${openedMenu63?.style?.top}`
+      );
+
+      // Escape closes context menu
+      const escHandled63 = tco.DmView.module.onKeydown({ key: 'Escape', preventDefault() {} }, ctx63);
+      assert(escHandled63 === true && tco.DmView._getContextMenuState().open === false, '63c Escape must close context menu');
+
+      // Copy text action writes to clipboard & toasts
+      sandbox.navigator = { clipboard: { writeText: (t) => { copied63.push(t); return mkSyncThenable(undefined); } } };
+      tco.DmView.module.actions['dm-ctx-copy'](ctx63, { dataset: { mid: 'SYN_M_SELF_63' } });
+      assert(
+        copied63[0] === 'Syn self text' && toasts63.includes(store63.t().dm.copied),
+        `63c dm-ctx-copy failed: copied=${JSON.stringify(copied63)} toasts=${JSON.stringify(toasts63)}`
+      );
+    } finally {
+      tco.DmAdapter.setDmMessageReactionViaGraphql = origSetRx63;
+      tco.DmAdapter.removeDmMessageReactionViaGraphql = origRmRx63;
+      tco.Dom.patchKeyedChildren = origPatch63;
+      sandbox.window = origWin63;
+      sandbox.document.createElement = origDocCreate63;
+      sandbox.navigator = origNav63;
+      tco.DmView._closeDmContextMenu();
+      tco.DmView.resetReadingCache();
     }
   }
 

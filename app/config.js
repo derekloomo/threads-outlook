@@ -5,8 +5,8 @@
 
   TCO.CACHE_KEY = 'tco-preload-cache';
   TCO.UPDATE_PENDING_KEY = 'tco_pending_update_version';
-  TCO.VERSION = '1.8.3.6';
-  TCO.VERSION_DISPLAY = '1.8.3-dev.6 (1224-0939)';
+  TCO.VERSION = '1.8.3.7';
+  TCO.VERSION_DISPLAY = '1.8.3-dev.7 (1224-1003)';
 
   TCO.compareVersions = (a, b) => {
     const parse = (raw) => {
@@ -677,7 +677,10 @@
       dm: {
         reactBtn: 'Add reaction',
         reactRemove: 'Remove reaction',
-        reactFail: 'Could not update reaction — try again'
+        reactFail: 'Could not update reaction — try again',
+        copyText: 'Copy text',
+        copied: 'Message copied',
+        copyFail: 'Could not copy message'
       }
     },
     'zh-Hant': {
@@ -1045,7 +1048,10 @@
       dm: {
         reactBtn: '加上表情反應',
         reactRemove: '取消表情反應',
-        reactFail: '無法更新表情反應，請稍後再試'
+        reactFail: '無法更新表情反應，請稍後再試',
+        copyText: '複製文字',
+        copied: '已複製訊息文字',
+        copyFail: '無法複製訊息文字'
       }
     }
   };
