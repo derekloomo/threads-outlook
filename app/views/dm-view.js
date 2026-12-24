@@ -1953,6 +1953,8 @@
         }
         dmSuppressScrollPull = true;
         scroller?.classList?.toggle?.('is-initializing', dmInitHideTid === tid);
+        const initLoadingText = existing.querySelector('.tco-dm-init-loading-text');
+        if (initLoadingText) initLoadingText.textContent = rd.dmLoading || 'Loading messages…';
         TCO.Dom.setHtml(existing.querySelector('.tco-dm-banner'), bannerHtml);
         const olderSlot = existing.querySelector('.tco-dm-older-slot');
         if (olderSlot) TCO.Dom.setHtml(olderSlot, olderBarHtml);
@@ -2028,6 +2030,7 @@
           </div>
           <div class="tco-dm-banner">${bannerHtml}</div>
           <div class="tco-reading-scroll tco-dm-scroll${dmInitHideTid === tid ? ' is-initializing' : ''}">
+            <div class="tco-dm-init-loading" aria-live="polite"><span class="tco-dm-spinner" aria-hidden="true"></span><span class="tco-dm-init-loading-text">${esc(rd.dmLoading || 'Loading messages…')}</span></div>
             <div class="tco-dm-top-sentinel" aria-hidden="true"></div>
             <div class="tco-dm-older-slot">${olderBarHtml}</div>
             <div class="tco-dm-list"></div>
