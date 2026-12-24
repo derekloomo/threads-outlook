@@ -14,13 +14,14 @@
   let dmMediaToggleLock = false;
   let dmTopObserver = null;
   let dmAutoLoadReadyTid = '';
+  let dmUserScrolledTid = '';
+  let dmScrollerCleanup = null;
   let dmLastAutoPullAt = 0;
   let dmSendInFlight = false;
   const dmZeroAddStreakByTid = new Map();
   const dmReplyTargetByThread = new Map();
   const dmPendingFilesByThread = new Map();
   const optBlobUrlsByThread = new Map();
-  const dmInitialBackfillDone = new Set();
   const MAX_DM_IMAGES = 10;
   const DM_QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '🙏', '👍'];
   let dmReactionPickerMid = '';
@@ -589,6 +590,10 @@
       try { dmTopObserver.disconnect(); } catch (_) {}
       dmTopObserver = null;
     }
+    if (typeof dmScrollerCleanup === 'function') {
+      try { dmScrollerCleanup(); } catch (_) {}
+      dmScrollerCleanup = null;
+    }
   }
 
   function buildOlderBarHtml(rd, pageInfo, isLoading) {
@@ -608,8 +613,11 @@
     if (!scroller || !tid) return;
     const store = ctx.store;
     const sentinel = scroller.querySelector('.tco-dm-top-sentinel');
+    let lastScrollTop = scroller.scrollTop || 0;
+    let lastTouchY = null;
 
     const tryAutoPull = () => {
+      if (dmUserScrolledTid !== tid) return;
       if (dmAutoLoadReadyTid !== tid || dmSuppressScrollPull || Date.now() < dmPinToBottomUntil) return;
       if (TCO.Nav?.getActiveViewId?.(store) !== 'dm' || store.dmActiveThreadId !== tid) return;
       if (scroller.scrollHeight <= scroller.clientHeight + 40) return;
@@ -623,7 +631,50 @@
       pullOlderDm(ctx, { trigger: 'auto' });
     };
 
-    if (typeof IntersectionObserver === 'function' && sentinel) {
+    const onWheel = (e) => {
+      if (!dmSuppressScrollPull && Number(e?.deltaY || 0) < 0) {
+        dmUserScrolledTid = tid;
+        if (scroller.scrollTop <= 140) tryAutoPull();
+      }
+    };
+    const onTouchStart = (e) => {
+      lastTouchY = e?.touches?.[0]?.clientY ?? null;
+    };
+    const onTouchMove = (e) => {
+      const y = e?.touches?.[0]?.clientY;
+      if (!dmSuppressScrollPull && lastTouchY !== null && typeof y === 'number' && y > lastTouchY) {
+        dmUserScrolledTid = tid;
+      }
+      if (typeof y === 'number') lastTouchY = y;
+    };
+    let lastFallbackAt = 0;
+    const hasIO = typeof IntersectionObserver === 'function' && Boolean(sentinel);
+    const onScroll = () => {
+      const curTop = scroller.scrollTop || 0;
+      if (!dmSuppressScrollPull && curTop < lastScrollTop) {
+        dmUserScrolledTid = tid;
+      }
+      lastScrollTop = curTop;
+      if (!hasIO) {
+        const now = Date.now();
+        if (now - lastFallbackAt < 180) return;
+        lastFallbackAt = now;
+        tryAutoPull();
+      }
+    };
+
+    scroller.addEventListener('wheel', onWheel, { passive: true });
+    scroller.addEventListener('touchstart', onTouchStart, { passive: true });
+    scroller.addEventListener('touchmove', onTouchMove, { passive: true });
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    dmScrollerCleanup = () => {
+      scroller.removeEventListener('wheel', onWheel);
+      scroller.removeEventListener('touchstart', onTouchStart);
+      scroller.removeEventListener('touchmove', onTouchMove);
+      scroller.removeEventListener('scroll', onScroll);
+    };
+
+    if (hasIO) {
       dmTopObserver = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
@@ -636,14 +687,6 @@
         { root: scroller, rootMargin: '120px 0px 0px 0px', threshold: 0 }
       );
       dmTopObserver.observe(sentinel);
-    } else {
-      let lastFallbackAt = 0;
-      scroller.addEventListener('scroll', () => {
-        const now = Date.now();
-        if (now - lastFallbackAt < 180) return;
-        lastFallbackAt = now;
-        tryAutoPull();
-      });
     }
   }
 
@@ -868,6 +911,7 @@
           store.dmLoadingOlder = false;
         }
         renderParts(ctx, ['reading', 'status']);
+        store.dmOlderWindowUntil = 0;
       });
   }
 
@@ -1103,6 +1147,10 @@
     store.folder = 'dm';
     store.readingOverlay = null;
     store.dmActiveThreadId = tid;
+    dmUserScrolledTid = '';
+    dmAutoLoadReadyTid = '';
+    store.dmOlderWindowUntil = 0;
+    dmPinToBottomUntil = Date.now() + 800;
     closeDmContextMenu();
     dmReactionPickerMid = '';
     cleanupDocPopoverListener();
@@ -1140,22 +1188,40 @@
         .then((res) => {
           if (res?.reason === 'session_expired') {
             ctx.toast?.(store.t().toasts.sessionExpired);
-            return;
-          }
-          if (store.dmActiveThreadId === tid && !dmInitialBackfillDone.has(tid)) {
-            const curMsgs = getStoreMessages(store, tid);
-            const curPi = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
-            if (curMsgs.length > 0 && curMsgs.length <= 3 && curPi?.hasMore === true && curPi?.endCursor) {
-              dmInitialBackfillDone.add(tid);
-              store.dmBusy = false;
-              pullOlderDm(ctx, { trigger: 'auto' });
-            }
           }
         })
         .catch(() => {})
         .finally(() => {
           store.dmBusy = false;
+          const stillActive = store.dmActiveThreadId === tid;
+          if (stillActive) {
+            store.dmOlderWindowUntil = 0;
+            dmPinToBottomUntil = Date.now() + 800;
+          }
           renderParts(ctx, ['list', 'reading', 'status']);
+          if (stillActive) {
+            const viewEl = ctx.root?.querySelector?.('.tco-dm-view');
+            const scroller = (viewEl && viewEl.dataset?.tid === tid)
+              ? viewEl.querySelector?.('.tco-dm-scroll')
+              : ctx.root?.querySelector?.('.tco-dm-scroll');
+            if (scroller) {
+              dmSuppressScrollPull = true;
+              try {
+                scroller.scrollTop = scroller.scrollHeight;
+              } finally {
+                if (typeof requestAnimationFrame === 'function') {
+                  requestAnimationFrame(() => {
+                    if (store.dmActiveThreadId === tid && scroller && document.contains?.(scroller)) {
+                      scroller.scrollTop = scroller.scrollHeight;
+                    }
+                    dmSuppressScrollPull = false;
+                  });
+                } else {
+                  dmSuppressScrollPull = false;
+                }
+              }
+            }
+          }
         });
     }
   }
@@ -1790,6 +1856,7 @@
 
       disconnectTopObserver();
       dmAutoLoadReadyTid = '';
+      dmUserScrolledTid = '';
       ctx.videoMirror?.stop?.();
       const draft = store.dmDraftByThread.get(tid) || '';
       pane.innerHTML = `
@@ -1981,6 +2048,7 @@
       clearDmSliceFlush();
       disconnectTopObserver();
       dmAutoLoadReadyTid = '';
+      dmUserScrolledTid = '';
       dmAutoFetchAttempted = false;
       dmPinToBottomUntil = 0;
       dmSuppressScrollPull = false;
@@ -2167,6 +2235,7 @@
         const closingTid = store.dmActiveThreadId || store.dmChat?.threadId || '';
         disconnectTopObserver();
         dmAutoLoadReadyTid = '';
+        dmUserScrolledTid = '';
         clearReplyTarget(closingTid);
         clearPendingFiles(closingTid);
         revokeOptBlobUrls(closingTid);
