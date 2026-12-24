@@ -5,8 +5,8 @@
 
   TCO.CACHE_KEY = 'tco-preload-cache';
   TCO.UPDATE_PENDING_KEY = 'tco_pending_update_version';
-  TCO.VERSION = '1.8.3.5';
-  TCO.VERSION_DISPLAY = '1.8.3-dev.5 (1224-0856)';
+  TCO.VERSION = '1.8.3.6';
+  TCO.VERSION_DISPLAY = '1.8.3-dev.6 (1224-0939)';
 
   TCO.compareVersions = (a, b) => {
     const parse = (raw) => {
@@ -673,6 +673,11 @@
         applyFailed: 'Could not reload extension. Please restart your browser or update manually.',
         popupTitle: 'Update available',
         popupApplied: 'Update applied — please refresh open tabs.'
+      },
+      dm: {
+        reactBtn: 'Add reaction',
+        reactRemove: 'Remove reaction',
+        reactFail: 'Could not update reaction — try again'
       }
     },
     'zh-Hant': {
@@ -1036,6 +1041,11 @@
         applyFailed: '無法自動套用更新，請稍後重開瀏覽器或手動更新。',
         popupTitle: '有新版本可套用',
         popupApplied: '已套用更新，請重新整理已開啟的分頁。'
+      },
+      dm: {
+        reactBtn: '加上表情反應',
+        reactRemove: '取消表情反應',
+        reactFail: '無法更新表情反應，請稍後再試'
       }
     }
   };

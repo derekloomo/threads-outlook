@@ -29,6 +29,7 @@
     triggerPostAction: Feed.triggerPostAction,
     toggleLike: Feed.toggleLike,
     toggleSave: Feed.toggleSave,
+    toggleFollowUser: Feed.toggleFollowUser,
     fetchPostDetailReplies: Feed.fetchPostDetailReplies,
     fetchSortedPostReplies: Feed.fetchSortedPostReplies,
     fetchMorePostReplies: Feed.fetchMorePostReplies,
@@ -59,6 +60,7 @@
     sharePostToDm: Dm.sharePostToDm,
     unsendDm: Dm.unsendDm,
     markDmThreadReadViaGraphql: Dm.markDmThreadReadViaGraphql,
-    setDmMessageReactionViaGraphql: Dm.setDmMessageReactionViaGraphql
+    setDmMessageReactionViaGraphql: Dm.setDmMessageReactionViaGraphql,
+    removeDmMessageReactionViaGraphql: Dm.removeDmMessageReactionViaGraphql
   };
 })();

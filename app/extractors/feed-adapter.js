@@ -111,6 +111,16 @@
     idKey: 'mediaID',
     variables: {}
   };
+  const DEFAULT_FOLLOW_QUERY = {
+    friendlyName: 'useTHFollowMutationFollowMutation',
+    docId: '29191664367151041',
+    containerModule: 'ig_text_feed_profile'
+  };
+  const DEFAULT_UNFOLLOW_QUERY = {
+    friendlyName: 'useTHFollowMutationUnfollowMutation',
+    docId: '29317651704572539',
+    containerModule: 'ig_text_feed_profile'
+  };
   const SHARED_BARCELONA_PV_FLAGS = {
     __relay_internal__pv__BarcelonaHasDearAlgoConsumptionrelayprovider: true,
     __relay_internal__pv__BarcelonaHasMetaAiContentAttachmentsrelayprovider: false,
@@ -317,7 +327,9 @@
     repostQuery: null,
     unrepostQuery: null,
     saveQuery: null,
-    unsaveQuery: null
+    unsaveQuery: null,
+    followQuery: null,
+    unfollowQuery: null
   };
 
   function getBaseOrigin() {
@@ -566,6 +578,18 @@
           docId: String(meta.docId),
           variables: meta.variables && typeof meta.variables === 'object' ? meta.variables : {},
           idKey: findLikeIdKey(meta.variables)
+        };
+      } else if (/UnfollowMutation/i.test(meta.friendlyName)) {
+        relaySessionCache.unfollowQuery = {
+          friendlyName: String(meta.friendlyName),
+          docId: String(meta.docId),
+          containerModule: String(meta.variables?.container_module || 'ig_text_feed_profile')
+        };
+      } else if (/FollowMutation/i.test(meta.friendlyName)) {
+        relaySessionCache.followQuery = {
+          friendlyName: String(meta.friendlyName),
+          docId: String(meta.docId),
+          containerModule: String(meta.variables?.container_module || 'ig_text_feed_profile')
         };
       }
     }
@@ -3755,6 +3779,67 @@
     return true;
   }
 
+  function toggleFollowUser(targetUserId, shouldFollow, opts = {}) {
+    const uid = String(targetUserId ?? '').trim();
+    if (!/^\d+$/.test(uid)) {
+      return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    }
+    ensureRelayTokens();
+    if (!(relaySessionCache.lsd || relaySessionCache.fbDtsg) || typeof fetch !== 'function') {
+      return Promise.resolve({ ok: false, reason: ERR.NO_TOKENS });
+    }
+    const followFlag = Boolean(shouldFollow);
+    const fallback = followFlag ? DEFAULT_FOLLOW_QUERY : DEFAULT_UNFOLLOW_QUERY;
+    const q = (followFlag ? relaySessionCache.followQuery : relaySessionCache.unfollowQuery) || fallback;
+    const variables = {
+      target_user_id: uid,
+      media_id_attribution: opts?.mediaIdAttribution || null,
+      container_module: String(opts?.containerModule || q.containerModule || 'ig_text_feed_profile'),
+      ranking_info_token: opts?.rankingInfoToken || null,
+      barcelona_source_quote_post_id: null,
+      barcelona_source_reply_id: null
+    };
+    if (followFlag) {
+      variables.canonical_supp_nav_chain_with_topic_tag_media_id = null;
+    }
+    return RC().postGraphql({
+      friendlyName: q.friendlyName || fallback.friendlyName,
+      docId: q.docId || fallback.docId,
+      variables
+    })
+      .then((res) => {
+        if (res?.reason === ERR.SESSION_EXPIRED) {
+          return { ok: false, reason: ERR.SESSION_EXPIRED };
+        }
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.NETWORK_ERROR };
+        }
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        if (!chunks.length || chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0)) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+        let userObj = null;
+        for (const chunk of chunks) {
+          const candidate = chunk?.data?.data?.user || chunk?.data?.user;
+          if (candidate && candidate.friendship_status && typeof candidate.friendship_status === 'object') {
+            userObj = candidate;
+            break;
+          }
+        }
+        if (!userObj) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+        const fc = Number(userObj.follower_count);
+        return {
+          ok: true,
+          following: Boolean(userObj.friendship_status.following),
+          followerCount: Number.isFinite(fc) ? fc : undefined,
+          via: 'graphql'
+        };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
+  }
+
   function followSidebarEntry(id) {
     const ref = sidebarNodeIndex.get(id);
     if (!ref?.followEl || !document.contains(ref.followEl)) return false;
@@ -3793,6 +3878,7 @@
     toggleLike,
     toggleRepost,
     toggleSave,
+    toggleFollowUser,
     ensureRelayTokens,
     getMediaPkByCode: (code) => apiMediaPkByCode.get(String(code || '')) || '',
     getRelayPvFlags: () => RC()?.getPvFlags?.() || {},

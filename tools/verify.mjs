@@ -9053,7 +9053,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
       rxV61.message_id === 'SYN_MID_61' &&
       rxV61.reaction === '😄' &&
       Boolean(rxV61.offline_threading_id) &&
-      rxV61.logging_data?.nav_chain === 'BarcelonaMessagesColumn:ig_text_feed_slide_chat:1:via_cold_start' &&
+      rxV61.logging_data?.nav_chain === 'BarcelonaMessagesColumn:ig_text_feed_slide_chat:2:entrypoint_inbox' &&
       pvKeysOf61(rxV61).length === 0 &&
       rxRes61?.ok === true &&
       rxRes61?.reactions?.[0]?.emoji === '😄',
@@ -9091,6 +9091,291 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
         pi61?.endCursor === 'SYN_DM_OLD_1' && pi61?.hasMore === true,
         `61f ${fn} must keep endCursor & hasMore:true when has_next_page:true & has_previous_page:false, got ${JSON.stringify(pi61)}`
       );
+    }
+  }
+
+  // 62. Follow/unfollow GraphQL, DM remove reaction GraphQL, and DM emoji reaction UI (synthetic fixtures only)
+  {
+    casesRun++;
+    const mkGqlResp62 = (payload) => mkSyncThenable({
+      ok: true,
+      status: 200,
+      url: 'https://www.threads.com/api/graphql',
+      text: () => mkSyncThenable(JSON.stringify(payload))
+    });
+    const mkVm62 = (pathname = '/') => {
+      const calls = [];
+      let handler = () => mkSyncThenable({ ok: false, status: 500, url: '', text: () => mkSyncThenable('') });
+      const sb = {
+        console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+        URL,
+        URLSearchParams,
+        RegExp,
+        JSON,
+        Map,
+        Set,
+        WeakMap,
+        WeakSet,
+        Date,
+        Math,
+        BigInt,
+        Object,
+        Array,
+        Number,
+        String,
+        Boolean,
+        Error,
+        TypeError,
+        Promise: { resolve: (v) => (v && typeof v.then === 'function' ? v : mkSyncThenable(v)), reject: (e) => mkSyncThenable(e, true) },
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        requestAnimationFrame: (fn) => fn(),
+        scrollBy: () => {},
+        scrollTo: () => {},
+        location: { href: `https://www.threads.com${pathname}`, origin: 'https://www.threads.com', protocol: 'https:', pathname },
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        window: null,
+        self: null,
+        globalThis: null,
+        fetch: (url, init) => {
+          calls.push({ url, init });
+          return handler(url, init);
+        },
+        document: {
+          body: { contains: () => true, scrollHeight: 4000 },
+          documentElement: { scrollHeight: 4000 },
+          cookie: 'csrftoken=syn_csrf_62',
+          querySelector: () => null,
+          querySelectorAll: (sel) => {
+            if (String(sel).includes('script')) {
+              return [{ textContent: '["LSD",[],{"token":"syn_lsd_62"}] ["DTSGInitialData",[],{"token":"syn_dtsg_62"}]' }];
+            }
+            return [];
+          },
+          addEventListener() {},
+          removeEventListener() {}
+        }
+      };
+      sb.window = sb;
+      sb.self = sb;
+      sb.globalThis = sb;
+      const ctx = vm.createContext(sb);
+      for (const rel of [
+        'app/config.js',
+        'app/core/relay-client.js',
+        'app/schema.js',
+        'app/extractors/relay-parser.js',
+        'app/core/store.js',
+        'app/extractors/dom-utils.js',
+        'app/extractors/feed-adapter.js',
+        'app/extractors/dm-adapter.js'
+      ]) {
+        new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(ctx);
+      }
+      const vmTco = sb.window.TCO;
+      const vmStore = new vmTco.Store(vmTco.DEFAULT_CONFIG);
+      return { vmTco, vmStore, calls, setHandler: (fn) => { handler = fn; } };
+    };
+    const pvKeysOf62 = (vars) => Object.keys(vars || {}).filter((k) => k.startsWith('__relay_internal__pv__'));
+
+    // 62a: FeedAdapter.toggleFollowUser (follow / unfollow / invalid uid / dynamic cache)
+    const fw62 = mkVm62('/');
+    let badUidRes62 = null;
+    let emptyUidRes62 = null;
+    fw62.vmTco.FeedAdapter.toggleFollowUser('not_numeric', true).then((r) => { badUidRes62 = r; });
+    fw62.vmTco.FeedAdapter.toggleFollowUser('', false).then((r) => { emptyUidRes62 = r; });
+    assert(
+      badUidRes62?.ok === false && badUidRes62?.reason === 'missing_id' &&
+      emptyUidRes62?.ok === false && emptyUidRes62?.reason === 'missing_id' &&
+      fw62.calls.length === 0,
+      `62a invalid targetUserId must return missing_id without fetching, got ${JSON.stringify({ badUidRes62, emptyUidRes62 })}`
+    );
+
+    fw62.setHandler(() => mkGqlResp62({
+      data: { data: { user: { id: '990000111', follower_count: 1234, friendship_status: { following: true } } } }
+    }));
+    let followRes62 = null;
+    fw62.vmTco.FeedAdapter.toggleFollowUser('990000111', true, {
+      mediaIdAttribution: '880000111',
+      containerModule: 'ig_text_feed_profile',
+      rankingInfoToken: 'syn_rank_tok_62'
+    }).then((r) => { followRes62 = r; });
+    const fP62 = new URLSearchParams(fw62.calls[0]?.init?.body || '');
+    const fV62 = JSON.parse(fP62.get('variables') || '{}');
+    assert(
+      fP62.get('doc_id') === '29191664367151041' &&
+      fP62.get('fb_api_req_friendly_name') === 'useTHFollowMutationFollowMutation' &&
+      fV62.target_user_id === '990000111' &&
+      fV62.media_id_attribution === '880000111' &&
+      fV62.container_module === 'ig_text_feed_profile' &&
+      fV62.ranking_info_token === 'syn_rank_tok_62' &&
+      fV62.canonical_supp_nav_chain_with_topic_tag_media_id === null &&
+      pvKeysOf62(fV62).length === 0 &&
+      followRes62?.ok === true && followRes62?.following === true && followRes62?.followerCount === 1234 && followRes62?.via === 'graphql',
+      `62a follow mismatch: doc=${fP62.get('doc_id')} vars=${JSON.stringify(fV62)} res=${JSON.stringify(followRes62)}`
+    );
+
+    fw62.calls.length = 0;
+    fw62.setHandler(() => mkGqlResp62({
+      data: { data: { user: { id: '990000111', follower_count: 1233, friendship_status: { following: false } } } }
+    }));
+    let unfollowRes62 = null;
+    fw62.vmTco.FeedAdapter.toggleFollowUser('990000111', false).then((r) => { unfollowRes62 = r; });
+    const uP62 = new URLSearchParams(fw62.calls[0]?.init?.body || '');
+    const uV62 = JSON.parse(uP62.get('variables') || '{}');
+    assert(
+      uP62.get('doc_id') === '29317651704572539' &&
+      uP62.get('fb_api_req_friendly_name') === 'useTHFollowMutationUnfollowMutation' &&
+      uV62.target_user_id === '990000111' &&
+      !Object.prototype.hasOwnProperty.call(uV62, 'canonical_supp_nav_chain_with_topic_tag_media_id') &&
+      pvKeysOf62(uV62).length === 0 &&
+      unfollowRes62?.ok === true && unfollowRes62?.following === false && unfollowRes62?.followerCount === 1233 && unfollowRes62?.via === 'graphql',
+      `62a unfollow mismatch: doc=${uP62.get('doc_id')} vars=${JSON.stringify(uV62)} res=${JSON.stringify(unfollowRes62)}`
+    );
+
+    fw62.vmTco.FeedAdapter.handleRelayTapMessage({
+      meta: { ok: true, friendlyName: 'useTHFollowMutationFollowMutation', docId: '29191664999999999', variables: { container_module: 'ig_text_feed_timeline' } },
+      payload: { data: {} }
+    });
+    assert(
+      fw62.vmTco.FeedAdapter._inspectRelaySessionCache().followQuery?.docId === '29191664999999999' &&
+      fw62.vmTco.FeedAdapter._inspectRelaySessionCache().followQuery?.containerModule === 'ig_text_feed_timeline',
+      '62a updateRelaySessionCache must learn followQuery docId & containerModule'
+    );
+
+    // 62b: DmAdapter.removeDmMessageReactionViaGraphql (docId 39784047317877706, 0 PV flags, opt-* guard, cache isolation)
+    const rm62 = mkVm62('/messages/t/SYN_TID_62');
+    const learnedRm62 = rm62.vmTco.DmAdapter._learnDmQueryFromMeta({
+      friendlyName: 'WmiSlideRemoveReactionMutation',
+      docId: '39784047317877706',
+      variables: { message_id: 'SYN_MID_62' }
+    }, { data: { slide_remove_reaction: {} } });
+    assert(
+      learnedRm62 === false &&
+      rm62.vmTco.DmAdapter._inspectPaginationCache().olderMessagesQuery === null &&
+      rm62.vmTco.DmAdapter._inspectPaginationCache().removeReactionMutation?.docId === '39784047317877706',
+      '62b learnDmQueryFromMeta must cache removeReactionMutation and return false'
+    );
+    let rmOptRes62 = null;
+    let rmEmptyRes62 = null;
+    rm62.vmTco.DmAdapter.removeDmMessageReactionViaGraphql('opt-123').then((r) => { rmOptRes62 = r; });
+    rm62.vmTco.DmAdapter.removeDmMessageReactionViaGraphql('').then((r) => { rmEmptyRes62 = r; });
+    rm62.calls.length = 0;
+    rm62.setHandler(() => mkGqlResp62({
+      data: { slide_remove_reaction: { as_micg_interface: { msg_reactions: [] } } }
+    }));
+    let rmRes62 = null;
+    rm62.vmTco.DmAdapter.removeDmMessageReactionViaGraphql('SYN_MID_62').then((r) => { rmRes62 = r; });
+    const rmP62 = new URLSearchParams(rm62.calls[0]?.init?.body || '');
+    const rmV62 = JSON.parse(rmP62.get('variables') || '{}');
+    assert(
+      rmOptRes62?.ok === false && rmOptRes62?.reason === 'missing_id' &&
+      rmEmptyRes62?.ok === false && rmEmptyRes62?.reason === 'missing_id' &&
+      rmP62.get('doc_id') === '39784047317877706' &&
+      rmP62.get('fb_api_req_friendly_name') === 'WmiSlideRemoveReactionMutation' &&
+      rmV62.message_id === 'SYN_MID_62' &&
+      Boolean(rmV62.offline_threading_id) &&
+      pvKeysOf62(rmV62).length === 0 &&
+      rmRes62?.ok === true && Array.isArray(rmRes62?.reactions) && rmRes62.reactions.length === 0,
+      `62b removeDmMessageReactionViaGraphql mismatch: opt=${JSON.stringify(rmOptRes62)} res=${JSON.stringify(rmRes62)} vars=${JSON.stringify(rmV62)}`
+    );
+
+    // 62c: dm-view.js reaction picker toggle, set/remove switching, pill remove & failure rollback
+    const origSetRx62 = tco.DmAdapter.setDmMessageReactionViaGraphql;
+    const origRmRx62 = tco.DmAdapter.removeDmMessageReactionViaGraphql;
+    const origPatch62 = tco.Dom.patchKeyedChildren;
+    const rxCalls62 = [];
+    const rxToasts62 = [];
+    const rxBlocks62 = [];
+    tco.Dom.patchKeyedChildren = (_el, items) => { rxBlocks62.length = 0; rxBlocks62.push(...(items || [])); };
+    try {
+      const uiStore62 = new tco.Store({ ...tco.DEFAULT_CONFIG, enableBetaFeatures: true, displayName: 'Syn Me' });
+      const seedMsg62 = tco.Schema.createDmMessageRecord({
+        id: 'SYN_UI_MID_62',
+        kind: 'message',
+        isSelf: false,
+        text: 'hello syn ui',
+        timestamp: 1732500000000,
+        reactions: []
+      });
+      uiStore62.upsertDmData({
+        threads: [tco.Schema.createDmThreadRecord({ id: 'SYN_UI_TID_62', name: 'Syn Peer', lastActivityAt: 1732500000000 })],
+        messagesByThreadId: { SYN_UI_TID_62: [seedMsg62] },
+        activeThreadId: 'SYN_UI_TID_62'
+      });
+      const dummyList62 = { innerHTML: '', children: [], appendChild() {}, insertBefore() {}, querySelectorAll() { return []; } };
+      const readingPane62 = {
+        innerHTML: '',
+        classList: { add() {}, remove() {}, contains() { return false; } },
+        querySelector(sel) { return sel === '.tco-dm-list' ? dummyList62 : null; },
+        querySelectorAll() { return []; }
+      };
+      const uiCtx62 = {
+        store: uiStore62,
+        root: { querySelector: (sel) => (sel === '#tco-reading' ? readingPane62 : null), querySelectorAll: () => [] },
+        toast: (msg) => rxToasts62.push(msg),
+        render: (parts) => {
+          if (Array.isArray(parts) && parts.includes('reading')) {
+            tco.DmView.module.renderReading(uiCtx62, readingPane62);
+          }
+        },
+        videoMirror: { stop() {}, isActive() { return false; } }
+      };
+      tco.DmView.resetReadingCache();
+      tco.DmView.module.actions['dm-react-toggle'](uiCtx62, { dataset: { mid: 'SYN_UI_MID_62' } });
+      const openHtml62 = rxBlocks62.map((b) => b.html).join('\n');
+      assert(
+        tco.DmView._getReactionPickerMid() === 'SYN_UI_MID_62' &&
+        openHtml62.includes('tco-dm-react-picker') &&
+        ['❤️', '😂', '😮', '😢', '🙏', '👍'].every((em) => openHtml62.includes(`data-emoji="${em}"`)),
+        '62c dm-react-toggle must render floating picker with 6 quick emojis'
+      );
+      tco.DmView.module.actions['dm-react-toggle'](uiCtx62, { dataset: { mid: 'SYN_UI_MID_62' } });
+      const closedHtml62 = rxBlocks62.map((b) => b.html).join('\n');
+      assert(
+        tco.DmView._getReactionPickerMid() === '' && !closedHtml62.includes('tco-dm-react-picker'),
+        '62c second dm-react-toggle must close picker'
+      );
+
+      // Set reaction (optimistic + API ok)
+      tco.DmAdapter.setDmMessageReactionViaGraphql = (mid, emoji) => {
+        rxCalls62.push({ op: 'set', mid, emoji });
+        return mkSyncThenable({ ok: true, messageId: mid, reaction: emoji, reactions: [{ emoji, count: 1, senderNames: ['Syn Me'], viewerReacted: true }] });
+      };
+      tco.DmAdapter.removeDmMessageReactionViaGraphql = (mid) => {
+        rxCalls62.push({ op: 'remove', mid });
+        return mkSyncThenable({ ok: true, messageId: mid, reactions: [] });
+      };
+      tco.DmView.toggleDmReaction(uiCtx62, 'SYN_UI_MID_62', '❤️');
+      assert(
+        rxCalls62.length === 1 && rxCalls62[0].op === 'set' && rxCalls62[0].emoji === '❤️' &&
+        uiStore62.entities.dmMessages.SYN_UI_MID_62.reactions.some((r) => r.emoji === '❤️' && r.viewerReacted),
+        `62c set reaction failed: calls=${JSON.stringify(rxCalls62)} rx=${JSON.stringify(uiStore62.entities.dmMessages.SYN_UI_MID_62.reactions)}`
+      );
+
+      // Same emoji via pill click removes reaction
+      tco.DmView.module.actions['dm-react-pill'](uiCtx62, { dataset: { mid: 'SYN_UI_MID_62', emoji: '❤️' } });
+      assert(
+        rxCalls62.length === 2 && rxCalls62[1].op === 'remove' &&
+        uiStore62.entities.dmMessages.SYN_UI_MID_62.reactions.length === 0,
+        `62c pill remove failed: calls=${JSON.stringify(rxCalls62)} rx=${JSON.stringify(uiStore62.entities.dmMessages.SYN_UI_MID_62.reactions)}`
+      );
+
+      // Failure rollback + I18N toast
+      tco.DmAdapter.setDmMessageReactionViaGraphql = (mid, emoji) => {
+        rxCalls62.push({ op: 'set-fail', mid, emoji });
+        return mkSyncThenable({ ok: false, reason: 'graphql_error' });
+      };
+      tco.DmView.toggleDmReaction(uiCtx62, 'SYN_UI_MID_62', '👍');
+      assert(
+        uiStore62.entities.dmMessages.SYN_UI_MID_62.reactions.length === 0 &&
+        rxToasts62.includes(uiStore62.t().dm.reactFail),
+        `62c failure must roll back reactions and show reactFail toast, got rx=${JSON.stringify(uiStore62.entities.dmMessages.SYN_UI_MID_62.reactions)} toasts=${JSON.stringify(rxToasts62)}`
+      );
+    } finally {
+      tco.DmAdapter.setDmMessageReactionViaGraphql = origSetRx62;
+      tco.DmAdapter.removeDmMessageReactionViaGraphql = origRmRx62;
+      tco.Dom.patchKeyedChildren = origPatch62;
     }
   }
 

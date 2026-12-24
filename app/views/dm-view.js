@@ -21,6 +21,154 @@
   const dmPendingFilesByThread = new Map();
   const optBlobUrlsByThread = new Map();
   const MAX_DM_IMAGES = 10;
+  const DM_QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '🙏', '👍'];
+  let dmReactionPickerMid = '';
+
+  function cloneReactions(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(Boolean).map((r) => ({
+      emoji: String(r.emoji || ''),
+      count: Math.max(0, Number(r.count || 0)),
+      senderNames: Array.isArray(r.senderNames) ? r.senderNames.slice() : [],
+      viewerReacted: Boolean(r.viewerReacted)
+    }));
+  }
+
+  function computeOptimisticReactions(prevReactions, mode, emoji, selfName) {
+    const out = [];
+    for (const r of cloneReactions(prevReactions)) {
+      if (r.viewerReacted) {
+        const nextCount = r.count - 1;
+        const nextNames = selfName ? r.senderNames.filter((n) => n !== selfName) : r.senderNames.slice();
+        if (nextCount > 0) {
+          out.push({ emoji: r.emoji, count: nextCount, senderNames: nextNames, viewerReacted: false });
+        }
+      } else {
+        out.push(r);
+      }
+    }
+    if (mode === 'set' && emoji) {
+      const existing = out.find((r) => r.emoji === emoji);
+      if (existing) {
+        existing.count += 1;
+        existing.viewerReacted = true;
+        if (selfName && !existing.senderNames.includes(selfName)) {
+          existing.senderNames.push(selfName);
+        }
+      } else {
+        out.push({
+          emoji,
+          count: 1,
+          senderNames: selfName ? [selfName] : [],
+          viewerReacted: true
+        });
+      }
+    }
+    return out;
+  }
+
+  function writeLocalMsgReactions(store, tid, mid, nextReactions) {
+    if (!store || !mid) return;
+    const cloned = cloneReactions(nextReactions);
+    const updateArr = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i] && arr[i].id === mid) {
+          arr[i] = { ...arr[i], reactions: cloned };
+        }
+      }
+    };
+    if (store.entities?.dmMessages?.[mid]) {
+      store.entities.dmMessages[mid] = { ...store.entities.dmMessages[mid], reactions: cloned };
+    }
+    if (tid && Array.isArray(store.collections?.dmMessagesByThreadId?.[tid])) {
+      updateArr(store.collections.dmMessagesByThreadId[tid]);
+    }
+    if (Array.isArray(store.dmMessages)) {
+      updateArr(store.dmMessages);
+    }
+    if (store.dmChat && Array.isArray(store.dmChat.messages)) {
+      const nextMsgs = store.dmChat.messages.slice();
+      updateArr(nextMsgs);
+      store.dmChat = { ...store.dmChat, messages: nextMsgs };
+    }
+  }
+
+  function toggleDmReaction(ctx, mid, emoji, { forceRemove = false } = {}) {
+    const store = ctx?.store;
+    const msgId = String(mid || '').trim();
+    const targetEmoji = String(emoji || '').trim();
+    dmReactionPickerMid = '';
+    if (!store || !msgId || msgId.startsWith('opt-')) {
+      return Promise.resolve({ ok: false, reason: (TCO.ERR && TCO.ERR.MISSING_ID) || 'missing_id' });
+    }
+    const tid = store.dmActiveThreadId || store.dmChat?.threadId || '';
+    const msgs = getStoreMessages(store, tid);
+    const msg =
+      (msgs.length ? msgs : (store.dmChat?.messages || [])).find((m) => m && m.id === msgId) ||
+      store.entities?.dmMessages?.[msgId] ||
+      null;
+    if (!msg) {
+      renderParts(ctx, ['reading']);
+      return Promise.resolve({ ok: false, reason: (TCO.ERR && TCO.ERR.NOT_FOUND) || 'not_found' });
+    }
+    const alreadySame = Boolean(
+      targetEmoji &&
+      Array.isArray(msg.reactions) &&
+      msg.reactions.some((r) => r && r.emoji === targetEmoji && r.viewerReacted)
+    );
+    if (forceRemove && !alreadySame) {
+      renderParts(ctx, ['reading']);
+      return Promise.resolve({ ok: false, skipped: true });
+    }
+    const shouldRemove = Boolean(forceRemove || alreadySame);
+    if (!shouldRemove && !targetEmoji) {
+      renderParts(ctx, ['reading']);
+      return Promise.resolve({ ok: false, reason: (TCO.ERR && TCO.ERR.EMPTY) || 'empty' });
+    }
+
+    const tr = store.t();
+    const selfLabel = (store.config?.displayName || '').trim() || tr.reading?.you || 'You';
+    const prevReactions = cloneReactions(msg.reactions);
+    const optimistic = computeOptimisticReactions(prevReactions, shouldRemove ? 'remove' : 'set', targetEmoji, selfLabel);
+    writeLocalMsgReactions(store, tid, msgId, optimistic);
+    renderParts(ctx, ['reading']);
+
+    const req = shouldRemove
+      ? (typeof TCO.DmAdapter?.removeDmMessageReactionViaGraphql === 'function'
+        ? TCO.DmAdapter.removeDmMessageReactionViaGraphql(msgId)
+        : Promise.resolve({ ok: false, reason: (TCO.ERR && TCO.ERR.UNAVAILABLE) || 'unavailable' }))
+      : (typeof TCO.DmAdapter?.setDmMessageReactionViaGraphql === 'function'
+        ? TCO.DmAdapter.setDmMessageReactionViaGraphql(msgId, targetEmoji)
+        : Promise.resolve({ ok: false, reason: (TCO.ERR && TCO.ERR.UNAVAILABLE) || 'unavailable' }));
+
+    const failToast = (reason) => {
+      const expiredCode = (TCO.ERR && TCO.ERR.SESSION_EXPIRED) || 'session_expired';
+      if (reason === expiredCode) {
+        ctx.toast?.(tr.toasts?.sessionExpired);
+      } else {
+        ctx.toast?.(tr.dm?.reactFail || 'Could not update reaction');
+      }
+    };
+
+    const reqThenable = req && typeof req.then === 'function' ? req : Promise.resolve(req);
+    return reqThenable
+      .then((res) => {
+        if (!res?.ok) {
+          writeLocalMsgReactions(store, tid, msgId, prevReactions);
+          renderParts(ctx, ['reading']);
+          failToast(res?.reason);
+          return res || { ok: false, reason: (TCO.ERR && TCO.ERR.GRAPHQL_ERROR) || 'graphql_error' };
+        }
+        return res;
+      })
+      .catch(() => {
+        writeLocalMsgReactions(store, tid, msgId, prevReactions);
+        renderParts(ctx, ['reading']);
+        failToast((TCO.ERR && TCO.ERR.NETWORK_ERROR) || 'network_error');
+        return { ok: false, reason: (TCO.ERR && TCO.ERR.NETWORK_ERROR) || 'network_error' };
+      });
+  }
 
   function revokeUrlList(urls) {
     if (!Array.isArray(urls) || !urls.length) return;
@@ -713,6 +861,7 @@
     store.folder = 'dm';
     store.readingOverlay = null;
     store.dmActiveThreadId = tid;
+    dmReactionPickerMid = '';
     lastReadingFp = '';
     const prevThread = store.entities?.dmThreads?.[tid] || null;
     const wasUnread = Boolean(prevThread?.unread);
@@ -1124,7 +1273,7 @@
       const fp = [
         lang, tid, partner, partnerHandle, selfLabel, canReply, revealed, store.config.hoverPeek,
         unlockedKeySig,
-        store.dmBusy, isOlderLoading, String(pageInfo?.hasMore), Boolean(pageInfo?.exhausted), store.dmUnsendingId || '',
+        store.dmBusy, isOlderLoading, String(pageInfo?.hasMore), Boolean(pageInfo?.exhausted), store.dmUnsendingId || '', dmReactionPickerMid,
         msgs.map((m) => {
           const replyKey = m.replyTo ? `${m.replyTo.id || ''}:${(m.replyTo.text || '').length}` : '';
           const reactKey = (m.reactions || []).map((r) => `${r.emoji}${r.count}${r.viewerReacted ? '*' : ''}`).join(',');
@@ -1162,6 +1311,17 @@
 
           const isUnavailable = Boolean(m.isUnavailable || m.text === 'This message is unavailable.');
           const canReplyMsg = Boolean(!isUnavailable && !String(m.id || '').startsWith('opt-'));
+          const dmTr = tr.dm || {};
+          const isPickerOpen = canReplyMsg && dmReactionPickerMid === m.id;
+          const pickerHtml = isPickerOpen
+            ? `<span class="tco-dm-react-picker" role="menu">${DM_QUICK_REACTIONS.map((emoji) => {
+                const active = Boolean(Array.isArray(m.reactions) && m.reactions.some((r) => r && r.emoji === emoji && r.viewerReacted));
+                return `<button type="button" class="tco-dm-react-opt${active ? ' is-active' : ''}" role="menuitem" data-act="dm-react-pick" data-mid="${esc(m.id)}" data-emoji="${esc(emoji)}" aria-label="${esc(emoji)}">${esc(emoji)}</button>`;
+              }).join('')}</span>`
+            : '';
+          const reactWrapHtml = canReplyMsg
+            ? `<span class="tco-dm-react-wrap${isPickerOpen ? ' is-open' : ''}"><button type="button" class="tco-dm-react-btn" data-act="dm-react-toggle" data-mid="${esc(m.id)}" aria-expanded="${isPickerOpen ? 'true' : 'false'}" title="${esc(dmTr.reactBtn || 'Add reaction')}">😊</button>${pickerHtml}</span>`
+            : '';
           const replyBtnHtml = canReplyMsg
             ? `<button type="button" class="tco-dm-reply-btn" data-act="dm-reply-arm" data-mid="${esc(m.id)}" title="${esc(rd.replyAction || 'Reply')}">${TCO.Icons.get('reply')}</button>`
             : '';
@@ -1178,8 +1338,8 @@
                 `
                 : `<button type="button" class="tco-unsend-btn" data-act="dm-unsend-arm" data-mid="${esc(m.id)}">${rd.unsend}</button>`)
             : '';
-          const actionsHtml = (replyBtnHtml || unsendHtml)
-            ? `<span class="tco-dm-msg-actions${isArmed ? ' is-armed' : ''}">${replyBtnHtml}${unsendHtml}</span>`
+          const actionsHtml = (reactWrapHtml || replyBtnHtml || unsendHtml)
+            ? `<span class="tco-dm-msg-actions${(isArmed || isPickerOpen) ? ' is-armed' : ''}">${reactWrapHtml}${replyBtnHtml}${unsendHtml}</span>`
             : '';
 
           const audioMedia = (m.media || []).filter((x) => x && x.type === 'audio' && x.url);
@@ -1212,12 +1372,25 @@
 
           let reactionsHtml = '';
           if (Array.isArray(m.reactions) && m.reactions.length) {
-            const pills = m.reactions.map((r) => `
-              <span class="tco-dm-reaction-pill${r.viewerReacted ? ' is-self' : ''}" title="${esc((r.senderNames || []).join(', '))}">
-                <span class="tco-dm-reaction-emoji">${esc(r.emoji)}</span>
-                ${r.count > 1 ? `<span class="tco-dm-reaction-count">${r.count}</span>` : ''}
-              </span>
-            `).join('');
+            const pills = m.reactions.map((r) => {
+              const namesTip = (r.senderNames || []).join(', ');
+              if (canReplyMsg && r.viewerReacted) {
+                const removeTip = dmTr.reactRemove || 'Remove reaction';
+                const pillTitle = namesTip ? `${namesTip} · ${removeTip}` : removeTip;
+                return `
+                  <button type="button" class="tco-dm-reaction-pill is-self" data-act="dm-react-pill" data-mid="${esc(m.id)}" data-emoji="${esc(r.emoji)}" title="${esc(pillTitle)}">
+                    <span class="tco-dm-reaction-emoji">${esc(r.emoji)}</span>
+                    ${r.count > 1 ? `<span class="tco-dm-reaction-count">${r.count}</span>` : ''}
+                  </button>
+                `;
+              }
+              return `
+                <span class="tco-dm-reaction-pill${r.viewerReacted ? ' is-self' : ''}" title="${esc(namesTip)}">
+                  <span class="tco-dm-reaction-emoji">${esc(r.emoji)}</span>
+                  ${r.count > 1 ? `<span class="tco-dm-reaction-count">${r.count}</span>` : ''}
+                </span>
+              `;
+            }).join('');
             reactionsHtml = `<div class="tco-dm-reactions">${pills}</div>`;
           }
 
@@ -1592,6 +1765,21 @@
         sendActiveDm(ctx, el);
       },
 
+      'dm-react-toggle'(ctx, el) {
+        const mid = String(el?.dataset?.mid || '').trim();
+        if (!mid) return;
+        dmReactionPickerMid = dmReactionPickerMid === mid ? '' : mid;
+        renderParts(ctx, ['reading']);
+      },
+
+      'dm-react-pick'(ctx, el) {
+        toggleDmReaction(ctx, el?.dataset?.mid, el?.dataset?.emoji);
+      },
+
+      'dm-react-pill'(ctx, el) {
+        toggleDmReaction(ctx, el?.dataset?.mid, el?.dataset?.emoji, { forceRemove: true });
+      },
+
       'dm-reply-arm'(ctx, el) {
         const mid = el.dataset.mid;
         const tid = ctx.store.dmActiveThreadId || ctx.store.dmChat?.threadId || '';
@@ -1683,6 +1871,7 @@
         store.dmMessages = [];
         store.dmPartner = null;
         store.dmUnsendingId = null;
+        dmReactionPickerMid = '';
         store.clearUnlockedMedia?.();
         clearTimeout(unsendTimer);
         unsendTimer = null;
@@ -1753,9 +1942,12 @@
     sendActiveDm,
     finalizeDmSendResult,
     confirmUnsend,
+    toggleDmReaction,
+    _getReactionPickerMid: () => dmReactionPickerMid,
     _getPendingFileCount: (tid) => (tid ? (dmPendingFilesByThread.get(tid) || []).length : 0),
     _getOptBlobUrlCount: (tid) => (tid ? (optBlobUrlsByThread.get(tid)?.size || 0) : 0),
     resetReadingCache() {
+      dmReactionPickerMid = '';
       lastReadingFp = '';
     }
   };
