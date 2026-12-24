@@ -204,6 +204,47 @@
       ...DEFAULT_FEED_PV_FLAGS
     }
   };
+  const DEFAULT_FOLLOWING_PAGE_QUERY = {
+    friendlyName: 'BarcelonaFeedPaginationDirectQuery',
+    docId: '41928121083453437',
+    cursorKey: 'after',
+    variables: {
+      after: null,
+      before: null,
+      last: null,
+      first: 10,
+      variant: 'following',
+      data: {
+        pagination_source: 'text_post_feed_following',
+        reason: 'pagination',
+        session_id: null
+      },
+      ...DEFAULT_FEED_PV_FLAGS
+    }
+  };
+  const DEFAULT_FOLLOWING_COLD_START_QUERY = {
+    friendlyName: 'BarcelonaFeedDirectQuery',
+    docId: '41997246296532698',
+    variables: {
+      variant: 'following',
+      data: {
+        pagination_source: 'text_post_feed_following',
+        reason: 'cold_start_fetch'
+      },
+      ...DEFAULT_FEED_PV_FLAGS
+    }
+  };
+  const DEFAULT_INLINE_EXPANSION_QUERY = {
+    friendlyName: 'BarcelonaPostPageThreadViewSectionInlineExpansionQuery',
+    docId: '29507276528965275',
+    variables: {
+      after: null,
+      expansionType: 'default',
+      permalinkPostID: '',
+      postID: '',
+      ...DEFAULT_PERMALINK_PV_FLAGS
+    }
+  };
   const DEFAULT_SAVED_PAGE_QUERY = {
     friendlyName: 'BarcelonaSavedPageRefetchableQuery',
     docId: '42109323065333184',
@@ -1191,7 +1232,7 @@
       : canonicalKey === 'liked'
         ? (relaySessionCache.likedPageQuery || DEFAULT_LIKED_PAGE_QUERY)
         : canonicalKey === 'following'
-          ? relaySessionCache.followingPageQuery
+          ? (relaySessionCache.followingPageQuery || DEFAULT_FOLLOWING_PAGE_QUERY)
           : (relaySessionCache.forYouPageQuery || DEFAULT_FOR_YOU_PAGE_QUERY);
     const hasTokens = Boolean(relaySessionCache.lsd || relaySessionCache.fbDtsg);
     if (!(pageInfo?.hasNextPage && pageInfo?.endCursor && q?.docId && hasTokens && typeof fetch === 'function')) {
@@ -1215,13 +1256,24 @@
       const baseData = (nextVars.data && typeof nextVars.data === 'object' && !Array.isArray(nextVars.data))
         ? nextVars.data
         : {};
-      nextVars.data = {
-        ...baseData,
-        feed_view_info: buildFeedViewInfo(canonicalKey),
-        pagination_source: 'text_post_feed_threads',
-        reason: 'pagination',
-        session_id: baseData.session_id ?? null
-      };
+      if (canonicalKey === 'following') {
+        const nextData = {
+          ...baseData,
+          pagination_source: 'text_post_feed_following',
+          reason: 'pagination',
+          session_id: baseData.session_id ?? null
+        };
+        delete nextData.feed_view_info;
+        nextVars.data = nextData;
+      } else {
+        nextVars.data = {
+          ...baseData,
+          feed_view_info: buildFeedViewInfo(canonicalKey),
+          pagination_source: 'text_post_feed_threads',
+          reason: 'pagination',
+          session_id: baseData.session_id ?? null
+        };
+      }
     }
 
     const prevCount = (TCO.Store?.getFeedPosts?.(canonicalKey) || []).length;
@@ -1351,8 +1403,7 @@
         nextVars[q.cursorKey] = null;
       }
       for (const ck of ['after', 'cursor', 'max_id']) {
-        if (Object.prototype.hasOwnProperty.call(nextVars, ck) || ck === (q.cursorKey || 'after')) {
-          if (ck === 'max_id' && !Object.prototype.hasOwnProperty.call(nextVars, ck)) continue;
+        if (Object.prototype.hasOwnProperty.call(nextVars, ck) || (q.cursorKey && ck === q.cursorKey)) {
           nextVars[ck] = null;
         }
       }
@@ -1444,7 +1495,9 @@
       : canonicalKey === 'liked'
         ? (relaySessionCache.likedPageQuery || DEFAULT_LIKED_PAGE_QUERY)
         : canonicalKey === 'following'
-          ? (isPaginationOnlyFeedQuery(relaySessionCache.followingPageQuery) ? null : relaySessionCache.followingPageQuery)
+          ? (isPaginationOnlyFeedQuery(relaySessionCache.followingPageQuery)
+            ? DEFAULT_FOLLOWING_COLD_START_QUERY
+            : (relaySessionCache.followingPageQuery || DEFAULT_FOLLOWING_COLD_START_QUERY))
           : (isPaginationOnlyFeedQuery(relaySessionCache.forYouPageQuery) ? null : relaySessionCache.forYouPageQuery);
 
     let task;
@@ -3529,33 +3582,156 @@
     }
   }
 
-  function expandSubReplies(replyId) {
-    const cached = expandBtnIndex.get(replyId);
-    if (cached && document.contains(cached)) {
-      clickWithoutWindowScroll(cached);
-      return { ok: true, via: 'dom' };
-    }
-    const store = TCO.Store?.getActive?.();
-    let replyPost = store?.getPost?.(replyId) || store?.findPostById?.(replyId) || null;
-    if (!replyPost && store?.repliesById) {
-      const targetStr = String(replyId || '');
+  function findPostRecordInStore(store, rawId) {
+    const targetStr = String(rawId || '').trim();
+    if (!store || !targetStr) return null;
+    let rec = store.getPost?.(targetStr) || store.findPostById?.(targetStr) || null;
+    if (!rec && store.repliesById) {
       for (const list of store.repliesById.values()) {
         const hit = (list || []).find((r) => r && (r.id === targetStr || r.pk === targetStr));
         if (hit) {
-          replyPost = hit;
+          rec = hit;
           break;
         }
       }
     }
-    const lookupPost = replyPost || (replyId ? { id: String(replyId) } : null);
-    if (lookupPost && lookupPost.id) {
-      return fetchPostDetailReplies(lookupPost)
-        .then((res) => (res?.ok
-          ? { ok: true, via: 'json', replies: res.replies || [] }
-          : { ok: false, via: 'json', reason: res?.reason || 'no_replies_found' }))
-        .catch(() => ({ ok: false, via: 'json', reason: 'fetch_failed' }));
+    return rec;
+  }
+
+  function resolveNumericPkAndCode(store, rawId) {
+    const s = String(rawId || '').trim();
+    if (!s) return { pk: '', code: '' };
+    const rec = findPostRecordInStore(store, s);
+    if (/^\d+(?:_\d+)?$/.test(s)) {
+      const pk = s.split('_')[0];
+      return { pk, code: rec?.id || apiCodeByMediaPk.get(pk) || '' };
     }
-    return { ok: false, reason: 'missing_reply' };
+    const pk = extractNumericPostPk(rec || { id: s });
+    return { pk, code: rec?.id || s };
+  }
+
+  function expandSubRepliesViaGraphql({ permalinkPostId, postId, after = null } = {}) {
+    const store = TCO.Store?.getActive?.() || null;
+    const permInfo = resolveNumericPkAndCode(store, permalinkPostId);
+    const targetInfo = resolveNumericPkAndCode(store, postId);
+    if (!permInfo.pk || !targetInfo.pk) {
+      return Promise.resolve({ ok: false, reason: ERR.MISSING_PK });
+    }
+    ensureRelayTokens();
+    const hasTokens = Boolean(relaySessionCache.lsd || relaySessionCache.fbDtsg);
+    if (!hasTokens || typeof fetch !== 'function') {
+      return Promise.resolve({ ok: false, reason: ERR.NO_TOKENS });
+    }
+
+    const detailCode = permInfo.code || String(permalinkPostId || '').trim();
+    const permRec = findPostRecordInStore(store, detailCode);
+    const opAuthor = String(permRec?.author?.username || '');
+    const variables = {
+      after: after ? String(after) : null,
+      expansionType: 'default',
+      permalinkPostID: permInfo.pk,
+      postID: targetInfo.pk,
+      ...pickKnownPvFlags(DEFAULT_PERMALINK_PV_FLAGS)
+    };
+    const reqMeta = {
+      source: 'inline_expansion',
+      friendlyName: DEFAULT_INLINE_EXPANSION_QUERY.friendlyName,
+      targetPostId: detailCode,
+      targetPostPk: permInfo.pk,
+      opAuthor
+    };
+
+    return RC().postGraphql({
+      friendlyName: DEFAULT_INLINE_EXPANSION_QUERY.friendlyName,
+      docId: DEFAULT_INLINE_EXPANSION_QUERY.docId,
+      variables
+    })
+      .then((res) => {
+        if (res?.reason === ERR.SESSION_EXPIRED) {
+          return { ok: false, reason: ERR.SESSION_EXPIRED };
+        }
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.NETWORK_ERROR };
+        }
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        let hasErrors = false;
+        const replies = [];
+        const seen = new Set();
+        const pushRec = (rec) => {
+          if (!rec || !rec.id || seen.has(rec.id)) return;
+          if (detailCode && rec.id === detailCode) return;
+          if (permInfo.pk && String(rec.pk || '').split('_')[0] === permInfo.pk) return;
+          seen.add(rec.id);
+          replies.push(rec);
+        };
+        for (const json of chunks) {
+          if (Array.isArray(json?.errors) && json.errors.length > 0) {
+            hasErrors = true;
+          }
+          const batch = TCO.RelayParser?.normalizeRelayPayload?.(json, reqMeta, {
+            focalPostId: detailCode,
+            targetPostId: detailCode,
+            targetPostPk: permInfo.pk,
+            opAuthor,
+            detailOnly: true,
+            source: 'inline_expansion'
+          });
+          if (!batch) continue;
+          const repIds = (detailCode && batch.collections?.repliesByPostId?.[detailCode]) || [];
+          if (repIds.length) {
+            for (const rid of repIds) {
+              pushRec(batch.entities?.posts?.[rid]);
+            }
+          } else {
+            for (const rec of Object.values(batch.entities?.posts || {})) {
+              pushRec(rec);
+            }
+          }
+          ingestParsedBatch(batch, { commitFeed: false, detailId: detailCode });
+        }
+        if (hasErrors && replies.length === 0) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+        if (!replies.length) {
+          return { ok: false, via: 'graphql', replies: [], reason: ERR.NO_REPLIES_FOUND };
+        }
+        return { ok: true, via: 'graphql', replies };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
+  }
+
+  function expandSubReplies(replyId) {
+    const store = TCO.Store?.getActive?.();
+    const replyPost = findPostRecordInStore(store, replyId);
+    const lookupPost = replyPost || (replyId ? { id: String(replyId) } : null);
+    const runFallback = () => {
+      const cached = expandBtnIndex.get(replyId);
+      if (cached && document.contains(cached)) {
+        clickWithoutWindowScroll(cached);
+        return { ok: true, via: 'dom' };
+      }
+      if (lookupPost && lookupPost.id) {
+        return fetchPostDetailReplies(lookupPost)
+          .then((res) => (res?.ok
+            ? { ok: true, via: 'json', replies: res.replies || [] }
+            : { ok: false, via: 'json', reason: res?.reason || ERR.NO_REPLIES_FOUND }))
+          .catch(() => ({ ok: false, via: 'json', reason: ERR.FETCH_FAILED }));
+      }
+      return { ok: false, reason: ERR.MISSING_REPLY };
+    };
+
+    const permalinkId = String(store?.selectedId || getPostDetailId() || '').trim();
+    const targetPk = extractNumericPostPk(replyPost || { id: replyId });
+    const permalinkPk = permalinkId ? resolveNumericPkAndCode(store, permalinkId).pk : '';
+    if (targetPk && permalinkPk) {
+      return expandSubRepliesViaGraphql({
+        permalinkPostId: permalinkId || permalinkPk,
+        postId: replyPost?.id || replyId
+      })
+        .then((res) => (res?.ok ? res : runFallback()))
+        .catch(() => runFallback());
+    }
+    return runFallback();
   }
 
   function loadMoreReplies() {
@@ -3646,6 +3822,7 @@
     openNativeComposer,
     replyToPost,
     createNewPost,
+    expandSubRepliesViaGraphql,
     expandSubReplies,
     loadMoreReplies,
     openSidebarEntry,

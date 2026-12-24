@@ -42,6 +42,7 @@
     openNativeComposer: Feed.openNativeComposer,
     replyToPost: Feed.replyToPost,
     createNewPost: Feed.createNewPost,
+    expandSubRepliesViaGraphql: Feed.expandSubRepliesViaGraphql,
     expandSubReplies: Feed.expandSubReplies,
     loadMoreReplies: Feed.loadMoreReplies,
     openSidebarEntry: Feed.openSidebarEntry,
@@ -56,6 +57,8 @@
     scrollDmLatest: Dm.scrollDmLatest,
     sendDm: Dm.sendDm,
     sharePostToDm: Dm.sharePostToDm,
-    unsendDm: Dm.unsendDm
+    unsendDm: Dm.unsendDm,
+    markDmThreadReadViaGraphql: Dm.markDmThreadReadViaGraphql,
+    setDmMessageReactionViaGraphql: Dm.setDmMessageReactionViaGraphql
   };
 })();

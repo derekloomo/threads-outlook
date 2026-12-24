@@ -714,8 +714,13 @@
     store.readingOverlay = null;
     store.dmActiveThreadId = tid;
     lastReadingFp = '';
+    const prevThread = store.entities?.dmThreads?.[tid] || null;
+    const wasUnread = Boolean(prevThread?.unread);
     if (typeof store.markDmThreadRead === 'function') store.markDmThreadRead(tid);
     else TCO.Store?.markDmThreadRead?.(tid);
+    if (wasUnread && typeof TCO.DmAdapter?.markDmThreadReadViaGraphql === 'function') {
+      Promise.resolve(TCO.DmAdapter.markDmThreadReadViaGraphql(tid, prevThread?.lastActivityAt || Date.now())).catch(() => {});
+    }
     TCO.Runtime?.syncUnreadTabTitle?.();
     TCO.DmAdapter?.pokeDmPolling?.();
     const navigated = TCO.Extractor?.isOnMessagesPage?.()

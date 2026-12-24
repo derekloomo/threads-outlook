@@ -8515,7 +8515,7 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
       `60b liked contract mismatch: doc=${lkP60.get('doc_id')} first=${lkV60.first} res=${JSON.stringify(lkRes60)}`
     );
 
-    // 60c: following variant routing isolation & cold-start scroll fallback
+    // 60c: following cold-start GraphQL contract & variant routing isolation
     const fl60 = makeFeedVm60('/following', { syncResolve: true });
     fl60.vmStore.ingestBatch(fl60.vmTco.RelayParser.normalizeRelayPayload({
       data: {
@@ -8525,12 +8525,33 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
         }
       }
     }, { variables: { variant: 'following' } }, { pathname: '/following' }), { commitFeed: true, append: false });
+    fl60.setHandler(() => mkGqlResp60({
+      data: {
+        feedData: {
+          edges: [{ node: { thread_items: [{ post: makeSynPost60('SYN_FL_CS_2', '880000609', 'syn fl cs 2') }] } }],
+          page_info: { end_cursor: 'SYN_FL_CUR_1B', has_next_page: true }
+        }
+      }
+    }));
     let flColdRes = null;
     fl60.vmTco.FeedAdapter.fetchMoreFeed('following').then((r) => { flColdRes = r; });
+    const flColdP60 = new URLSearchParams(fl60.calls[0]?.init?.body || '');
+    const flColdV60 = JSON.parse(flColdP60.get('variables') || '{}');
     assert(
-      flColdRes?.ok === true && flColdRes?.via === 'scroll' && fl60.calls.length === 0 && fl60.getScrollCalls() === 1,
-      `60c cold-start following must fall back to scroll, got ${JSON.stringify(flColdRes)} calls=${fl60.calls.length} scrolls=${fl60.getScrollCalls()}`
+      flColdRes?.ok === true &&
+      flColdRes?.via === 'graphql' &&
+      flColdP60.get('doc_id') === '41928121083453437' &&
+      flColdP60.get('fb_api_req_friendly_name') === 'BarcelonaFeedPaginationDirectQuery' &&
+      flColdV60.variant === 'following' &&
+      flColdV60.after === 'SYN_FL_CUR_1' &&
+      flColdV60.data?.pagination_source === 'text_post_feed_following' &&
+      flColdV60.data?.reason === 'pagination' &&
+      !Object.prototype.hasOwnProperty.call(flColdV60.data || {}, 'feed_view_info') &&
+      countPvKeys60(flColdV60).length === 63 &&
+      PERMALINK_ONLY_PV_60.every((k) => !Object.prototype.hasOwnProperty.call(flColdV60, k)),
+      `60c cold-start following mismatch: res=${JSON.stringify(flColdRes)} doc=${flColdP60.get('doc_id')} data=${JSON.stringify(flColdV60.data)}`
     );
+    fl60.calls.length = 0;
 
     // Learn following variant query and verify unrecognized variant does not overwrite either slot
     fl60.vmTco.FeedAdapter.handleRelayTapMessage({
@@ -8703,6 +8724,374 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
       repRes60?.ok === true && repRes60?.addedCount === 1,
       `60h cold-start TOP reply refetch mismatch: doc=${repP60.get('doc_id')} vars=${JSON.stringify({ first: repV60.first, filterType: repV60.filterType, prioritizedReplyID: repV60.prioritizedReplyID, postID: repV60.postID, sortOrder: repV60.sortOrder })} pv=${countPvKeys60(repV60).length} res=${JSON.stringify(repRes60)}`
     );
+  }
+
+  // 61. Native following cold-start, inline_expansion, DM pagination defaults, mark-read & set-reaction (synthetic fixtures only)
+  {
+    casesRun++;
+    const FEED_ONLY_PV_61 = [
+      '__relay_internal__pv__BarcelonaHasLocalPopularInLabelrelayprovider',
+      '__relay_internal__pv__BarcelonaHasLocalTrendLabelInFeedrelayprovider',
+      '__relay_internal__pv__BarcelonaHasInlineReplyComposerrelayprovider'
+    ];
+    const PERMALINK_ONLY_PV_61 = [
+      '__relay_internal__pv__BarcelonaHasActivityFeedTaskViewrelayprovider',
+      '__relay_internal__pv__BarcelonaHasPermalinkReplyToReplyComposerrelayprovider',
+      '__relay_internal__pv__BarcelonaHasPermalinkIndentationrelayprovider'
+    ];
+    const mkSynPost61 = (code, pk, text, user = 'syn_author') => ({
+      code,
+      pk: String(pk),
+      taken_at: 1732000000 + Number(String(pk).slice(-3)),
+      user: { pk: String(Number(pk) + 20000), username: user },
+      caption: { text }
+    });
+    const mkGqlResp61 = (payload) => mkSyncThenable({
+      ok: true,
+      status: 200,
+      url: 'https://www.threads.com/api/graphql',
+      text: () => mkSyncThenable(JSON.stringify(payload))
+    });
+    const mkFullVm61 = (pathname = '/', opts61 = {}) => {
+      const calls = [];
+      let handler = () => mkSyncThenable({ ok: false, status: 500, url: '', text: () => mkSyncThenable('') });
+      const sbPromise = opts61.syncResolve
+        ? { resolve: (v) => (v && typeof v.then === 'function' ? v : mkSyncThenable(v)), reject: (e) => mkSyncThenable(e, true) }
+        : Promise;
+      const sb = {
+        console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+        URL,
+        URLSearchParams,
+        RegExp,
+        JSON,
+        Map,
+        Set,
+        WeakMap,
+        WeakSet,
+        Date,
+        Math,
+        BigInt,
+        Object,
+        Array,
+        Number,
+        String,
+        Boolean,
+        Error,
+        TypeError,
+        Promise: sbPromise,
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        requestAnimationFrame: (fn) => fn(),
+        scrollBy: () => {},
+        scrollTo: () => {},
+        location: { href: `https://www.threads.com${pathname}`, origin: 'https://www.threads.com', protocol: 'https:', pathname },
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        window: null,
+        self: null,
+        globalThis: null,
+        fetch: (url, init) => {
+          calls.push({ url, init });
+          return handler(url, init);
+        },
+        document: {
+          body: { contains: () => true, scrollHeight: 4000 },
+          documentElement: { scrollHeight: 4000 },
+          cookie: 'csrftoken=syn_csrf_61',
+          querySelector: () => null,
+          querySelectorAll: (sel) => {
+            if (String(sel).includes('script')) {
+              return [{ textContent: '["LSD",[],{"token":"syn_lsd_61"}] ["DTSGInitialData",[],{"token":"syn_dtsg_61"}]' }];
+            }
+            return [];
+          },
+          addEventListener() {},
+          removeEventListener() {}
+        }
+      };
+      sb.window = sb;
+      sb.self = sb;
+      sb.globalThis = sb;
+      const ctx = vm.createContext(sb);
+      for (const rel of [
+        'app/config.js',
+        'app/core/relay-client.js',
+        'app/schema.js',
+        'app/extractors/relay-parser.js',
+        'app/core/store.js',
+        'app/extractors/dom-utils.js',
+        'app/extractors/feed-adapter.js',
+        'app/extractors/dm-adapter.js'
+      ]) {
+        new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(ctx);
+      }
+      const vmTco = sb.window.TCO;
+      const vmStore = new vmTco.Store(vmTco.DEFAULT_CONFIG);
+      return { vmTco, vmStore, calls, setHandler: (fn) => { handler = fn; } };
+    };
+    const pvKeysOf61 = (vars) => Object.keys(vars || {}).filter((k) => k.startsWith('__relay_internal__pv__'));
+
+    // 61a: following cold-start fetchMoreFeed & refreshFeed (BarcelonaFeedDirectQuery)
+    const fl61 = mkFullVm61('/following');
+    fl61.vmStore.ingestBatch(fl61.vmTco.RelayParser.normalizeRelayPayload({
+      data: {
+        feedData: {
+          edges: [{ node: { thread_items: [{ post: mkSynPost61('SYN_FL61_1', '890000101', 'syn fl 1') }] } }],
+          page_info: { end_cursor: 'SYN_FL61_CUR_1', has_next_page: true }
+        }
+      }
+    }, { variables: { variant: 'following' } }, { pathname: '/following' }), { commitFeed: true, append: false });
+    fl61.setHandler(() => mkGqlResp61({
+      data: {
+        feedData: {
+          edges: [{ node: { thread_items: [{ post: mkSynPost61('SYN_FL61_2', '890000102', 'syn fl 2') }] } }],
+          page_info: { end_cursor: 'SYN_FL61_CUR_2', has_next_page: true }
+        }
+      }
+    }));
+    let flMoreRes61 = null;
+    fl61.vmTco.FeedAdapter.fetchMoreFeed('following').then((r) => { flMoreRes61 = r; });
+    const flMoreP61 = new URLSearchParams(fl61.calls[0]?.init?.body || '');
+    const flMoreV61 = JSON.parse(flMoreP61.get('variables') || '{}');
+    assert(
+      flMoreP61.get('doc_id') === '41928121083453437' &&
+      flMoreV61.variant === 'following' &&
+      flMoreV61.data?.pagination_source === 'text_post_feed_following' &&
+      !Object.prototype.hasOwnProperty.call(flMoreV61.data || {}, 'feed_view_info') &&
+      pvKeysOf61(flMoreV61).length === 63 &&
+      flMoreRes61?.ok === true && flMoreRes61?.addedCount === 1,
+      `61a following fetchMoreFeed mismatch: doc=${flMoreP61.get('doc_id')} data=${JSON.stringify(flMoreV61.data)} res=${JSON.stringify(flMoreRes61)}`
+    );
+
+    fl61.calls.length = 0;
+    fl61.setHandler(() => mkGqlResp61({
+      data: {
+        feedData: {
+          edges: [{ node: { thread_items: [{ post: mkSynPost61('SYN_FL61_TOP', '890000199', 'syn fl top') }] } }],
+          page_info: { end_cursor: 'SYN_FL61_TOP_CUR', has_next_page: true }
+        }
+      }
+    }));
+    let flRfRes61 = null;
+    fl61.vmTco.FeedAdapter.refreshFeed('following').then((r) => { flRfRes61 = r; });
+    const flRfP61 = new URLSearchParams(fl61.calls[0]?.init?.body || '');
+    const flRfV61 = JSON.parse(flRfP61.get('variables') || '{}');
+    assert(
+      flRfP61.get('doc_id') === '41997246296532698' &&
+      flRfP61.get('fb_api_req_friendly_name') === 'BarcelonaFeedDirectQuery' &&
+      flRfV61.variant === 'following' &&
+      flRfV61.data?.pagination_source === 'text_post_feed_following' &&
+      flRfV61.data?.reason === 'cold_start_fetch' &&
+      !Object.prototype.hasOwnProperty.call(flRfV61, 'after') &&
+      pvKeysOf61(flRfV61).length === 63 &&
+      flRfRes61?.ok === true && flRfRes61?.via === 'graphql' &&
+      fl61.vmStore.getFeedIds('following')[0] === 'SYN_FL61_TOP',
+      `61a following refreshFeed mismatch: doc=${flRfP61.get('doc_id')} vars=${JSON.stringify({ variant: flRfV61.variant, data: flRfV61.data, hasAfter: Object.prototype.hasOwnProperty.call(flRfV61, 'after') })} res=${JSON.stringify(flRfRes61)}`
+    );
+
+    // 61b: expandSubRepliesViaGraphql & relay-parser inline_expansion (must not overwrite top-level replyPageInfo)
+    const exp61 = mkFullVm61('/@syn_op/post/SYN_EXP_ROOT');
+    exp61.vmStore.upsertEntities({
+      posts: [
+        exp61.vmTco.Schema.createPostRecord({ id: 'SYN_EXP_ROOT', pk: '890000201', username: 'syn_op', text: 'root' }),
+        exp61.vmTco.Schema.createPostRecord({ id: 'SYN_EXP_PARENT', pk: '890000202', username: 'syn_p', text: 'parent reply' })
+      ]
+    });
+    exp61.vmStore.commitReplies('SYN_EXP_ROOT', ['SYN_EXP_PARENT'], { merge: false, pageInfo: { endCursor: 'SYN_TOP_REP_CUR', hasNextPage: false } });
+    exp61.setHandler(() => mkGqlResp61({
+      data: {
+        media: {
+          ...mkSynPost61('SYN_EXP_ROOT', '890000201', 'root', 'syn_op'),
+          text_post_app_info: {
+            inline_expansion: {
+              edges: [{
+                node: {
+                  posts: {
+                    edges: [{ node: { post: mkSynPost61('SYN_EXP_CHILD', '890000203', 'expanded child', 'syn_c') } }],
+                    page_info: { end_cursor: 'SYN_INLINE_SUB_CUR', has_next_page: true }
+                  }
+                }
+              }],
+              page_info: { end_cursor: 'SYN_INLINE_CUR', has_next_page: true }
+            }
+          }
+        }
+      }
+    }));
+    let expRes61 = null;
+    exp61.vmTco.FeedAdapter.expandSubRepliesViaGraphql({ permalinkPostId: 'SYN_EXP_ROOT', postId: 'SYN_EXP_PARENT' }).then((r) => { expRes61 = r; });
+    const expP61 = new URLSearchParams(exp61.calls[0]?.init?.body || '');
+    const expV61 = JSON.parse(expP61.get('variables') || '{}');
+    assert(
+      expP61.get('doc_id') === '29507276528965275' &&
+      expP61.get('fb_api_req_friendly_name') === 'BarcelonaPostPageThreadViewSectionInlineExpansionQuery' &&
+      expV61.after === null &&
+      expV61.expansionType === 'default' &&
+      expV61.permalinkPostID === '890000201' &&
+      expV61.postID === '890000202' &&
+      pvKeysOf61(expV61).length === 63 &&
+      PERMALINK_ONLY_PV_61.every((k) => Object.prototype.hasOwnProperty.call(expV61, k)) &&
+      FEED_ONLY_PV_61.every((k) => !Object.prototype.hasOwnProperty.call(expV61, k)) &&
+      expRes61?.ok === true &&
+      expRes61?.via === 'graphql' &&
+      expRes61?.replies?.some((r) => r.id === 'SYN_EXP_CHILD') &&
+      exp61.vmStore.getReplyPageInfo('SYN_EXP_ROOT')?.hasNextPage === false,
+      `61b inline_expansion mismatch: doc=${expP61.get('doc_id')} res=${JSON.stringify(expRes61)} pi=${JSON.stringify(exp61.vmStore.getReplyPageInfo('SYN_EXP_ROOT'))}`
+    );
+
+    // 61c: extractSlideReactions supports msg_reactions (direct & inside normalizeDmPayload)
+    const msgRx61 = tco.RelayParser.extractSlideReactions({
+      msg_reactions: {
+        edges: [
+          { node: { reaction: '🔥', sender_fbid: 'syn_fb_1', sender: { id: 'syn_fb_1', username: 'syn_alice' } } },
+          { node: { reaction: '🔥', sender_fbid: 'syn_fb_2', sender: { id: 'syn_fb_2', username: 'syn_bob' } } }
+        ]
+      }
+    }, null, null, 'syn_fb_1', '', '');
+    assert(
+      msgRx61.length === 1 && msgRx61[0].emoji === '🔥' && msgRx61[0].count === 2 && msgRx61[0].viewerReacted === true,
+      `61c extractSlideReactions(msg_reactions) mismatch: ${JSON.stringify(msgRx61)}`
+    );
+    const dmRxBatch61 = tco.RelayParser.normalizeDmPayload({
+      data: {
+        get_slide_thread: {
+          id: 'SYN_TID_RX',
+          messages: {
+            edges: [{
+              node: {
+                as_micg_interface: {
+                  message_id: 'SYN_MID_RX_1',
+                  timestamp_ms: '1732000100000',
+                  text: 'hello syn',
+                  msg_reactions: [{ reaction: '👍', sender_fbid: 'syn_fb_9' }]
+                }
+              }
+            }]
+          }
+        }
+      }
+    }, { friendlyName: 'BarcelonaMessageListContainerQuery' }, { activeThreadId: 'SYN_TID_RX' });
+    assert(
+      dmRxBatch61.entities.dmMessages.SYN_MID_RX_1?.reactions?.[0]?.emoji === '👍',
+      `61c normalizeDmPayload msg_reactions mismatch: ${JSON.stringify(dmRxBatch61.entities.dmMessages.SYN_MID_RX_1?.reactions)}`
+    );
+
+    // 61d: markDmThreadReadViaGraphql ignores is_unread:true quirk & learnDmQueryFromMeta caches without polluting olderMessagesQuery
+    const dm61 = mkFullVm61('/messages/t/SYN_TID_61', { syncResolve: true });
+    dm61.vmStore.upsertDmData({
+      threads: [{ id: 'SYN_TID_61', name: 'Syn Partner', lastActivityAt: 1732000200000, unread: true }]
+    });
+    const learnedMarkRead61 = dm61.vmTco.DmAdapter._learnDmQueryFromMeta({
+      friendlyName: 'WmiSlideThreadMutationsMarkReadMutation',
+      docId: '28922846890740640',
+      variables: { thread_fbid: 'SYN_TID_61', timestamp_ms: '1732000200000' }
+    }, { data: { slide_mark_thread_read: {} } });
+    assert(
+      learnedMarkRead61 === false &&
+      dm61.vmTco.DmAdapter._inspectPaginationCache().olderMessagesQuery === null &&
+      dm61.vmTco.DmAdapter._inspectPaginationCache().markReadMutation?.docId === '28922846890740640',
+      '61d learnDmQueryFromMeta must cache markReadMutation and return false'
+    );
+    dm61.vmStore.markDmThreadRead('SYN_TID_61');
+    dm61.setHandler(() => mkGqlResp61({
+      data: {
+        slide_mark_thread_read: {
+          as_micg_interface: { id: 'SYN_TID_61', is_unread: true }
+        }
+      }
+    }));
+    let mrRes61 = null;
+    dm61.vmTco.DmAdapter.markDmThreadReadViaGraphql('SYN_TID_61', 1732000200000).then((r) => { mrRes61 = r; });
+    const mrP61 = new URLSearchParams(dm61.calls[0]?.init?.body || '');
+    const mrV61 = JSON.parse(mrP61.get('variables') || '{}');
+    assert(
+      mrP61.get('doc_id') === '28922846890740640' &&
+      mrP61.get('fb_api_req_friendly_name') === 'WmiSlideThreadMutationsMarkReadMutation' &&
+      mrV61.thread_fbid === 'SYN_TID_61' &&
+      mrV61.timestamp_ms === '1732000200000' &&
+      typeof mrV61.timestamp_ms === 'string' &&
+      pvKeysOf61(mrV61).length === 0 &&
+      mrRes61?.ok === true &&
+      dm61.vmStore.entities.dmThreads.SYN_TID_61?.unread === false,
+      `61d markDmThreadReadViaGraphql mismatch: res=${JSON.stringify(mrRes61)} vars=${JSON.stringify(mrV61)} unread=${dm61.vmStore.entities.dmThreads.SYN_TID_61?.unread}`
+    );
+
+    // 61e: setDmMessageReactionViaGraphql (docId 30181807461409156, 0 PV flags, rejects opt-* & empty)
+    const learnedRx61 = dm61.vmTco.DmAdapter._learnDmQueryFromMeta({
+      friendlyName: 'WmiSlideSetReactionMutation',
+      docId: '30181807461409156',
+      variables: { message_id: 'SYN_MID_61', reaction: '❤️' }
+    }, { data: { slide_set_reaction: {} } });
+    assert(
+      learnedRx61 === false &&
+      dm61.vmTco.DmAdapter._inspectPaginationCache().olderMessagesQuery === null &&
+      dm61.vmTco.DmAdapter._inspectPaginationCache().setReactionMutation?.docId === '30181807461409156',
+      '61e learnDmQueryFromMeta must cache setReactionMutation and return false'
+    );
+    let rxOptRes61 = null;
+    dm61.vmTco.DmAdapter.setDmMessageReactionViaGraphql('opt-temp-1', '👍').then((r) => { rxOptRes61 = r; });
+    let rxEmptyRes61 = null;
+    dm61.vmTco.DmAdapter.setDmMessageReactionViaGraphql('SYN_MID_61', '  ').then((r) => { rxEmptyRes61 = r; });
+    dm61.calls.length = 0;
+    dm61.setHandler(() => mkGqlResp61({
+      data: {
+        slide_set_reaction: {
+          as_micg_interface: {
+            msg_reactions: [{ reaction: '😄', sender_fbid: 'syn_viewer' }]
+          }
+        }
+      }
+    }));
+    let rxRes61 = null;
+    dm61.vmTco.DmAdapter.setDmMessageReactionViaGraphql('SYN_MID_61', '😄').then((r) => { rxRes61 = r; });
+    const rxP61 = new URLSearchParams(dm61.calls[0]?.init?.body || '');
+    const rxV61 = JSON.parse(rxP61.get('variables') || '{}');
+    assert(
+      rxOptRes61?.ok === false && rxOptRes61?.reason === 'missing_id' &&
+      rxEmptyRes61?.ok === false && rxEmptyRes61?.reason === 'empty' &&
+      rxP61.get('doc_id') === '30181807461409156' &&
+      rxP61.get('fb_api_req_friendly_name') === 'WmiSlideSetReactionMutation' &&
+      rxV61.message_id === 'SYN_MID_61' &&
+      rxV61.reaction === '😄' &&
+      Boolean(rxV61.offline_threading_id) &&
+      rxV61.logging_data?.nav_chain === 'BarcelonaMessagesColumn:ig_text_feed_slide_chat:1:via_cold_start' &&
+      pvKeysOf61(rxV61).length === 0 &&
+      rxRes61?.ok === true &&
+      rxRes61?.reactions?.[0]?.emoji === '😄',
+      `61e setDmMessageReactionViaGraphql mismatch: opt=${JSON.stringify(rxOptRes61)} empty=${JSON.stringify(rxEmptyRes61)} res=${JSON.stringify(rxRes61)} vars=${JSON.stringify(rxV61)}`
+    );
+
+    // 61f: extractDmPageInfo keeps hasMore:true for after/end_cursor older-message queries even when has_previous_page:false
+    for (const fn of ['BarcelonaMessageListContainerQuery', 'BarcelonaMessageListPaginationQuery']) {
+      const piBatch61 = tco.RelayParser.normalizeDmPayload({
+        data: {
+          fetch__SlideThread: {
+            id: 'SYN_TID_PI',
+            messages: {
+              edges: [{
+                node: {
+                  as_micg_interface: {
+                    message_id: 'SYN_MID_PI_1',
+                    timestamp_ms: '1732000300000',
+                    text: 'syn old msg'
+                  }
+                }
+              }],
+              page_info: {
+                has_previous_page: false,
+                has_next_page: true,
+                start_cursor: 'SYN_DM_START_1',
+                end_cursor: 'SYN_DM_OLD_1'
+              }
+            }
+          }
+        }
+      }, { friendlyName: fn, variables: { id: 'SYN_TID_PI', after: null } }, { activeThreadId: 'SYN_TID_PI' });
+      const pi61 = piBatch61.collections.dmPageInfoByThreadId.SYN_TID_PI;
+      assert(
+        pi61?.endCursor === 'SYN_DM_OLD_1' && pi61?.hasMore === true,
+        `61f ${fn} must keep endCursor & hasMore:true when has_next_page:true & has_previous_page:false, got ${JSON.stringify(pi61)}`
+      );
+    }
   }
 
   return casesRun;

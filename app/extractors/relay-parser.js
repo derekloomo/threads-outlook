@@ -996,6 +996,55 @@
         considerReplyPageInfo(cur.page_info, 1);
       }
 
+      if (cur.inline_expansion && typeof cur.inline_expansion === 'object') {
+        directRepliesConns.add(cur.inline_expansion);
+        nestedPostsConns.add(cur.inline_expansion);
+        if (isFeedEnvelope) {
+          visited.add(cur.inline_expansion);
+        } else {
+          sawDirectReplies = true;
+          if (Array.isArray(cur.inline_expansion.edges) && cur.inline_expansion.edges.length) {
+            for (const edge of cur.inline_expansion.edges) {
+              const node = edge?.node;
+              if (!node || typeof node !== 'object') continue;
+              if (node.posts && typeof node.posts === 'object') {
+                nestedPostsConns.add(node.posts);
+              }
+              if (Array.isArray(node.posts?.edges) && node.posts.edges.length) {
+                const recs = [];
+                for (const pEdge of node.posts.edges) {
+                  const rawItem = pEdge?.node?.post || pEdge?.node?.media || pEdge?.node || pEdge?.post || pEdge;
+                  const rec = recordPost(rawItem);
+                  if (rec) {
+                    const rawLvl = rawItem?.text_post_app_info?.reply_level ?? rawItem?.reply_level ?? pEdge?.node?.reply_level;
+                    if (rawLvl !== undefined && rawLvl !== null && rawLvl !== '' && Number.isFinite(Number(rawLvl))) {
+                      rawReplyLevelByRec.set(rec, Math.max(0, Math.min(2, Math.floor(Number(rawLvl)))));
+                    }
+                    recs.push(rec);
+                  }
+                }
+                if (recs.length) replyChains.push(recs);
+              } else if (Array.isArray(node.thread_items) && node.thread_items.length) {
+                const recs = parseThreadItems(node.thread_items);
+                if (recs.length) replyChains.push(recs);
+              } else {
+                const singleRaw = node.post || node.media || (isRawPostLike(node) ? node : null);
+                if (singleRaw) {
+                  const rec = recordPost(singleRaw);
+                  if (rec) {
+                    const rawLvl = singleRaw?.text_post_app_info?.reply_level ?? singleRaw?.reply_level;
+                    if (rawLvl !== undefined && rawLvl !== null && rawLvl !== '' && Number.isFinite(Number(rawLvl))) {
+                      rawReplyLevelByRec.set(rec, Math.max(0, Math.min(2, Math.floor(Number(rawLvl)))));
+                    }
+                    replyChains.push([rec]);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
       if (cur.media && typeof cur.media === 'object') {
         recordPost(cur.media);
       } else if (cur.post && typeof cur.post === 'object') {
@@ -2017,7 +2066,10 @@
   }
 
   function extractSlideReactions(mi, rawMsg, participantMap, viewerFbid, viewerIgid, vId) {
-    const rawReactions = mi?.reactions !== undefined ? mi.reactions : rawMsg?.reactions;
+    const reactionCandidates = [mi?.msg_reactions, rawMsg?.msg_reactions, mi?.reactions, rawMsg?.reactions];
+    const rawReactions = reactionCandidates.find((c) => c && typeof c === 'object' && (
+      Array.isArray(c) ? c.length > 0 : Object.keys(c).length > 0
+    )) || reactionCandidates.find((c) => c && typeof c === 'object') || null;
     if (!rawReactions || typeof rawReactions !== 'object') return [];
     const rr = (rawReactions.as_micg_interface && typeof rawReactions.as_micg_interface === 'object')
       ? rawReactions.as_micg_interface
@@ -2278,11 +2330,18 @@
 
       const hasNextPage = typeof pageInfo?.has_next_page === 'boolean' ? pageInfo.has_next_page : undefined;
       const hasExplicitLegacyEnd = rawNode?.has_older === false || msgContainer?.has_older === false;
+      const isAfterOlderQuery = /BarcelonaMessageList(?:Container|Pagination)Query/i.test(String(meta?.friendlyName || ''));
 
       // Never mark exhausted from an inbox list preview snapshot, and never coerce single-side initial false into exhausted.
       let hasMore;
       if (!fromInboxList) {
-        if (paginationDir === 'backward') {
+        if (isAfterOlderQuery) {
+          if (hasNextPage === true && endCursor) {
+            hasMore = true;
+          } else if (hasNextPage === false) {
+            hasMore = false;
+          }
+        } else if (paginationDir === 'backward') {
           if (typeof hasPreviousPage === 'boolean') {
             hasMore = hasPreviousPage;
           } else if (hasExplicitLegacyEnd) {
@@ -3024,6 +3083,7 @@
     parseTapMessagePayloads,
     relayPostToRecord,
     normalizeRelayPayload,
-    normalizeDmPayload
+    normalizeDmPayload,
+    extractSlideReactions
   };
 })();

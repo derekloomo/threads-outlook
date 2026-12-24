@@ -260,7 +260,73 @@
   const DM_SHARE_MUTATION_RE = /^WmiSlideThreadsPostShareMutation$/i;
   const DM_TEXT_SEND_MUTATION_RE = /^WmiSlideTextMessageMutation$/i;
   const DM_UNSEND_MUTATION_RE = /^WmiSlideUnsendForEveryoneMessageMutation$/i;
+  const DM_MARK_READ_MUTATION_RE = /^WmiSlideThreadMutationsMarkReadMutation$/i;
+  const DM_SET_REACTION_MUTATION_RE = /^WmiSlideSetReactionMutation$/i;
   const DM_NON_TEXT_SEND_MUTATION_RE = /(?:PostShareMutation|Create1To1Mutation)/i;
+  const DEFAULT_DM_MAILBOX_PV_FLAGS = {
+    __relay_internal__pv__BarcelonaHasWebFaviconsrelayprovider: false,
+    __relay_internal__pv__BarcelonaMessagesHasLiveChatMessagingrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasInboxLiveChatCreationrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasLiveChatCardRedesignrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasLiveChatsInboxTabrelayprovider: true,
+    __relay_internal__pv__BarcelonaIsMicgThreadOffProxyEnabledrelayprovider: true,
+    __relay_internal__pv__BarcelonaLiveChatHasHostingTipsrelayprovider: true,
+    __relay_internal__pv__BarcelonaMessagesHasFastFollowsrelayprovider: false,
+    __relay_internal__pv__BarcelonaMessagesHasLiveChatQnArelayprovider: true,
+    __relay_internal__pv__BarcelonaMessagesHasSnippetUnreadMessageCountrelayprovider: false,
+    __relay_internal__pv__BarcelonaReportedMessageCoverEnabledrelayprovider: false
+  };
+  const DEFAULT_DM_MESSAGE_LIST_PV_FLAGS = {
+    __relay_internal__pv__BarcelonaHasWebFaviconsrelayprovider: false,
+    __relay_internal__pv__BarcelonaMessagesHasLiveChatMessagingrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasLiveChatCardRedesignrelayprovider: false,
+    __relay_internal__pv__BarcelonaMessagesHasFastFollowsrelayprovider: false,
+    __relay_internal__pv__BarcelonaMessagesHasLiveChatQnArelayprovider: true,
+    __relay_internal__pv__BarcelonaMessagingHasMetaAIBotrelayprovider: true,
+    __relay_internal__pv__BarcelonaReportedMessageCoverEnabledrelayprovider: false
+  };
+  const DEFAULT_DM_MAILBOX_QUERY = {
+    friendlyName: 'BarcelonaMessagesThreadListMailboxQuery',
+    docId: '30199686439643339',
+    pvFlags: { ...DEFAULT_DM_MAILBOX_PV_FLAGS }
+  };
+  const DEFAULT_DM_MAILBOX_PAGE_QUERY = {
+    friendlyName: 'BarcelonaMessagesThreadListPaginationQuery',
+    docId: '29370363039281326',
+    pvFlags: { ...DEFAULT_DM_MAILBOX_PV_FLAGS }
+  };
+  const DEFAULT_DM_CONTAINER_QUERY = {
+    friendlyName: 'BarcelonaMessageListContainerQuery',
+    docId: '30381779834772706',
+    pvFlags: { ...DEFAULT_DM_MESSAGE_LIST_PV_FLAGS }
+  };
+  const DEFAULT_DM_OLD_MESSAGES_QUERY = {
+    friendlyName: 'BarcelonaMessageListPaginationQuery',
+    docId: '30080395308231162',
+    threadIdKey: 'id',
+    threadIdPath: ['id'],
+    cursorKey: 'after',
+    cursorPath: ['after'],
+    timestampKey: '',
+    timestampPath: null,
+    variables: {
+      after: null,
+      before: null,
+      first: 20,
+      has_live_chats: true,
+      last: null,
+      id: '',
+      ...DEFAULT_DM_MESSAGE_LIST_PV_FLAGS
+    }
+  };
+  const DEFAULT_DM_MARK_READ_MUTATION = {
+    friendlyName: 'WmiSlideThreadMutationsMarkReadMutation',
+    docId: '28922846890740640'
+  };
+  const DEFAULT_DM_SET_REACTION_MUTATION = {
+    friendlyName: 'WmiSlideSetReactionMutation',
+    docId: '30181807461409156'
+  };
   const REQUIRED_DM_SEND_PV_FLAGS = {
     __relay_internal__pv__BarcelonaReportedMessageCoverEnabledrelayprovider: false,
     __relay_internal__pv__BarcelonaMessagesHasLiveChatQnArelayprovider: true,
@@ -323,6 +389,8 @@
     sharePostQuery: null,
     textMessageQuery: null,
     unsendMessageQuery: null,
+    markReadMutation: null,
+    setReactionMutation: null,
     get pvFlags() {
       return RC()?.getPvFlags?.() || Object.create(null);
     }
@@ -620,6 +688,26 @@
     if (friendlyName && DM_UNSEND_MUTATION_RE.test(friendlyName)) {
       if (docId) {
         dmRelaySessionCache.unsendMessageQuery = {
+          friendlyName,
+          docId
+        };
+      }
+      return false;
+    }
+
+    if (friendlyName && DM_MARK_READ_MUTATION_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.markReadMutation = {
+          friendlyName,
+          docId
+        };
+      }
+      return false;
+    }
+
+    if (friendlyName && DM_SET_REACTION_MUTATION_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.setReactionMutation = {
           friendlyName,
           docId
         };
@@ -1036,7 +1124,7 @@
 
   async function loadOlderViaGraphql(tid, store, pageInfo) {
     extractDmTokensFromDom();
-    const q = dmRelaySessionCache.olderMessagesQuery;
+    const q = dmRelaySessionCache.olderMessagesQuery || DEFAULT_DM_OLD_MESSAGES_QUERY;
     const tokenReady = Boolean(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg);
     if (!q || !tokenReady || typeof fetch !== 'function') return null;
 
@@ -1998,6 +2086,94 @@
     }
   }
 
+  function markDmThreadReadViaGraphql(threadId, timestampMs) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    ensureDmRelayTokens();
+    if (!(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg) || typeof fetch !== 'function') {
+      return Promise.resolve({ ok: false, reason: ERR.NO_TOKENS });
+    }
+    const tsNum = Number(timestampMs);
+    const tsStr = String(Number.isFinite(tsNum) && tsNum > 0 ? Math.floor(tsNum) : Date.now());
+    const q = dmRelaySessionCache.markReadMutation || DEFAULT_DM_MARK_READ_MUTATION;
+    return RC().postGraphql({
+      friendlyName: q.friendlyName || DEFAULT_DM_MARK_READ_MUTATION.friendlyName,
+      docId: q.docId || DEFAULT_DM_MARK_READ_MUTATION.docId,
+      variables: {
+        thread_fbid: tid,
+        timestamp_ms: tsStr
+      }
+    })
+      .then((res) => {
+        if (res?.reason === ERR.SESSION_EXPIRED) {
+          return { ok: false, reason: ERR.SESSION_EXPIRED };
+        }
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.GRAPHQL_ERROR };
+        }
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        if (chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0)) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+        return { ok: true, threadId: tid, timestampMs: tsStr };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
+  }
+
+  function setDmMessageReactionViaGraphql(messageId, emoji) {
+    const mid = String(messageId || '').trim();
+    if (!mid || mid.startsWith('opt-')) {
+      return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    }
+    const reaction = String(emoji || '').trim();
+    if (!reaction) {
+      return Promise.resolve({ ok: false, reason: ERR.EMPTY });
+    }
+    ensureDmRelayTokens();
+    if (!(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg) || typeof fetch !== 'function') {
+      return Promise.resolve({ ok: false, reason: ERR.NO_TOKENS });
+    }
+    const q = dmRelaySessionCache.setReactionMutation || DEFAULT_DM_SET_REACTION_MUTATION;
+    const otid = generateOfflineThreadingId();
+    return RC().postGraphql({
+      friendlyName: q.friendlyName || DEFAULT_DM_SET_REACTION_MUTATION.friendlyName,
+      docId: q.docId || DEFAULT_DM_SET_REACTION_MUTATION.docId,
+      variables: {
+        message_id: mid,
+        offline_threading_id: otid,
+        reaction,
+        logging_data: { nav_chain: 'BarcelonaMessagesColumn:ig_text_feed_slide_chat:1:via_cold_start' }
+      }
+    })
+      .then((res) => {
+        if (res?.reason === ERR.SESSION_EXPIRED) {
+          return { ok: false, reason: ERR.SESSION_EXPIRED };
+        }
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.GRAPHQL_ERROR };
+        }
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        if (chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0)) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+        let slideNode = null;
+        for (const chunk of chunks) {
+          if (chunk?.data?.slide_set_reaction && typeof chunk.data.slide_set_reaction === 'object') {
+            slideNode = chunk.data.slide_set_reaction;
+            break;
+          }
+        }
+        const miNode = (slideNode?.as_micg_interface && typeof slideNode.as_micg_interface === 'object')
+          ? slideNode.as_micg_interface
+          : slideNode;
+        const reactions = (slideNode && typeof TCO.RelayParser?.extractSlideReactions === 'function')
+          ? TCO.RelayParser.extractSlideReactions(miNode, slideNode)
+          : [];
+        return { ok: true, messageId: mid, reaction, reactions };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
+  }
+
   TCO.DmAdapter = {
     isOnMessagesPage,
     getDmThreadId,
@@ -2019,6 +2195,14 @@
     dedupeDmFiles,
     sharePostToDm,
     unsendDm,
+    markDmThreadReadViaGraphql,
+    setDmMessageReactionViaGraphql,
+    DEFAULT_DM_MAILBOX_QUERY,
+    DEFAULT_DM_MAILBOX_PAGE_QUERY,
+    DEFAULT_DM_CONTAINER_QUERY,
+    DEFAULT_DM_OLD_MESSAGES_QUERY,
+    DEFAULT_DM_MARK_READ_MUTATION,
+    DEFAULT_DM_SET_REACTION_MUTATION,
     startDmPolling,
     stopDmPolling,
     pokeDmPolling,
@@ -2038,6 +2222,12 @@
         : null,
       unsendMessageQuery: dmRelaySessionCache.unsendMessageQuery
         ? { ...dmRelaySessionCache.unsendMessageQuery }
+        : null,
+      markReadMutation: dmRelaySessionCache.markReadMutation
+        ? { ...dmRelaySessionCache.markReadMutation }
+        : null,
+      setReactionMutation: dmRelaySessionCache.setReactionMutation
+        ? { ...dmRelaySessionCache.setReactionMutation }
         : null
     })
   };
