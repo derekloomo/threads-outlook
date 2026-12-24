@@ -2201,6 +2201,13 @@ html.tco-dark.tco-ready::before {
   flex-direction: column;
   gap: 12px;
   padding: 10px 0 16px;
+  opacity: 1;
+  transition: opacity 0.1s ease;
+}
+
+.tco-dm-scroll.is-initializing .tco-dm-list {
+  opacity: 0;
+  transition: none;
 }
 
 .tco-dm-divider {

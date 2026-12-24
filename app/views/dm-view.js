@@ -17,6 +17,8 @@
   let dmUserScrolledTid = '';
   let dmInitBackfillActiveTid = '';
   let dmInitBackfillGen = 0;
+  let dmInitHideTid = '';
+  let dmInitHideTimer = null;
   let dmScrollerCleanup = null;
   let dmLastAutoPullAt = 0;
   let dmSendInFlight = false;
@@ -849,13 +851,26 @@
     return { head, scroll };
   }
 
+  function clearDmInitHideTimer() {
+    if (dmInitHideTimer !== null) {
+      clearTimeout(dmInitHideTimer);
+      dmInitHideTimer = null;
+    }
+  }
+
+  function findActiveDmScroller(ctx, tid) {
+    if (!ctx?.root) return null;
+    const viewEl = ctx.root.querySelector?.('.tco-dm-view');
+    if (viewEl && (!tid || viewEl.dataset?.tid === tid)) {
+      return viewEl.querySelector?.('.tco-dm-scroll') || null;
+    }
+    return ctx.root.querySelector?.('.tco-dm-scroll') || null;
+  }
+
   function scrollDmToBottom(ctx, tid) {
     const store = ctx?.store;
     if (!store || store.dmActiveThreadId !== tid) return;
-    const viewEl = ctx.root?.querySelector?.('.tco-dm-view');
-    const scroller = (viewEl && viewEl.dataset?.tid === tid)
-      ? viewEl.querySelector?.('.tco-dm-scroll')
-      : ctx.root?.querySelector?.('.tco-dm-scroll');
+    const scroller = findActiveDmScroller(ctx, tid);
     if (!scroller) return;
     dmSuppressScrollPull = true;
     try {
@@ -871,6 +886,53 @@
       } else {
         dmSuppressScrollPull = false;
       }
+    }
+  }
+
+  function revealInitializedThread(ctx, tid, gen) {
+    clearDmInitHideTimer();
+    const store = ctx?.store;
+    if ((gen !== undefined && gen !== dmInitBackfillGen) || !store || store.dmActiveThreadId !== tid) {
+      if (dmInitHideTid === tid) dmInitHideTid = '';
+      const staleScroller = ctx?.root?.querySelector?.('.tco-dm-scroll.is-initializing');
+      staleScroller?.classList?.remove?.('is-initializing');
+      return;
+    }
+    store.dmOlderWindowUntil = 0;
+    dmPinToBottomUntil = Date.now() + 800;
+    renderParts(ctx, ['list', 'reading', 'status']);
+    const scroller = findActiveDmScroller(ctx, tid);
+    if (!scroller) {
+      if (dmInitHideTid === tid) dmInitHideTid = '';
+      return;
+    }
+    dmSuppressScrollPull = true;
+    const finishReveal = () => {
+      try {
+        if (store.dmActiveThreadId === tid && scroller && (!document.contains || document.contains(scroller))) {
+          scroller.scrollTop = scroller.scrollHeight;
+        }
+        if (dmInitHideTid === tid) dmInitHideTid = '';
+        scroller.classList?.remove?.('is-initializing');
+      } finally {
+        dmSuppressScrollPull = false;
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if ((gen !== undefined && gen !== dmInitBackfillGen) || store.dmActiveThreadId !== tid) {
+          if (dmInitHideTid === tid) dmInitHideTid = '';
+          scroller.classList?.remove?.('is-initializing');
+          dmSuppressScrollPull = false;
+          return;
+        }
+        if (scroller && (!document.contains || document.contains(scroller))) {
+          scroller.scrollTop = scroller.scrollHeight;
+        }
+        requestAnimationFrame(finishReveal);
+      });
+    } else {
+      finishReveal();
     }
   }
 
@@ -989,7 +1051,7 @@
       if (dmInitBackfillActiveTid === tid) {
         dmInitBackfillActiveTid = '';
       }
-      if (gen === dmInitBackfillGen && store.dmActiveThreadId === tid) {
+      if (gen === dmInitBackfillGen && store.dmActiveThreadId === tid && dmInitHideTid !== tid) {
         store.dmOlderWindowUntil = 0;
         dmPinToBottomUntil = Date.now() + 800;
         renderParts(ctx, ['reading', 'status']);
@@ -1231,6 +1293,8 @@
     store.readingOverlay = null;
     store.dmActiveThreadId = tid;
     const initGen = ++dmInitBackfillGen;
+    clearDmInitHideTimer();
+    dmInitHideTid = '';
     dmInitBackfillActiveTid = '';
     dmUserScrolledTid = '';
     dmAutoLoadReadyTid = '';
@@ -1261,8 +1325,22 @@
         })
         .catch(() => {});
     }
+    const existingMsgs = getStoreMessages(store, tid);
+    const existingPi = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
     const needFetch = typeof TCO.DmAdapter?.fetchDmThreadMessages === 'function' &&
-      (getStoreMessages(store, tid).length <= 1 || !navigated);
+      (existingMsgs.length <= 1 || !navigated);
+    const willNeedBackfill = existingMsgs.length > 0 && existingMsgs.length < 10 &&
+      existingPi?.hasMore === true && Boolean(existingPi?.endCursor);
+    const shouldHideInit = Boolean(needFetch || willNeedBackfill);
+    if (shouldHideInit) {
+      dmInitHideTid = tid;
+      dmInitHideTimer = setTimeout(() => {
+        dmInitHideTimer = null;
+        if (dmInitHideTid === tid) {
+          revealInitializedThread(ctx, tid, initGen);
+        }
+      }, 1500);
+    }
     store.dmBusy = needFetch;
     if (navigated) {
       setTimeout(() => TCO.Runtime?.resync?.(), 350);
@@ -1278,22 +1356,24 @@
         .catch(() => {})
         .finally(() => {
           store.dmBusy = false;
-          const stillActive = store.dmActiveThreadId === tid;
-          if (stillActive) {
-            store.dmOlderWindowUntil = 0;
-            dmPinToBottomUntil = Date.now() + 800;
+          if (initGen !== dmInitBackfillGen || store.dmActiveThreadId !== tid) {
+            if (dmInitHideTid === tid) revealInitializedThread(ctx, tid, initGen);
+            return;
           }
-          renderParts(ctx, ['list', 'reading', 'status']);
-          if (stillActive) {
-            scrollDmToBottom(ctx, tid);
-            if (initGen === dmInitBackfillGen) {
-              runInitBackfill(ctx, tid, initGen, 2).catch(() => {});
-            }
-          }
+          runInitBackfill(ctx, tid, initGen, 2)
+            .catch(() => {})
+            .finally(() => {
+              revealInitializedThread(ctx, tid, initGen);
+            });
+        });
+    } else if (willNeedBackfill) {
+      runInitBackfill(ctx, tid, initGen, 2)
+        .catch(() => {})
+        .finally(() => {
+          revealInitializedThread(ctx, tid, initGen);
         });
     } else {
       scrollDmToBottom(ctx, tid);
-      runInitBackfill(ctx, tid, initGen, 2).catch(() => {});
     }
   }
 
@@ -1872,6 +1952,7 @@
           emailEl.remove();
         }
         dmSuppressScrollPull = true;
+        scroller?.classList?.toggle?.('is-initializing', dmInitHideTid === tid);
         TCO.Dom.setHtml(existing.querySelector('.tco-dm-banner'), bannerHtml);
         const olderSlot = existing.querySelector('.tco-dm-older-slot');
         if (olderSlot) TCO.Dom.setHtml(olderSlot, olderBarHtml);
@@ -1946,7 +2027,7 @@
             </div>
           </div>
           <div class="tco-dm-banner">${bannerHtml}</div>
-          <div class="tco-reading-scroll tco-dm-scroll">
+          <div class="tco-reading-scroll tco-dm-scroll${dmInitHideTid === tid ? ' is-initializing' : ''}">
             <div class="tco-dm-top-sentinel" aria-hidden="true"></div>
             <div class="tco-dm-older-slot">${olderBarHtml}</div>
             <div class="tco-dm-list"></div>
@@ -2120,6 +2201,8 @@
       clearDmSliceFlush();
       disconnectTopObserver();
       dmInitBackfillGen++;
+      clearDmInitHideTimer();
+      dmInitHideTid = '';
       dmInitBackfillActiveTid = '';
       dmAutoLoadReadyTid = '';
       dmUserScrolledTid = '';
@@ -2309,6 +2392,8 @@
         const closingTid = store.dmActiveThreadId || store.dmChat?.threadId || '';
         disconnectTopObserver();
         dmInitBackfillGen++;
+        clearDmInitHideTimer();
+        dmInitHideTid = '';
         dmInitBackfillActiveTid = '';
         dmAutoLoadReadyTid = '';
         dmUserScrolledTid = '';
