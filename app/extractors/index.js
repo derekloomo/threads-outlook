@@ -52,6 +52,7 @@
     getLiveVideo: Feed.getLiveVideo,
     navigateMessages: Dm.navigateMessages,
     fetchDmInbox: Dm.fetchDmInbox,
+    fetchMoreDmInbox: Dm.fetchMoreDmInbox,
     fetchDmThreadMessages: Dm.fetchDmThreadMessages,
     ensureDmThreadsLoaded: Dm.ensureDmThreadsLoaded,
     openDmThread: Dm.openDmThread,

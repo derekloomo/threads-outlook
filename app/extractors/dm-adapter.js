@@ -95,14 +95,135 @@
   }
 
   let dmInboxInFlight = null;
+  let dmInboxMoreInFlight = null;
+  let dmIrisDeviceId = '';
   const dmThreadFetchInFlight = new Map();
 
-  function fetchDmInbox() {
-    if (dmInboxInFlight) return dmInboxInFlight;
-    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: 'unavailable' });
+  function generateUuidV4() {
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+      }
+    } catch (_) {}
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
+      const r = Math.floor(Math.random() * 16);
+      const v = ch === 'x' ? r : ((r & 0x3) | 0x8);
+      return v.toString(16);
+    });
+  }
+
+  function getDmIrisDeviceId() {
+    if (!dmIrisDeviceId) dmIrisDeviceId = generateUuidV4();
+    return dmIrisDeviceId;
+  }
+
+  function pickKnownDmPvFlags(defaults, ...overrides) {
+    const out = {};
+    if (!defaults || typeof defaults !== 'object') return out;
+    const prefix = '__relay_internal__pv__';
+    for (const [k, v] of Object.entries(defaults)) {
+      if (k.startsWith(prefix) && v !== undefined) out[k] = v;
+    }
+    const sessionFlags = dmRelaySessionCache.pvFlags || {};
+    for (const k of Object.keys(out)) {
+      if (sessionFlags[k] !== undefined) out[k] = sessionFlags[k];
+    }
+    for (const src of overrides) {
+      if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+      for (const k of Object.keys(out)) {
+        if (src[k] !== undefined) out[k] = src[k];
+      }
+    }
+    return out;
+  }
+
+  function extractMailboxMetaFromChunks(chunks) {
+    const list = Array.isArray(chunks) ? chunks : (chunks ? [chunks] : []);
+    let found = false;
+    let mailboxObj = null;
+    let mailboxId = '';
+    let threadsByFolder = null;
+    let endCursor = '';
+    let hasMore = false;
+
+    for (const chunk of list) {
+      const data = chunk?.data;
+      if (!data || typeof data !== 'object') continue;
+      let candidate = null;
+      if (data.get_slide_mailbox_for_iris_subscription && typeof data.get_slide_mailbox_for_iris_subscription === 'object') {
+        candidate = data.get_slide_mailbox_for_iris_subscription;
+      } else if (data.fetch__SlideMailbox && typeof data.fetch__SlideMailbox === 'object') {
+        candidate = data.fetch__SlideMailbox;
+      } else {
+        for (const [k, val] of Object.entries(data)) {
+          if (/^get_slide_mailbox_/i.test(k) && val && typeof val === 'object') {
+            candidate = val;
+            break;
+          }
+        }
+      }
+      if (!candidate) continue;
+      found = true;
+      mailboxObj = candidate;
+      if (candidate.id !== undefined && candidate.id !== null && String(candidate.id).trim()) {
+        mailboxId = String(candidate.id).trim();
+      }
+      const tbf = candidate.threads_by_folder;
+      if (tbf && typeof tbf === 'object') {
+        threadsByFolder = tbf;
+        const pi = tbf.page_info && typeof tbf.page_info === 'object' ? tbf.page_info : null;
+        if (pi) {
+          endCursor = String(pi.end_cursor || '').trim();
+          hasMore = typeof pi.has_next_page === 'boolean' ? pi.has_next_page : Boolean(endCursor);
+        } else {
+          endCursor = '';
+          hasMore = false;
+        }
+      }
+      if (threadsByFolder) break;
+    }
+
+    return { found, mailboxObj, mailboxId, threadsByFolder, endCursor, hasMore };
+  }
+
+  function extractSlideThreadMetaFromChunks(chunks) {
+    const list = Array.isArray(chunks) ? chunks : (chunks ? [chunks] : []);
+    let found = false;
+    let slideThread = null;
+    let readReceipts = [];
+    let endCursor = '';
+    let hasMore;
+
+    for (const chunk of list) {
+      const st = chunk?.data?.get_slide_thread;
+      if (!st || typeof st !== 'object') continue;
+      found = true;
+      slideThread = st;
+      if (Array.isArray(st.read_receipts)) {
+        readReceipts = st.read_receipts;
+      } else if (Array.isArray(st.read_receipts?.nodes)) {
+        readReceipts = st.read_receipts.nodes;
+      } else {
+        readReceipts = [];
+      }
+      const pi = st.messages?.page_info && typeof st.messages.page_info === 'object'
+        ? st.messages.page_info
+        : null;
+      if (pi) {
+        endCursor = String(pi.end_cursor || '').trim();
+        hasMore = typeof pi.has_next_page === 'boolean' ? pi.has_next_page : Boolean(endCursor);
+      }
+      break;
+    }
+
+    return { found, slideThread, readReceipts, endCursor, hasMore };
+  }
+
+  function fetchDmInboxFromHtml() {
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
 
     const inboxUrl = `${getBaseOrigin()}/messages`;
-    const task = fetch(inboxUrl, {
+    return fetch(inboxUrl, {
       credentials: 'include',
       cache: 'no-store',
       headers: { Accept: 'text/html,application/xhtml+xml' }
@@ -110,10 +231,10 @@
       .then((resp) => {
         const finalUrl = String(resp?.url || '');
         if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
-          return { ok: false, reason: 'session_expired' };
+          return { ok: false, reason: ERR.SESSION_EXPIRED };
         }
         if (!resp || !resp.ok) {
-          return { ok: false, reason: 'http_error' };
+          return { ok: false, reason: ERR.HTTP_ERROR };
         }
         return resp.text().then((html) => {
           const blocks = extractJsonScriptsFromHtml(html);
@@ -149,6 +270,15 @@
           for (const raw of relevant) {
             try {
               const json = JSON.parse(raw);
+              const mbMeta = extractMailboxMetaFromChunks([json]);
+              if (mbMeta.mailboxId) dmRelaySessionCache.mailboxId = mbMeta.mailboxId;
+              if (mbMeta.threadsByFolder) {
+                dmRelaySessionCache.inboxPageInfo = {
+                  mailboxId: mbMeta.mailboxId || dmRelaySessionCache.mailboxId || '',
+                  endCursor: mbMeta.endCursor,
+                  hasMore: mbMeta.hasMore
+                };
+              }
               const res = ingestDmBatch(json, { source: 'dm-inbox-sjs', url: finalUrl || inboxUrl });
               if (res) {
                 threadsCount += res.threadsCount;
@@ -156,26 +286,200 @@
               }
             } catch (_) {}
           }
-          return { ok: true, threadsCount, messagesCount };
+          return { ok: true, via: 'html', threadsCount, messagesCount };
         });
       })
       .catch((err) => {
         console.warn('[TCO] fetchDmInbox failed:', err);
-        return { ok: false, reason: 'network_error' };
+        return { ok: false, reason: ERR.NETWORK_ERROR };
+      });
+  }
+
+  function fetchDmInbox() {
+    if (dmInboxInFlight) return dmInboxInFlight;
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
+
+    ensureDmRelayTokens();
+    const hasTokens = Boolean(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg);
+    let settled = false;
+
+    let task;
+    if (!hasTokens) {
+      task = fetchDmInboxFromHtml();
+    } else {
+      const q = (dmRelaySessionCache.mailboxQuery && dmRelaySessionCache.mailboxQuery.docId)
+        ? dmRelaySessionCache.mailboxQuery
+        : DEFAULT_DM_MAILBOX_QUERY;
+      const friendlyName = q.friendlyName || DEFAULT_DM_MAILBOX_QUERY.friendlyName;
+      const docId = q.docId || DEFAULT_DM_MAILBOX_QUERY.docId;
+      const variables = {
+        device_id_for_iris_subscription: getDmIrisDeviceId(),
+        folder: 'INBOX',
+        is_filtered: false,
+        is_live_chats: false,
+        is_unfiltered: true,
+        live_chat_states: [],
+        tags: [],
+        ...pickKnownDmPvFlags(DEFAULT_DM_MAILBOX_PV_FLAGS, q.pvFlags)
+      };
+
+      task = RC().postGraphql({
+        friendlyName,
+        docId,
+        variables,
+        cacheMode: 'no-store'
       })
+        .then((res) => {
+          if (res?.reason === ERR.SESSION_EXPIRED) {
+            return { ok: false, reason: ERR.SESSION_EXPIRED };
+          }
+          if (!res?.ok) {
+            return fetchDmInboxFromHtml();
+          }
+          const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+          const mbMeta = extractMailboxMetaFromChunks(chunks);
+          const hasErrors = chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0);
+          if (!mbMeta.found || !mbMeta.threadsByFolder || (hasErrors && !mbMeta.threadsByFolder)) {
+            return fetchDmInboxFromHtml();
+          }
+
+          let threadsCount = 0;
+          let messagesCount = 0;
+          for (const chunk of chunks) {
+            if (!chunk || typeof chunk !== 'object') continue;
+            const ingestRes = ingestDmBatch(chunk, {
+              source: 'dm-inbox-graphql',
+              friendlyName,
+              docId,
+              variables
+            });
+            if (ingestRes) {
+              threadsCount += ingestRes.threadsCount;
+              messagesCount += ingestRes.messagesCount;
+            }
+          }
+
+          const nextMailboxId = mbMeta.mailboxId || dmRelaySessionCache.mailboxId || '';
+          if (nextMailboxId) dmRelaySessionCache.mailboxId = nextMailboxId;
+          dmRelaySessionCache.inboxPageInfo = {
+            mailboxId: nextMailboxId,
+            endCursor: mbMeta.endCursor,
+            hasMore: mbMeta.hasMore
+          };
+          return {
+            ok: true,
+            via: 'graphql',
+            threadsCount,
+            messagesCount,
+            mailboxId: nextMailboxId,
+            endCursor: mbMeta.endCursor,
+            hasMore: mbMeta.hasMore
+          };
+        })
+        .catch(() => fetchDmInboxFromHtml());
+    }
+
+    const wrapped = task.finally(() => {
+      settled = true;
+      dmInboxInFlight = null;
+    });
+    if (!settled) dmInboxInFlight = wrapped;
+    return wrapped;
+  }
+
+  function fetchMoreDmInbox(afterCursor, mailboxId) {
+    const cursor = String(afterCursor || dmRelaySessionCache.inboxPageInfo?.endCursor || '').trim();
+    const mbId = String(mailboxId || dmRelaySessionCache.mailboxId || dmRelaySessionCache.inboxPageInfo?.mailboxId || '').trim();
+    if (!cursor || !mbId) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    if (dmInboxMoreInFlight) return dmInboxMoreInFlight;
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
+
+    ensureDmRelayTokens();
+    if (!(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg)) {
+      return Promise.resolve({ ok: false, reason: ERR.NO_TOKENS });
+    }
+
+    const q = (dmRelaySessionCache.mailboxPageQuery && dmRelaySessionCache.mailboxPageQuery.docId)
+      ? dmRelaySessionCache.mailboxPageQuery
+      : DEFAULT_DM_MAILBOX_PAGE_QUERY;
+    const friendlyName = q.friendlyName || DEFAULT_DM_MAILBOX_PAGE_QUERY.friendlyName;
+    const docId = q.docId || DEFAULT_DM_MAILBOX_PAGE_QUERY.docId;
+    const variables = {
+      after: cursor,
+      before: null,
+      first: 10,
+      folder: 'INBOX',
+      last: null,
+      id: mbId,
+      ...pickKnownDmPvFlags(DEFAULT_DM_MAILBOX_PV_FLAGS, q.pvFlags)
+    };
+
+    let settled = false;
+    const task = RC().postGraphql({
+      friendlyName,
+      docId,
+      variables,
+      cacheMode: 'no-store'
+    })
+      .then((res) => {
+        if (res?.reason === ERR.SESSION_EXPIRED) {
+          return { ok: false, reason: ERR.SESSION_EXPIRED };
+        }
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.NETWORK_ERROR };
+        }
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        const mbMeta = extractMailboxMetaFromChunks(chunks);
+        const hasErrors = chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0);
+        if (!mbMeta.found || !mbMeta.threadsByFolder || (hasErrors && !mbMeta.threadsByFolder)) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+
+        let threadsCount = 0;
+        let messagesCount = 0;
+        for (const chunk of chunks) {
+          if (!chunk || typeof chunk !== 'object') continue;
+          const ingestRes = ingestDmBatch(chunk, {
+            source: 'dm-inbox-more-graphql',
+            friendlyName,
+            docId,
+            variables
+          });
+          if (ingestRes) {
+            threadsCount += ingestRes.threadsCount;
+            messagesCount += ingestRes.messagesCount;
+          }
+        }
+
+        const nextMbId = mbMeta.mailboxId || mbId;
+        dmRelaySessionCache.mailboxId = nextMbId;
+        dmRelaySessionCache.inboxPageInfo = {
+          mailboxId: nextMbId,
+          endCursor: mbMeta.endCursor,
+          hasMore: mbMeta.hasMore
+        };
+        return {
+          ok: true,
+          via: 'graphql',
+          threadsCount,
+          messagesCount,
+          mailboxId: nextMbId,
+          endCursor: mbMeta.endCursor,
+          hasMore: mbMeta.hasMore
+        };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }))
       .finally(() => {
-        dmInboxInFlight = null;
+        settled = true;
+        dmInboxMoreInFlight = null;
       });
 
-    dmInboxInFlight = task;
+    if (!settled) dmInboxMoreInFlight = task;
     return task;
   }
 
-  function fetchDmThreadMessages(threadId) {
-    const tid = String(threadId || '').trim();
-    if (!tid) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
-    if (dmThreadFetchInFlight.has(tid)) return dmThreadFetchInFlight.get(tid);
-    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: 'unavailable' });
+  function fetchDmThreadMessagesFromHtml(tid) {
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE, messagesCount: 0 });
 
     const origin = getBaseOrigin();
     const candidates = [
@@ -191,10 +495,10 @@
       }).then((resp) => {
         const finalUrl = String(resp?.url || '');
         if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
-          return { ok: false, reason: 'session_expired', messagesCount: 0 };
+          return { ok: false, reason: ERR.SESSION_EXPIRED, messagesCount: 0 };
         }
         if (!resp || !resp.ok) {
-          return { ok: false, reason: 'http_error', messagesCount: 0 };
+          return { ok: false, reason: ERR.HTTP_ERROR, messagesCount: 0 };
         }
         return resp.text().then((html) => {
           const blocks = extractJsonScriptsFromHtml(html);
@@ -222,19 +526,20 @@
               }
             } catch (_) {}
           }
-          return { ok: true, threadsCount, messagesCount };
+          return { ok: true, via: 'html', threadsCount, messagesCount };
         });
       });
 
-    const task = tryUrl(candidates[0])
+    return tryUrl(candidates[0])
       .then((firstRes) => {
-        if (firstRes?.reason === 'session_expired') return firstRes;
+        if (firstRes?.reason === ERR.SESSION_EXPIRED) return firstRes;
         if (firstRes?.ok && firstRes.messagesCount > 0) return firstRes;
         return tryUrl(candidates[1]).then((secRes) => {
-          if (secRes?.reason === 'session_expired') return secRes;
+          if (secRes?.reason === ERR.SESSION_EXPIRED) return secRes;
           if (secRes?.ok) {
             return {
               ok: true,
+              via: 'html',
               threadsCount: (firstRes?.threadsCount || 0) + (secRes.threadsCount || 0),
               messagesCount: (firstRes?.messagesCount || 0) + (secRes.messagesCount || 0)
             };
@@ -244,14 +549,95 @@
       })
       .catch((err) => {
         console.warn('[TCO] fetchDmThreadMessages failed:', err);
-        return { ok: false, reason: 'network_error', messagesCount: 0 };
-      })
-      .finally(() => {
-        dmThreadFetchInFlight.delete(tid);
+        return { ok: false, reason: ERR.NETWORK_ERROR, messagesCount: 0 };
       });
+  }
 
-    dmThreadFetchInFlight.set(tid, task);
-    return task;
+  function fetchDmThreadMessages(threadId) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    if (dmThreadFetchInFlight.has(tid)) return dmThreadFetchInFlight.get(tid);
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
+
+    ensureDmRelayTokens();
+    const hasTokens = Boolean(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg);
+    let settled = false;
+
+    let task;
+    if (!hasTokens) {
+      task = fetchDmThreadMessagesFromHtml(tid);
+    } else {
+      const q = (dmRelaySessionCache.containerQuery && dmRelaySessionCache.containerQuery.docId)
+        ? dmRelaySessionCache.containerQuery
+        : DEFAULT_DM_CONTAINER_QUERY;
+      const friendlyName = q.friendlyName || DEFAULT_DM_CONTAINER_QUERY.friendlyName;
+      const docId = q.docId || DEFAULT_DM_CONTAINER_QUERY.docId;
+      const variables = {
+        min_uq_seq_id: 0,
+        thread_fbid: tid,
+        ...pickKnownDmPvFlags(DEFAULT_DM_MESSAGE_LIST_PV_FLAGS, q.pvFlags)
+      };
+
+      task = RC().postGraphql({
+        friendlyName,
+        docId,
+        variables,
+        cacheMode: 'no-store'
+      })
+        .then((res) => {
+          if (res?.reason === ERR.SESSION_EXPIRED) {
+            return { ok: false, reason: ERR.SESSION_EXPIRED, messagesCount: 0 };
+          }
+          if (!res?.ok) {
+            return fetchDmThreadMessagesFromHtml(tid);
+          }
+          const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+          const threadMeta = extractSlideThreadMetaFromChunks(chunks);
+          const hasErrors = chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0);
+          if (!threadMeta.found || (hasErrors && !threadMeta.slideThread)) {
+            return fetchDmThreadMessagesFromHtml(tid);
+          }
+
+          let threadsCount = 0;
+          let messagesCount = 0;
+          for (const chunk of chunks) {
+            if (!chunk || typeof chunk !== 'object') continue;
+            const ingestRes = ingestDmBatch(
+              chunk,
+              { source: 'dm-thread-graphql', friendlyName, docId, variables },
+              tid,
+              { targetThreadId: tid }
+            );
+            if (ingestRes) {
+              threadsCount += ingestRes.threadsCount;
+              messagesCount += ingestRes.messagesCount;
+            }
+          }
+
+          const storePi = TCO.Store?.getDmPageInfo?.(tid) || null;
+          const endCursor = threadMeta.endCursor || storePi?.endCursor || '';
+          const hasMore = typeof threadMeta.hasMore === 'boolean'
+            ? threadMeta.hasMore
+            : Boolean(storePi?.hasMore);
+          return {
+            ok: true,
+            via: 'graphql',
+            threadsCount,
+            messagesCount,
+            readReceipts: threadMeta.readReceipts,
+            endCursor,
+            hasMore
+          };
+        })
+        .catch(() => fetchDmThreadMessagesFromHtml(tid));
+    }
+
+    const wrapped = task.finally(() => {
+      settled = true;
+      dmThreadFetchInFlight.delete(tid);
+    });
+    if (!settled) dmThreadFetchInFlight.set(tid, wrapped);
+    return wrapped;
   }
 
   const DM_QUERY_FRIENDLY_RE = /Slide.*Message|THMessaging.*Message|BarcelonaMessages|Direct.*Message|Thread.*Message|Message.*Pagination|MessageList/i;
@@ -263,6 +649,9 @@
   const DM_MARK_READ_MUTATION_RE = /^WmiSlideThreadMutationsMarkReadMutation$/i;
   const DM_SET_REACTION_MUTATION_RE = /^WmiSlideSetReactionMutation$/i;
   const DM_REMOVE_REACTION_MUTATION_RE = /^WmiSlideRemoveReactionMutation$/i;
+  const DM_MAILBOX_QUERY_RE = /^BarcelonaMessagesThreadListMailboxQuery$/i;
+  const DM_MAILBOX_PAGE_QUERY_RE = /^BarcelonaMessagesThreadListPaginationQuery$/i;
+  const DM_CONTAINER_QUERY_RE = /^BarcelonaMessageListContainerQuery$/i;
   const DM_NON_TEXT_SEND_MUTATION_RE = /(?:PostShareMutation|Create1To1Mutation)/i;
   const DEFAULT_DM_MAILBOX_PV_FLAGS = {
     __relay_internal__pv__BarcelonaHasWebFaviconsrelayprovider: false,
@@ -390,6 +779,11 @@
     set fbDtsg(val) {
       if (val) RC()?.setTokens?.({ fbDtsg: String(val) });
     },
+    mailboxQuery: null,
+    mailboxPageQuery: null,
+    containerQuery: null,
+    mailboxId: '',
+    inboxPageInfo: null,
     olderMessagesQuery: null,
     sharePostQuery: null,
     textMessageQuery: null,
@@ -732,6 +1126,53 @@
     }
 
     if (friendlyName && DM_NON_TEXT_SEND_MUTATION_RE.test(friendlyName)) {
+      return false;
+    }
+
+    if (friendlyName && DM_MAILBOX_QUERY_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.mailboxQuery = {
+          friendlyName,
+          docId,
+          pvFlags: { ...harvestedPv }
+        };
+      }
+      if (payloads) {
+        const mbMeta = extractMailboxMetaFromChunks(payloads);
+        if (mbMeta.mailboxId) dmRelaySessionCache.mailboxId = mbMeta.mailboxId;
+        if (mbMeta.threadsByFolder) {
+          dmRelaySessionCache.inboxPageInfo = {
+            mailboxId: mbMeta.mailboxId || dmRelaySessionCache.mailboxId || '',
+            endCursor: mbMeta.endCursor,
+            hasMore: mbMeta.hasMore
+          };
+        }
+      }
+      return false;
+    }
+
+    if (friendlyName && DM_MAILBOX_PAGE_QUERY_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.mailboxPageQuery = {
+          friendlyName,
+          docId,
+          pvFlags: { ...harvestedPv }
+        };
+      }
+      if (vars && typeof vars === 'object' && vars.id !== undefined && vars.id !== null && String(vars.id).trim()) {
+        dmRelaySessionCache.mailboxId = String(vars.id).trim();
+      }
+      return false;
+    }
+
+    if (friendlyName && DM_CONTAINER_QUERY_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.containerQuery = {
+          friendlyName,
+          docId,
+          pvFlags: { ...harvestedPv }
+        };
+      }
       return false;
     }
 
@@ -1176,6 +1617,13 @@
     };
 
     const vars = cloneVarsWithDmParams(q, tid, canUseCursor ? cursor : '', canUseTs ? oldestTs : 0);
+    if (!dmRelaySessionCache.olderMessagesQuery) {
+      const pvPrefix = '__relay_internal__pv__';
+      for (const k of Object.keys(vars)) {
+        if (k.startsWith(pvPrefix)) delete vars[k];
+      }
+      Object.assign(vars, pickKnownDmPvFlags(DEFAULT_DM_MESSAGE_LIST_PV_FLAGS, q.variables));
+    }
     const res = await RC().postGraphql({
       friendlyName: q.friendlyName,
       docId: q.docId,
@@ -2244,6 +2692,7 @@
     readDmSnapshot,
     normalizeDmRelayPayload: (payload, meta = null) => TCO.RelayParser?.normalizeDmPayload?.(payload, meta, { activeThreadId: getDmThreadId() }),
     fetchDmInbox,
+    fetchMoreDmInbox,
     fetchDmThreadMessages,
     ensureDmThreadsLoaded,
     navigateMessages,
@@ -2277,6 +2726,19 @@
     _inspectPaginationCache: () => ({
       lsd: dmRelaySessionCache.lsd,
       fbDtsg: dmRelaySessionCache.fbDtsg,
+      mailboxQuery: dmRelaySessionCache.mailboxQuery
+        ? { ...dmRelaySessionCache.mailboxQuery }
+        : null,
+      mailboxPageQuery: dmRelaySessionCache.mailboxPageQuery
+        ? { ...dmRelaySessionCache.mailboxPageQuery }
+        : null,
+      containerQuery: dmRelaySessionCache.containerQuery
+        ? { ...dmRelaySessionCache.containerQuery }
+        : null,
+      mailboxId: dmRelaySessionCache.mailboxId || '',
+      inboxPageInfo: dmRelaySessionCache.inboxPageInfo
+        ? { ...dmRelaySessionCache.inboxPageInfo }
+        : null,
       olderMessagesQuery: dmRelaySessionCache.olderMessagesQuery
         ? { ...dmRelaySessionCache.olderMessagesQuery }
         : null,

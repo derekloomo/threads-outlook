@@ -4,6 +4,7 @@
   const TCO = (window.TCO = window.TCO || {});
 
   let lastReadingFp = '';
+  const followInFlight = new Set();
 
   function safeStringify(val) {
     try {
@@ -71,7 +72,46 @@
   function followSelectedSidebar(ctx) {
     const store = ctx.store;
     const item = (store.sidebarSuggested || []).find((i) => i.id === store.selectedSidebarId);
-    if (item && TCO.Extractor?.followSidebarEntry?.(item.id)) {
+    if (!item) return;
+
+    const rawUid = String(item.userId ?? item.user_id ?? item.pk ?? '').trim();
+    const numericUid = /^\d+$/.test(rawUid) ? rawUid : '';
+    if (numericUid && typeof TCO.Extractor?.toggleFollowUser === 'function') {
+      if (followInFlight.has(item.id)) return;
+      const prevFollowing = Boolean(item.isFollowing);
+      const shouldFollow = !prevFollowing;
+      item.isFollowing = shouldFollow;
+      lastReadingFp = '';
+      renderParts(ctx, ['list', 'reading']);
+      followInFlight.add(item.id);
+
+      Promise.resolve(TCO.Extractor.toggleFollowUser(numericUid, shouldFollow, { containerModule: 'ig_text_feed_profile' }))
+        .then((res) => {
+          if (res?.ok) {
+            item.isFollowing = typeof res.following === 'boolean' ? res.following : shouldFollow;
+            lastReadingFp = '';
+            renderParts(ctx, ['list', 'reading']);
+          } else {
+            item.isFollowing = prevFollowing;
+            lastReadingFp = '';
+            renderParts(ctx, ['list', 'reading']);
+            if (res?.reason === TCO.ERR?.SESSION_EXPIRED) {
+              ctx.toast?.(store.t?.()?.toasts?.sessionExpired || 'Session expired');
+            }
+          }
+        })
+        .catch(() => {
+          item.isFollowing = prevFollowing;
+          lastReadingFp = '';
+          renderParts(ctx, ['list', 'reading']);
+        })
+        .finally(() => {
+          followInFlight.delete(item.id);
+        });
+      return;
+    }
+
+    if (TCO.Extractor?.followSidebarEntry?.(item.id)) {
       setTimeout(() => TCO.Runtime?.resync?.(), 600);
     }
   }

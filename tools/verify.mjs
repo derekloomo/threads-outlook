@@ -9709,7 +9709,632 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     );
   }
 
+  // 65. Native DM mailbox/container GraphQL reads & sidebar toggleFollowUser wiring (synthetic fixtures only)
+  {
+    casesRun++;
+    const mkDmReadVm65 = (pathname = '/messages') => {
+      const calls = [];
+      let handler = () => mkSyncThenable({ ok: false, status: 500, url: '', text: () => mkSyncThenable('') });
+      const sb = {
+        console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+        URL,
+        URLSearchParams,
+        RegExp,
+        JSON,
+        Map,
+        Set,
+        WeakMap,
+        WeakSet,
+        Date,
+        Math,
+        Object,
+        Array,
+        Number,
+        String,
+        Boolean,
+        Error,
+        TypeError,
+        BigInt,
+        Promise: { resolve: (v) => (v && typeof v.then === 'function' ? v : mkSyncThenable(v)), reject: (e) => mkSyncThenable(e, true) },
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        requestAnimationFrame: (fn) => fn(),
+        location: { href: `https://www.threads.com${pathname}`, origin: 'https://www.threads.com', protocol: 'https:', pathname },
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        window: null,
+        self: null,
+        globalThis: null,
+        fetch: (url, init) => {
+          calls.push({ url, init });
+          return handler(url, init);
+        },
+        document: {
+          body: { contains: () => true },
+          cookie: 'csrftoken=syn_csrf_65',
+          visibilityState: 'visible',
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          addEventListener() {},
+          removeEventListener() {}
+        }
+      };
+      sb.window = sb;
+      sb.self = sb;
+      sb.globalThis = sb;
+      const ctx = vm.createContext(sb);
+      for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/dm-adapter.js']) {
+        new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(ctx);
+      }
+      sb.window.TCO.RelayClient.setTokens({ lsd: 'SYN_LSD_65', fbDtsg: 'SYN_DTSG_65' });
+      const vmStore = new sb.window.TCO.Store(sb.window.TCO.DEFAULT_CONFIG);
+      return { vmTco: sb.window.TCO, vmStore, calls, setHandler: (fn) => { handler = fn; } };
+    };
+    const pvKeysOf65 = (obj) => Object.keys(obj || {}).filter((k) => k.startsWith('__relay_internal__pv__'));
+    const uuidRe65 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    const mkGql65 = (obj) => mkSyncThenable({
+      ok: true,
+      status: 200,
+      url: 'https://www.threads.com/api/graphql',
+      text: () => mkSyncThenable('for (;;);\n' + JSON.stringify(obj))
+    });
+
+    // 65a: fetchDmInbox -> 30199686439643339, fetchMoreDmInbox -> 29370363039281326, fallback & 401 guard
+    const dm65 = mkDmReadVm65('/messages');
+    const learnedMb65 = dm65.vmTco.DmAdapter._learnDmQueryFromMeta({
+      friendlyName: 'BarcelonaMessagesThreadListMailboxQuery',
+      docId: '30199686439643339',
+      variables: { folder: 'INBOX' }
+    }, null);
+    const learnedMbPage65 = dm65.vmTco.DmAdapter._learnDmQueryFromMeta({
+      friendlyName: 'BarcelonaMessagesThreadListPaginationQuery',
+      docId: '29370363039281326',
+      variables: { id: 'SYN_MB_65', after: 'SYN_MB_C0' }
+    }, null);
+    const learnedCont65 = dm65.vmTco.DmAdapter._learnDmQueryFromMeta({
+      friendlyName: 'BarcelonaMessageListContainerQuery',
+      docId: '30381779834772706',
+      variables: { thread_fbid: 'SYN_TID_65' }
+    }, null);
+    const cache65 = dm65.vmTco.DmAdapter._inspectPaginationCache();
+    assert(
+      learnedMb65 === false && learnedMbPage65 === false && learnedCont65 === false &&
+      cache65.olderMessagesQuery === null &&
+      cache65.mailboxQuery?.docId === '30199686439643339' &&
+      cache65.mailboxPageQuery?.docId === '29370363039281326' &&
+      cache65.containerQuery?.docId === '30381779834772706',
+      `65a learnDmQueryFromMeta caching mismatch: ${JSON.stringify(cache65)}`
+    );
+
+    dm65.setHandler(() => mkGql65({
+      data: {
+        get_slide_mailbox_for_iris_subscription: {
+          id: 'SYN_MB_65',
+          threads_by_folder: {
+            edges: [{
+              node: {
+                __typename: 'SlideThread',
+                id: 'SYN_TID_65_A',
+                as_micg_interface: {
+                  __isTHMessagingViewerThread: true,
+                  id: 'SYN_TID_65_A',
+                  thread_title: 'Syn Inbox A',
+                  timestamp_ms: '1732100000000',
+                  participants: { nodes: [] }
+                }
+              }
+            }],
+            page_info: { end_cursor: 'SYN_MB_CUR_1', has_next_page: true }
+          }
+        }
+      }
+    }));
+    let inboxRes65 = null;
+    dm65.vmTco.DmAdapter.fetchDmInbox().then((r) => { inboxRes65 = r; });
+    const mbParams65 = new URLSearchParams(dm65.calls[0]?.init?.body || '');
+    const mbVars65 = JSON.parse(mbParams65.get('variables') || '{}');
+    assert(
+      mbParams65.get('doc_id') === '30199686439643339' &&
+      mbParams65.get('fb_api_req_friendly_name') === 'BarcelonaMessagesThreadListMailboxQuery' &&
+      mbVars65.folder === 'INBOX' &&
+      mbVars65.is_unfiltered === true &&
+      uuidRe65.test(mbVars65.device_id_for_iris_subscription || '') &&
+      pvKeysOf65(mbVars65).length === 11 &&
+      inboxRes65?.ok === true && inboxRes65?.via === 'graphql' &&
+      inboxRes65?.mailboxId === 'SYN_MB_65' &&
+      inboxRes65?.endCursor === 'SYN_MB_CUR_1' &&
+      inboxRes65?.hasMore === true &&
+      Boolean(dm65.vmStore.entities.dmThreads.SYN_TID_65_A),
+      `65a fetchDmInbox mismatch: doc=${mbParams65.get('doc_id')} pv=${pvKeysOf65(mbVars65).length} res=${JSON.stringify(inboxRes65)}`
+    );
+
+    dm65.calls.length = 0;
+    dm65.setHandler(() => mkGql65({
+      data: {
+        fetch__SlideMailbox: {
+          id: 'SYN_MB_65',
+          threads_by_folder: {
+            edges: [{
+              node: {
+                __typename: 'SlideThread',
+                id: 'SYN_TID_65_B',
+                as_micg_interface: {
+                  __isTHMessagingViewerThread: true,
+                  id: 'SYN_TID_65_B',
+                  thread_title: 'Syn Inbox B',
+                  timestamp_ms: '1732090000000',
+                  participants: { nodes: [] }
+                }
+              }
+            }],
+            page_info: { end_cursor: 'SYN_MB_CUR_2', has_next_page: false }
+          }
+        }
+      }
+    }));
+    let moreInboxRes65 = null;
+    dm65.vmTco.DmAdapter.fetchMoreDmInbox().then((r) => { moreInboxRes65 = r; });
+    const mbpParams65 = new URLSearchParams(dm65.calls[0]?.init?.body || '');
+    const mbpVars65 = JSON.parse(mbpParams65.get('variables') || '{}');
+    assert(
+      mbpParams65.get('doc_id') === '29370363039281326' &&
+      mbpParams65.get('fb_api_req_friendly_name') === 'BarcelonaMessagesThreadListPaginationQuery' &&
+      mbpVars65.after === 'SYN_MB_CUR_1' &&
+      mbpVars65.before === null &&
+      mbpVars65.first === 10 &&
+      mbpVars65.folder === 'INBOX' &&
+      mbpVars65.last === null &&
+      mbpVars65.id === 'SYN_MB_65' &&
+      pvKeysOf65(mbpVars65).length === 11 &&
+      moreInboxRes65?.ok === true && moreInboxRes65?.via === 'graphql' &&
+      moreInboxRes65?.endCursor === 'SYN_MB_CUR_2' &&
+      moreInboxRes65?.hasMore === false &&
+      Boolean(dm65.vmStore.entities.dmThreads.SYN_TID_65_B),
+      `65a fetchMoreDmInbox mismatch: doc=${mbpParams65.get('doc_id')} vars=${JSON.stringify(mbpVars65)} res=${JSON.stringify(moreInboxRes65)}`
+    );
+
+    // HTTP 500 on GraphQL -> falls back to /messages HTML
+    dm65.calls.length = 0;
+    dm65.setHandler((url) => {
+      if (String(url).includes('/api/graphql')) {
+        return mkSyncThenable({ ok: false, status: 500, url, text: () => mkSyncThenable('') });
+      }
+      return mkSyncThenable({ ok: true, status: 200, url: 'https://www.threads.com/messages', text: () => mkSyncThenable('<html></html>') });
+    });
+    let fbInboxRes65 = null;
+    dm65.vmTco.DmAdapter.fetchDmInbox().then((r) => { fbInboxRes65 = r; });
+    assert(
+      dm65.calls.length === 2 &&
+      String(dm65.calls[1].url).endsWith('/messages') &&
+      fbInboxRes65?.ok === true && fbInboxRes65?.via === 'html',
+      `65a fetchDmInbox HTML fallback mismatch: calls=${dm65.calls.map((c) => c.url).join(',')} res=${JSON.stringify(fbInboxRes65)}`
+    );
+
+    // HTTP 401 -> session_expired, NO HTML fallback
+    dm65.calls.length = 0;
+    dm65.setHandler(() => mkSyncThenable({ ok: false, status: 401, url: 'https://www.threads.com/api/graphql', text: () => mkSyncThenable('') }));
+    let authInboxRes65 = null;
+    dm65.vmTco.DmAdapter.fetchDmInbox().then((r) => { authInboxRes65 = r; });
+    assert(
+      dm65.calls.length === 1 && authInboxRes65?.ok === false && authInboxRes65?.reason === 'session_expired',
+      `65a fetchDmInbox 401 guard mismatch: calls=${dm65.calls.length} res=${JSON.stringify(authInboxRes65)}`
+    );
+
+    // 65b: fetchDmThreadMessages -> 30381779834772706, read_receipts, fallback & 401 guard
+    dm65.calls.length = 0;
+    dm65.setHandler(() => mkGql65({
+      data: {
+        get_slide_thread: {
+          id: 'SYN_TID_65_A',
+          read_receipts: [{ user_fbid: 'syn_u_1', timestamp_ms: '1732100001000' }],
+          messages: {
+            edges: [{
+              node: {
+                as_micg_interface: {
+                  message_id: 'SYN_MSG_65_1',
+                  timestamp_ms: '1732100001000',
+                  text: 'hello syn container',
+                  is_sent_by_viewer: false
+                }
+              }
+            }],
+            page_info: { end_cursor: 'SYN_MSG_CUR_1', has_next_page: true, has_previous_page: false }
+          }
+        }
+      }
+    }));
+    let thRes65 = null;
+    dm65.vmTco.DmAdapter.fetchDmThreadMessages('SYN_TID_65_A').then((r) => { thRes65 = r; });
+    const thParams65 = new URLSearchParams(dm65.calls[0]?.init?.body || '');
+    const thVars65 = JSON.parse(thParams65.get('variables') || '{}');
+    assert(
+      thParams65.get('doc_id') === '30381779834772706' &&
+      thParams65.get('fb_api_req_friendly_name') === 'BarcelonaMessageListContainerQuery' &&
+      thVars65.thread_fbid === 'SYN_TID_65_A' &&
+      pvKeysOf65(thVars65).length === 7 &&
+      thRes65?.ok === true && thRes65?.via === 'graphql' &&
+      thRes65?.messagesCount === 1 &&
+      thRes65?.endCursor === 'SYN_MSG_CUR_1' &&
+      thRes65?.hasMore === true &&
+      Array.isArray(thRes65?.readReceipts) && thRes65.readReceipts.length === 1 &&
+      dm65.vmStore.getDmPageInfo('SYN_TID_65_A')?.endCursor === 'SYN_MSG_CUR_1' &&
+      dm65.vmStore.getDmPageInfo('SYN_TID_65_A')?.hasMore === true,
+      `65b fetchDmThreadMessages mismatch: doc=${thParams65.get('doc_id')} pv=${pvKeysOf65(thVars65).length} res=${JSON.stringify(thRes65)}`
+    );
+
+    dm65.calls.length = 0;
+    dm65.setHandler(() => mkSyncThenable({ ok: false, status: 401, url: 'https://www.threads.com/api/graphql', text: () => mkSyncThenable('') }));
+    let authThRes65 = null;
+    dm65.vmTco.DmAdapter.fetchDmThreadMessages('SYN_TID_65_A').then((r) => { authThRes65 = r; });
+    assert(
+      dm65.calls.length === 1 && authThRes65?.ok === false && authThRes65?.reason === 'session_expired',
+      `65b fetchDmThreadMessages 401 guard mismatch: calls=${dm65.calls.length} res=${JSON.stringify(authThRes65)}`
+    );
+
+  }
+
   return casesRun;
+}
+
+async function runAsyncFixtureTests() {
+  let asyncCases = 0;
+  const assert = (cond, msg) => {
+    if (!cond) throw new Error(msg);
+  };
+
+  // 66. Async integration tests: cold-start loadOlderDm (30080395308231162) & createNewPost/replyToPost REST-first + fallback (synthetic fixtures only)
+  const mkAsyncVm66 = (pathname, scripts) => {
+    const calls = [];
+    let domQueries = 0;
+    let handler = async () => ({ ok: false, status: 500, url: '', text: async () => '' });
+    const sb = {
+      console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+      URL,
+      URLSearchParams,
+      RegExp,
+      JSON,
+      Map,
+      Set,
+      WeakMap,
+      WeakSet,
+      Date,
+      Math,
+      Object,
+      Array,
+      Number,
+      String,
+      Boolean,
+      Error,
+      TypeError,
+      BigInt,
+      Promise,
+      setTimeout: (fn) => { setTimeout(fn, 0); return 0; },
+      clearTimeout: () => {},
+      requestAnimationFrame: (fn) => fn(),
+      location: { href: `https://www.threads.com${pathname}`, origin: 'https://www.threads.com', protocol: 'https:', pathname },
+      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      window: null,
+      self: null,
+      globalThis: null,
+      fetch: (url, init) => {
+        calls.push({ url: String(url), init });
+        return handler(url, init);
+      },
+      document: {
+        body: { contains: () => true },
+        cookie: 'csrftoken=syn_csrf_66',
+        visibilityState: 'visible',
+        querySelector: (sel) => {
+          if (!/jazoest|lsd|fb_dtsg/i.test(String(sel || ''))) domQueries++;
+          return null;
+        },
+        querySelectorAll: (sel) => {
+          if (!/script/i.test(String(sel || ''))) domQueries++;
+          return [];
+        },
+        addEventListener() {},
+        removeEventListener() {}
+      }
+    };
+    sb.window = sb;
+    sb.self = sb;
+    sb.globalThis = sb;
+    const ctx = vm.createContext(sb);
+    for (const rel of scripts) {
+      new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(ctx);
+    }
+    sb.window.TCO.RelayClient?.setTokens?.({ lsd: 'SYN_LSD_66', fbDtsg: 'SYN_DTSG_66' });
+    const vmStore = new sb.window.TCO.Store(sb.window.TCO.DEFAULT_CONFIG);
+    return {
+      vmTco: sb.window.TCO,
+      vmStore,
+      calls,
+      getDomQueries: () => domQueries,
+      resetCounts: () => { calls.length = 0; domQueries = 0; },
+      setHandler: (fn) => { handler = fn; }
+    };
+  };
+
+  // 66a: loadOlderDm cold-start uses DEFAULT_DM_OLD_MESSAGES_QUERY (30080395308231162)
+  asyncCases++;
+  {
+    const dm66 = mkAsyncVm66('/messages/t/SYN_TID_66', [
+      'app/config.js', 'app/core/relay-client.js', 'app/schema.js',
+      'app/extractors/relay-parser.js', 'app/core/store.js',
+      'app/extractors/dom-utils.js', 'app/extractors/dm-adapter.js'
+    ]);
+    dm66.vmStore.upsertDmData({
+      threads: [{ id: 'SYN_TID_66', name: 'Syn Old Partner', lastActivityAt: 1732200000000 }],
+      messagesByThreadId: {
+        SYN_TID_66: [{ id: 'SYN_M_NEW', kind: 'message', isSelf: false, text: 'newest syn', timestamp: 1732200000000 }]
+      }
+    });
+    dm66.vmStore.commitDmPageInfo('SYN_TID_66', {
+      endCursor: 'SYN_OLD_CUR_1',
+      hasNextPage: true,
+      hasPreviousPage: false,
+      hasMore: true,
+      fromInboxList: false
+    });
+    dm66.setHandler(async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://www.threads.com/api/graphql',
+      text: async () => 'for (;;);\n' + JSON.stringify({
+        data: {
+          fetch__SlideThread: {
+            id: 'SYN_TID_66',
+            messages: {
+              edges: [{
+                node: {
+                  as_micg_interface: {
+                    message_id: 'SYN_M_OLD',
+                    timestamp_ms: '1732199000000',
+                    text: 'older syn msg',
+                    is_sent_by_viewer: false
+                  }
+                }
+              }],
+              page_info: { end_cursor: 'SYN_OLD_CUR_2', has_next_page: true, has_previous_page: false }
+            }
+          }
+        }
+      })
+    }));
+    const oldRes66 = await dm66.vmTco.DmAdapter.loadOlderDm('SYN_TID_66');
+    const oldP66 = new URLSearchParams(dm66.calls[0]?.init?.body || '');
+    const oldV66 = JSON.parse(oldP66.get('variables') || '{}');
+    const oldPvCount66 = Object.keys(oldV66).filter((k) => k.startsWith('__relay_internal__pv__')).length;
+    assert(
+      dm66.vmTco.DmAdapter._inspectPaginationCache().olderMessagesQuery === null &&
+      oldP66.get('doc_id') === '30080395308231162' &&
+      oldP66.get('fb_api_req_friendly_name') === 'BarcelonaMessageListPaginationQuery' &&
+      oldV66.id === 'SYN_TID_66' &&
+      oldV66.after === 'SYN_OLD_CUR_1' &&
+      oldV66.before === null &&
+      oldV66.first === 20 &&
+      oldV66.has_live_chats === true &&
+      oldV66.last === null &&
+      oldPvCount66 === 7 &&
+      oldRes66?.ok === true && oldRes66?.via === 'graphql' && oldRes66?.addedCount === 1 && oldRes66?.hasMore === true,
+      `66a loadOlderDm cold-start mismatch: doc=${oldP66.get('doc_id')} pv=${oldPvCount66} vars=${JSON.stringify(oldV66)} res=${JSON.stringify(oldRes66)}`
+    );
+  }
+
+  // 66b & 66c: createNewPost / replyToPost REST-first, file bypass, api_error fallback, 401 no-fallback
+  asyncCases++;
+  {
+    const fd66 = mkAsyncVm66('/', [
+      'app/config.js', 'app/core/relay-client.js', 'app/schema.js',
+      'app/extractors/relay-parser.js', 'app/core/store.js',
+      'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js'
+    ]);
+    fd66.vmStore.ingestBatch({
+      schemaVersion: fd66.vmTco.Schema.SCHEMA_VERSION,
+      entities: {
+        posts: {
+          SYN_CODE_66: fd66.vmTco.Schema.createPostRecord({ id: 'SYN_CODE_66', pk: '9900006601', text: 'seed syn', author: { username: 'syn_author' } })
+        },
+        users: {},
+        replies: {},
+        dmThreads: {},
+        dmMessages: {}
+      },
+      collections: { feedIds: ['SYN_CODE_66'], feedsByKey: { for_you: ['SYN_CODE_66'] } }
+    }, { commitFeed: true });
+
+    // 66b: createNewPost pure text -> REST only, zero DOM queries
+    fd66.resetCounts();
+    fd66.setHandler(async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://www.threads.com/api/v1/media/configure_text_only_post/',
+      text: async () => JSON.stringify({ status: 'ok', media: { id: 'syn_np_1' } })
+    }));
+    const npOk = await fd66.vmTco.FeedAdapter.createNewPost('hello syn post');
+    assert(
+      npOk?.ok === true && npOk?.via === 'rest' && fd66.calls.length === 1 && fd66.getDomQueries() === 0,
+      `66b createNewPost REST-first mismatch: res=${JSON.stringify(npOk)} calls=${fd66.calls.length} dom=${fd66.getDomQueries()}`
+    );
+
+    // createNewPost with local image -> skip REST, enter DOM flow
+    fd66.resetCounts();
+    const npFile = await fd66.vmTco.FeedAdapter.createNewPost('with img', [{ name: 'syn.png' }]);
+    assert(
+      fd66.calls.length === 0 && fd66.getDomQueries() > 0 && npFile?.ok === false && npFile?.reason === 'no_create_button',
+      `66b createNewPost file bypass mismatch: res=${JSON.stringify(npFile)} calls=${fd66.calls.length} dom=${fd66.getDomQueries()}`
+    );
+
+    // createNewPost REST api_error -> fallback to DOM flow
+    fd66.resetCounts();
+    fd66.setHandler(async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://www.threads.com/api/v1/media/configure_text_only_post/',
+      text: async () => JSON.stringify({ status: 'fail' })
+    }));
+    const npFallback = await fd66.vmTco.FeedAdapter.createNewPost('fallback post');
+    assert(
+      fd66.calls.length === 1 && fd66.getDomQueries() > 0 && npFallback?.ok === false && npFallback?.reason === 'no_create_button',
+      `66b createNewPost api_error fallback mismatch: res=${JSON.stringify(npFallback)} calls=${fd66.calls.length} dom=${fd66.getDomQueries()}`
+    );
+
+    // createNewPost REST 401 -> session_expired, NO DOM fallback
+    fd66.resetCounts();
+    fd66.setHandler(async () => ({
+      ok: false,
+      status: 401,
+      url: 'https://www.threads.com/api/v1/media/configure_text_only_post/',
+      text: async () => ''
+    }));
+    const npAuth = await fd66.vmTco.FeedAdapter.createNewPost('auth expired post');
+    assert(
+      fd66.calls.length === 1 && fd66.getDomQueries() === 0 && npAuth?.ok === false && npAuth?.reason === 'session_expired',
+      `66b createNewPost 401 guard mismatch: res=${JSON.stringify(npAuth)} calls=${fd66.calls.length} dom=${fd66.getDomQueries()}`
+    );
+
+    // 66c: replyToPost pure text -> REST with reply_id, zero DOM queries
+    fd66.resetCounts();
+    fd66.setHandler(async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://www.threads.com/api/v1/media/configure_text_only_post/',
+      text: async () => JSON.stringify({ status: 'ok', media: { id: 'syn_rp_1' } })
+    }));
+    const rpOk = await fd66.vmTco.FeedAdapter.replyToPost('SYN_CODE_66', 'hello syn reply');
+    const rpParams66 = new URLSearchParams(fd66.calls[0]?.init?.body || '');
+    const rpInfo66 = JSON.parse(rpParams66.get('text_post_app_info') || '{}');
+    assert(
+      rpOk?.ok === true && rpOk?.via === 'rest' &&
+      fd66.calls.length === 1 && fd66.getDomQueries() === 0 &&
+      rpInfo66.reply_id === '9900006601' &&
+      rpInfo66.entry_point === 'create_reply',
+      `66c replyToPost REST-first mismatch: res=${JSON.stringify(rpOk)} info=${JSON.stringify(rpInfo66)} dom=${fd66.getDomQueries()}`
+    );
+
+    // replyToPost with local image -> skip REST, enter DOM flow
+    fd66.resetCounts();
+    const rpFile = await fd66.vmTco.FeedAdapter.replyToPost('SYN_CODE_66', 'with img', [{ name: 'syn.png' }]);
+    assert(
+      fd66.calls.length === 0 && fd66.getDomQueries() > 0 && rpFile?.ok === false && rpFile?.reason === 'no_reply_button',
+      `66c replyToPost file bypass mismatch: res=${JSON.stringify(rpFile)} calls=${fd66.calls.length} dom=${fd66.getDomQueries()}`
+    );
+
+    // replyToPost REST api_error -> fallback to DOM flow
+    fd66.resetCounts();
+    fd66.setHandler(async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://www.threads.com/api/v1/media/configure_text_only_post/',
+      text: async () => JSON.stringify({ status: 'fail' })
+    }));
+    const rpFallback = await fd66.vmTco.FeedAdapter.replyToPost('SYN_CODE_66', 'fallback reply');
+    assert(
+      fd66.calls.length === 1 && fd66.getDomQueries() > 0 && rpFallback?.ok === false && rpFallback?.reason === 'no_reply_button',
+      `66c replyToPost api_error fallback mismatch: res=${JSON.stringify(rpFallback)} calls=${fd66.calls.length} dom=${fd66.getDomQueries()}`
+    );
+
+    // replyToPost REST 401 -> session_expired, NO DOM fallback
+    fd66.resetCounts();
+    fd66.setHandler(async () => ({
+      ok: false,
+      status: 401,
+      url: 'https://www.threads.com/api/v1/media/configure_text_only_post/',
+      text: async () => ''
+    }));
+    const rpAuth = await fd66.vmTco.FeedAdapter.replyToPost('SYN_CODE_66', 'auth expired reply');
+    assert(
+      fd66.calls.length === 1 && fd66.getDomQueries() === 0 && rpAuth?.ok === false && rpAuth?.reason === 'session_expired',
+      `66c replyToPost 401 guard mismatch: res=${JSON.stringify(rpAuth)} calls=${fd66.calls.length} dom=${fd66.getDomQueries()}`
+    );
+  }
+
+  // 66d: sidebar-view.js prefers toggleFollowUser when numeric userId exists; rolls back on failure; falls back without userId
+  asyncCases++;
+  {
+    const sb66 = mkAsyncVm66('/', [
+      'app/config.js', 'app/schema.js', 'app/core/dom.js',
+      'app/core/store.js', 'app/core/view-registry.js', 'app/views/sidebar-view.js'
+    ]);
+    const followGqlCalls = [];
+    const followDomCalls = [];
+    const toasts = [];
+    sb66.vmStore.folder = 'suggested';
+    sb66.vmStore.sidebarSuggested = [
+      { id: 'syn_sb_num', kind: 'suggested', username: 'syn_user_num', userId: '990000651', isFollowing: false },
+      { id: 'syn_sb_nonum', kind: 'suggested', username: 'syn_user_nonum', isFollowing: false }
+    ];
+    const sbCtx = {
+      store: sb66.vmStore,
+      render() {},
+      renderAll() {},
+      toast(msg) { toasts.push(msg); }
+    };
+    const drain = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Success path with numeric userId
+    sb66.vmStore.selectedSidebarId = 'syn_sb_num';
+    sb66.vmTco.Extractor = {
+      toggleFollowUser: async (uid, shouldFollow, opts) => {
+        followGqlCalls.push({ uid, shouldFollow, opts });
+        return { ok: true, following: shouldFollow, via: 'graphql' };
+      },
+      followSidebarEntry: (id) => {
+        followDomCalls.push(id);
+        return true;
+      }
+    };
+    sb66.vmTco.SidebarView.module.actions['sidebar-follow'](sbCtx);
+    await drain();
+    assert(
+      followGqlCalls.length === 1 &&
+      followGqlCalls[0].uid === '990000651' &&
+      followGqlCalls[0].shouldFollow === true &&
+      followDomCalls.length === 0 &&
+      sb66.vmStore.sidebarSuggested[0].isFollowing === true,
+      `66d sidebar numeric toggleFollowUser mismatch: gql=${JSON.stringify(followGqlCalls)} dom=${JSON.stringify(followDomCalls)} isFollowing=${sb66.vmStore.sidebarSuggested[0].isFollowing}`
+    );
+
+    // Failure rollback path (after followInFlight released)
+    followGqlCalls.length = 0;
+    sb66.vmTco.Extractor.toggleFollowUser = async (uid, shouldFollow) => {
+      followGqlCalls.push({ uid, shouldFollow });
+      return { ok: false, reason: 'graphql_error' };
+    };
+    sb66.vmTco.SidebarView.module.actions['sidebar-follow'](sbCtx);
+    await drain();
+    assert(
+      followGqlCalls.length === 1 &&
+      followGqlCalls[0].shouldFollow === false &&
+      sb66.vmStore.sidebarSuggested[0].isFollowing === true,
+      `66d sidebar toggleFollowUser failure must roll back isFollowing to true, got ${sb66.vmStore.sidebarSuggested[0].isFollowing}`
+    );
+
+    // session_expired rollback + toast
+    followGqlCalls.length = 0;
+    toasts.length = 0;
+    sb66.vmTco.Extractor.toggleFollowUser = async () => ({ ok: false, reason: 'session_expired' });
+    sb66.vmTco.SidebarView.module.actions['sidebar-follow'](sbCtx);
+    await drain();
+    assert(
+      sb66.vmStore.sidebarSuggested[0].isFollowing === true && toasts.length === 1,
+      `66d sidebar session_expired must roll back and toast, isFollowing=${sb66.vmStore.sidebarSuggested[0].isFollowing} toasts=${toasts.length}`
+    );
+
+    // Missing numeric userId falls back to followSidebarEntry
+    followGqlCalls.length = 0;
+    followDomCalls.length = 0;
+    sb66.vmStore.selectedSidebarId = 'syn_sb_nonum';
+    sb66.vmTco.SidebarView.module.actions['sidebar-follow'](sbCtx);
+    await drain();
+    assert(
+      followGqlCalls.length === 0 &&
+      followDomCalls.length === 1 &&
+      followDomCalls[0] === 'syn_sb_nonum',
+      `66d sidebar without numeric userId must fall back to followSidebarEntry, gql=${JSON.stringify(followGqlCalls)} dom=${JSON.stringify(followDomCalls)}`
+    );
+  }
+
+  return asyncCases;
 }
 
 function runMainWorldSmokeTest(manifest, errors) {
@@ -10031,17 +10656,21 @@ export function verify({ throwOnError = true } = {}) {
 }
 
 if (isDirectRun(import.meta.url)) {
-  try {
-    const result = verify();
-    console.log(
-      `[verify] OK — v${result.versionName || result.version} (${result.checkedFiles.length} referenced files verified, ${result.jsFiles.length} JS syntax OK, 0 orphan app JS, config/patterns parity OK, ${result.smokeLoadedCount}-script vm smoke OK, ${result.i18nKeyCount} i18n keys parity OK, ${result.fixtureCases} offline fixtures OK)`
-    );
-  } catch (err) {
-    console.error('[verify] FAILED:');
-    const list = Array.isArray(err?.errors) ? err.errors : [err?.message || String(err)];
-    for (const message of list) {
-      console.error(`  - ${message}`);
+  (async () => {
+    try {
+      const result = verify();
+      const asyncCases = await runAsyncFixtureTests();
+      const totalFixtures = result.fixtureCases + asyncCases;
+      console.log(
+        `[verify] OK — v${result.versionName || result.version} (${result.checkedFiles.length} referenced files verified, ${result.jsFiles.length} JS syntax OK, 0 orphan app JS, config/patterns parity OK, ${result.smokeLoadedCount}-script vm smoke OK, ${result.i18nKeyCount} i18n keys parity OK, ${totalFixtures} offline fixtures OK)`
+      );
+    } catch (err) {
+      console.error('[verify] FAILED:');
+      const list = Array.isArray(err?.errors) ? err.errors : [err?.message || String(err)];
+      for (const message of list) {
+        console.error(`  - ${message}`);
+      }
+      process.exit(1);
     }
-    process.exit(1);
-  }
+  })();
 }
