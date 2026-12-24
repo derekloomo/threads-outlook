@@ -109,6 +109,12 @@
       }).join('');
 
       const buildVer = TCO.getBuildVersion?.() || '';
+      const upState = TCO.Runtime?.getUpdateState?.() || {};
+      const up = tr.update || {};
+      const showPill = Boolean(upState.pendingUpdateVersion && !upState.contextInvalidated);
+      const pillHtml = showPill
+        ? `<button type="button" class="tco-ver-update-pill" data-act="apply-update"${upState.applyingUpdate ? ' disabled' : ''}>${esc(upState.applyingUpdate ? (up.applyingBtn || '') : (up.badgeShort || ''))}</button>`
+        : '';
       TCO.Dom.setHtml(pane, `
         <div class="tco-folder-top">
           <button type="button" class="tco-folder-collapse" data-act="toggle-folders" title="${esc(store.folderCollapsed ? f.expandPane : f.collapsePane)}">
@@ -123,7 +129,7 @@
         </div>
         <div class="tco-folder-tree">
           ${sectionsHtml}
-          ${buildVer ? `<div class="tco-folder-ver" title="Extension build version">v${esc(buildVer)}</div>` : ''}
+          ${buildVer ? `<div class="tco-folder-ver" title="Extension build version"><span>v${esc(buildVer)}</span>${pillHtml}</div>` : ''}
         </div>
       `);
     }

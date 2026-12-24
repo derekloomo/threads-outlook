@@ -576,3 +576,65 @@ body {
   border-color: #525252;
   box-shadow: inset 0 -1px 0 #141414;
 }
+
+.update-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-card);
+  font-size: 12px;
+}
+
+.update-strip[hidden] {
+  display: none;
+}
+
+.update-strip-text {
+  color: var(--text-primary);
+  font-weight: 500;
+  flex: 1;
+  min-width: 0;
+}
+
+.update-apply-btn {
+  appearance: none;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-ctrl);
+  background: var(--bg-surface);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.update-apply-btn:hover {
+  background: var(--bg-hover);
+}
+
+.update-apply-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.update-apply-btn[hidden] {
+  display: none;
+}
+
+:root[data-color-scheme="dark"] .update-strip {
+  background: #1b3a57;
+  border-color: #3d628c;
+}
+
+:root[data-color-scheme="dark"] .update-apply-btn {
+  background: #252525;
+  color: #8ec5fc;
+  border-color: #479ef5;
+}

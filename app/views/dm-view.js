@@ -14,6 +14,12 @@
   let dmMediaToggleLock = false;
   let dmTopObserver = null;
   let dmAutoLoadReadyTid = '';
+  let dmUserScrolledTid = '';
+  let dmInitBackfillActiveTid = '';
+  let dmInitBackfillGen = 0;
+  let dmInitHideTid = '';
+  let dmInitHideTimer = null;
+  let dmScrollerCleanup = null;
   let dmLastAutoPullAt = 0;
   let dmSendInFlight = false;
   const dmZeroAddStreakByTid = new Map();
@@ -21,6 +27,369 @@
   const dmPendingFilesByThread = new Map();
   const optBlobUrlsByThread = new Map();
   const MAX_DM_IMAGES = 10;
+  const DM_QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '🙏', '👍'];
+  let dmReactionPickerMid = '';
+  let dmContextMenuEl = null;
+  let dmContextMenuMid = '';
+  let dmDocPopoverCleanup = null;
+
+  function extractCopyableMsgText(msg) {
+    if (!msg || typeof msg !== 'object') return '';
+    return String(msg.text || msg.sharedPosts?.[0]?.text || msg.sharedPosts?.[0]?.url || '').trim();
+  }
+
+  function copyTextToClipboard(text) {
+    const clean = String(text || '');
+    if (!clean) return Promise.resolve(false);
+    if (typeof navigator !== 'undefined' && navigator?.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        const res = navigator.clipboard.writeText(clean);
+        const thenable = res && typeof res.then === 'function' ? res : Promise.resolve();
+        return thenable.then(() => true).catch(() => false);
+      } catch (_) {}
+    }
+    try {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function' || !document.body) {
+        return Promise.resolve(false);
+      }
+      const ta = document.createElement('textarea');
+      ta.value = clean;
+      ta.setAttribute?.('readonly', 'true');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select?.();
+      const ok = Boolean(document.execCommand?.('copy'));
+      ta.remove?.();
+      return Promise.resolve(ok);
+    } catch (_) {
+      return Promise.resolve(false);
+    }
+  }
+
+  function cleanupDocPopoverListener() {
+    if (typeof dmDocPopoverCleanup === 'function') {
+      try { dmDocPopoverCleanup(); } catch (_) {}
+      dmDocPopoverCleanup = null;
+    }
+  }
+
+  function closeDmContextMenu() {
+    if (dmContextMenuEl) {
+      try { dmContextMenuEl.remove?.(); } catch (_) {}
+      dmContextMenuEl = null;
+    }
+    dmContextMenuMid = '';
+    if (!dmReactionPickerMid) {
+      cleanupDocPopoverListener();
+    }
+  }
+
+  function closeAllDmPopovers(ctx, { rerender = false } = {}) {
+    const hadPicker = Boolean(dmReactionPickerMid);
+    closeDmContextMenu();
+    dmReactionPickerMid = '';
+    cleanupDocPopoverListener();
+    if (hadPicker && rerender && ctx) {
+      renderParts(ctx, ['reading']);
+    }
+  }
+
+  function ensureOutsideClickDismiss(ctx) {
+    if (dmDocPopoverCleanup) return;
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    const onDocPointerDown = (e) => {
+      const target = e?.target;
+      const inCtxMenu = Boolean(target?.closest?.('.tco-dm-ctx-menu'));
+      const inPickerWrap = Boolean(target?.closest?.('.tco-dm-react-wrap'));
+      if (dmContextMenuEl && !inCtxMenu) {
+        closeDmContextMenu();
+      }
+      if (dmReactionPickerMid && !inPickerWrap) {
+        dmReactionPickerMid = '';
+        if (!dmContextMenuEl) cleanupDocPopoverListener();
+        if (ctx) renderParts(ctx, ['reading']);
+      }
+    };
+    document.addEventListener('mousedown', onDocPointerDown, true);
+    dmDocPopoverCleanup = () => {
+      try { document.removeEventListener('mousedown', onDocPointerDown, true); } catch (_) {}
+    };
+  }
+
+  function findDmMsgById(store, mid) {
+    const id = String(mid || '').trim();
+    if (!store || !id) return null;
+    const tid = store.dmActiveThreadId || store.dmChat?.threadId || '';
+    const msgs = getStoreMessages(store, tid);
+    return (
+      (msgs.length ? msgs : (store.dmChat?.messages || [])).find((m) => m && m.id === id) ||
+      store.entities?.dmMessages?.[id] ||
+      null
+    );
+  }
+
+  function buildDmContextMenuHtml(ctx, msg) {
+    if (!msg) return '';
+    const store = ctx?.store;
+    const tr = store?.t?.() || {};
+    const rd = tr.reading || {};
+    const dmTr = tr.dm || {};
+    const esc = TCO.escapeHtml || ((s) => String(s || ''));
+    const emojiRow = DM_QUICK_REACTIONS.map((emoji) => {
+      const active = Boolean(Array.isArray(msg.reactions) && msg.reactions.some((r) => r && r.emoji === emoji && r.viewerReacted));
+      return `<button type="button" class="tco-dm-ctx-emoji${active ? ' is-active' : ''}" role="menuitem" data-act="dm-ctx-react" data-mid="${esc(msg.id)}" data-emoji="${esc(emoji)}" aria-label="${esc(emoji)}">${esc(emoji)}</button>`;
+    }).join('');
+    const copyable = extractCopyableMsgText(msg);
+    const canUnsend = Boolean(msg.isSelf && !String(msg.id || '').startsWith('opt-'));
+    const replyIcon = TCO.Icons?.get?.('reply') || '';
+    const copyIcon = TCO.Icons?.get?.('summary') || '';
+    const trashIcon = TCO.Icons?.get?.('trash') || '';
+    return (
+      `<div class="tco-dm-ctx-emojis">${emojiRow}</div>` +
+      `<div class="tco-dm-ctx-sep" role="separator"></div>` +
+      `<button type="button" class="tco-dm-ctx-item" role="menuitem" data-act="dm-ctx-reply" data-mid="${esc(msg.id)}">${replyIcon}<span>${esc(rd.replyAction || 'Reply')}</span></button>` +
+      (copyable ? `<button type="button" class="tco-dm-ctx-item" role="menuitem" data-act="dm-ctx-copy" data-mid="${esc(msg.id)}">${copyIcon}<span>${esc(dmTr.copyText || 'Copy text')}</span></button>` : '') +
+      (canUnsend ? `<button type="button" class="tco-dm-ctx-item is-danger" role="menuitem" data-act="dm-ctx-unsend" data-mid="${esc(msg.id)}">${trashIcon}<span>${esc(rd.unsend || 'Unsend')}</span></button>` : '')
+    );
+  }
+
+  function handleDmMsgContextMenu(ctx, e) {
+    const store = ctx?.store;
+    if (!store || !e) return null;
+    try {
+      const sel = typeof window !== 'undefined' ? window.getSelection?.()?.toString?.() : '';
+      if (String(sel || '').trim().length > 0) return null;
+    } catch (_) {}
+    const bubble = e.target?.closest?.('.tco-dm-msg[data-mid]');
+    if (!bubble || bubble.classList?.contains?.('is-unavailable')) return null;
+    const mid = String(bubble.dataset?.mid || '').trim();
+    if (!mid || mid.startsWith('opt-')) return null;
+    const msg = findDmMsgById(store, mid);
+    if (!msg) return null;
+
+    e.preventDefault?.();
+    e.stopPropagation?.();
+
+    const hadPicker = Boolean(dmReactionPickerMid);
+    closeDmContextMenu();
+    if (hadPicker) {
+      dmReactionPickerMid = '';
+      renderParts(ctx, ['reading']);
+    }
+
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    const menu = document.createElement('div');
+    menu.className = 'tco-dm-ctx-menu';
+    menu.setAttribute?.('role', 'menu');
+    if (menu.dataset) menu.dataset.mid = mid;
+    menu.innerHTML = buildDmContextMenuHtml(ctx, msg);
+    const host = ctx.root || document.body;
+    host?.appendChild?.(menu);
+
+    const vw = (typeof window !== 'undefined' && Number(window.innerWidth)) || 1280;
+    const vh = (typeof window !== 'undefined' && Number(window.innerHeight)) || 800;
+    const rect = menu.getBoundingClientRect?.() || null;
+    const mw = (rect && rect.width > 0) ? rect.width : 220;
+    const mh = (rect && rect.height > 0) ? rect.height : 180;
+    const margin = 8;
+    const rawX = Number(e.clientX || 0);
+    const rawY = Number(e.clientY || 0);
+    const clampedX = Math.max(margin, Math.min(rawX, vw - mw - margin));
+    const clampedY = Math.max(margin, Math.min(rawY, vh - mh - margin));
+    if (menu.style) {
+      menu.style.left = `${Math.round(clampedX)}px`;
+      menu.style.top = `${Math.round(clampedY)}px`;
+    }
+
+    dmContextMenuEl = menu;
+    dmContextMenuMid = mid;
+    ensureOutsideClickDismiss(ctx);
+    return menu;
+  }
+
+  function handleDmMsgDblclick(ctx, e) {
+    if (!ctx?.store || !e) return null;
+    if (e.target?.closest?.('button, a, input, textarea, audio, video, img, .tco-media-mask, .tco-video-overlay, .tco-dm-msg-actions, .tco-dm-react-picker, .tco-dm-reactions, .tco-dm-reply-ref')) {
+      return null;
+    }
+    const bubble = e.target?.closest?.('.tco-dm-msg[data-mid]');
+    if (!bubble || bubble.classList?.contains?.('is-unavailable')) return null;
+    const mid = String(bubble.dataset?.mid || '').trim();
+    if (!mid || mid.startsWith('opt-')) return null;
+    try {
+      if (typeof window !== 'undefined') window.getSelection?.()?.removeAllRanges?.();
+    } catch (_) {}
+    closeDmContextMenu();
+    return toggleDmReaction(ctx, mid, '❤️');
+  }
+
+  function bindDmListInteractions(ctx, listEl, scroller) {
+    if (listEl && !listEl.__tcoDmInteractBound && typeof listEl.addEventListener === 'function') {
+      listEl.__tcoDmInteractBound = true;
+      listEl.addEventListener('dblclick', (e) => {
+        handleDmMsgDblclick(ctx, e);
+      });
+      listEl.addEventListener('contextmenu', (e) => {
+        handleDmMsgContextMenu(ctx, e);
+      });
+    }
+    if (scroller && !scroller.__tcoDmPopoverScrollBound && typeof scroller.addEventListener === 'function') {
+      scroller.__tcoDmPopoverScrollBound = true;
+      scroller.addEventListener('scroll', () => {
+        if (dmContextMenuEl || dmReactionPickerMid) {
+          closeAllDmPopovers(ctx, { rerender: true });
+        }
+      }, { passive: true });
+    }
+  }
+
+  function cloneReactions(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(Boolean).map((r) => ({
+      emoji: String(r.emoji || ''),
+      count: Math.max(0, Number(r.count || 0)),
+      senderNames: Array.isArray(r.senderNames) ? r.senderNames.slice() : [],
+      viewerReacted: Boolean(r.viewerReacted)
+    }));
+  }
+
+  function computeOptimisticReactions(prevReactions, mode, emoji, selfName) {
+    const out = [];
+    for (const r of cloneReactions(prevReactions)) {
+      if (r.viewerReacted) {
+        const nextCount = r.count - 1;
+        const nextNames = selfName ? r.senderNames.filter((n) => n !== selfName) : r.senderNames.slice();
+        if (nextCount > 0) {
+          out.push({ emoji: r.emoji, count: nextCount, senderNames: nextNames, viewerReacted: false });
+        }
+      } else {
+        out.push(r);
+      }
+    }
+    if (mode === 'set' && emoji) {
+      const existing = out.find((r) => r.emoji === emoji);
+      if (existing) {
+        existing.count += 1;
+        existing.viewerReacted = true;
+        if (selfName && !existing.senderNames.includes(selfName)) {
+          existing.senderNames.push(selfName);
+        }
+      } else {
+        out.push({
+          emoji,
+          count: 1,
+          senderNames: selfName ? [selfName] : [],
+          viewerReacted: true
+        });
+      }
+    }
+    return out;
+  }
+
+  function writeLocalMsgReactions(store, tid, mid, nextReactions) {
+    if (!store || !mid) return;
+    const cloned = cloneReactions(nextReactions);
+    const updateArr = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i] && arr[i].id === mid) {
+          arr[i] = { ...arr[i], reactions: cloned };
+        }
+      }
+    };
+    if (store.entities?.dmMessages?.[mid]) {
+      store.entities.dmMessages[mid] = { ...store.entities.dmMessages[mid], reactions: cloned };
+    }
+    if (tid && Array.isArray(store.collections?.dmMessagesByThreadId?.[tid])) {
+      updateArr(store.collections.dmMessagesByThreadId[tid]);
+    }
+    if (Array.isArray(store.dmMessages)) {
+      updateArr(store.dmMessages);
+    }
+    if (store.dmChat && Array.isArray(store.dmChat.messages)) {
+      const nextMsgs = store.dmChat.messages.slice();
+      updateArr(nextMsgs);
+      store.dmChat = { ...store.dmChat, messages: nextMsgs };
+    }
+  }
+
+  function toggleDmReaction(ctx, mid, emoji, { forceRemove = false } = {}) {
+    const store = ctx?.store;
+    const msgId = String(mid || '').trim();
+    const targetEmoji = String(emoji || '').trim();
+    dmReactionPickerMid = '';
+    if (!store || !msgId || msgId.startsWith('opt-')) {
+      return Promise.resolve({ ok: false, reason: (TCO.ERR && TCO.ERR.MISSING_ID) || 'missing_id' });
+    }
+    const tid = store.dmActiveThreadId || store.dmChat?.threadId || '';
+    const msgs = getStoreMessages(store, tid);
+    const msg =
+      (msgs.length ? msgs : (store.dmChat?.messages || [])).find((m) => m && m.id === msgId) ||
+      store.entities?.dmMessages?.[msgId] ||
+      null;
+    if (!msg) {
+      renderParts(ctx, ['reading']);
+      return Promise.resolve({ ok: false, reason: (TCO.ERR && TCO.ERR.NOT_FOUND) || 'not_found' });
+    }
+    const alreadySame = Boolean(
+      targetEmoji &&
+      Array.isArray(msg.reactions) &&
+      msg.reactions.some((r) => r && r.emoji === targetEmoji && r.viewerReacted)
+    );
+    if (forceRemove && !alreadySame) {
+      renderParts(ctx, ['reading']);
+      return Promise.resolve({ ok: false, skipped: true });
+    }
+    const shouldRemove = Boolean(forceRemove || alreadySame);
+    if (!shouldRemove && !targetEmoji) {
+      renderParts(ctx, ['reading']);
+      return Promise.resolve({ ok: false, reason: (TCO.ERR && TCO.ERR.EMPTY) || 'empty' });
+    }
+
+    const tr = store.t();
+    const selfLabel = (store.config?.displayName || '').trim() || tr.reading?.you || 'You';
+    const prevReactions = cloneReactions(msg.reactions);
+    const optimistic = computeOptimisticReactions(prevReactions, shouldRemove ? 'remove' : 'set', targetEmoji, selfLabel);
+    writeLocalMsgReactions(store, tid, msgId, optimistic);
+    renderParts(ctx, ['reading']);
+
+    const req = shouldRemove
+      ? (typeof TCO.DmAdapter?.removeDmMessageReactionViaGraphql === 'function'
+        ? TCO.DmAdapter.removeDmMessageReactionViaGraphql(msgId)
+        : Promise.resolve({ ok: false, reason: (TCO.ERR && TCO.ERR.UNAVAILABLE) || 'unavailable' }))
+      : (typeof TCO.DmAdapter?.setDmMessageReactionViaGraphql === 'function'
+        ? TCO.DmAdapter.setDmMessageReactionViaGraphql(msgId, targetEmoji)
+        : Promise.resolve({ ok: false, reason: (TCO.ERR && TCO.ERR.UNAVAILABLE) || 'unavailable' }));
+
+    const failToast = (reason) => {
+      const expiredCode = (TCO.ERR && TCO.ERR.SESSION_EXPIRED) || 'session_expired';
+      if (reason === expiredCode) {
+        ctx.toast?.(tr.toasts?.sessionExpired);
+      } else {
+        ctx.toast?.(tr.dm?.reactFail || 'Could not update reaction');
+      }
+    };
+
+    const reqThenable = req && typeof req.then === 'function' ? req : Promise.resolve(req);
+    return reqThenable
+      .then((res) => {
+        if (!res?.ok) {
+          writeLocalMsgReactions(store, tid, msgId, prevReactions);
+          renderParts(ctx, ['reading']);
+          failToast(res?.reason);
+          return res || { ok: false, reason: (TCO.ERR && TCO.ERR.GRAPHQL_ERROR) || 'graphql_error' };
+        }
+        return res;
+      })
+      .catch(() => {
+        writeLocalMsgReactions(store, tid, msgId, prevReactions);
+        renderParts(ctx, ['reading']);
+        failToast((TCO.ERR && TCO.ERR.NETWORK_ERROR) || 'network_error');
+        return { ok: false, reason: (TCO.ERR && TCO.ERR.NETWORK_ERROR) || 'network_error' };
+      });
+  }
 
   function revokeUrlList(urls) {
     if (!Array.isArray(urls) || !urls.length) return;
@@ -225,6 +594,10 @@
       try { dmTopObserver.disconnect(); } catch (_) {}
       dmTopObserver = null;
     }
+    if (typeof dmScrollerCleanup === 'function') {
+      try { dmScrollerCleanup(); } catch (_) {}
+      dmScrollerCleanup = null;
+    }
   }
 
   function buildOlderBarHtml(rd, pageInfo, isLoading) {
@@ -244,8 +617,11 @@
     if (!scroller || !tid) return;
     const store = ctx.store;
     const sentinel = scroller.querySelector('.tco-dm-top-sentinel');
+    let lastScrollTop = scroller.scrollTop || 0;
+    let lastTouchY = null;
 
     const tryAutoPull = () => {
+      if (dmInitBackfillActiveTid === tid || dmUserScrolledTid !== tid) return;
       if (dmAutoLoadReadyTid !== tid || dmSuppressScrollPull || Date.now() < dmPinToBottomUntil) return;
       if (TCO.Nav?.getActiveViewId?.(store) !== 'dm' || store.dmActiveThreadId !== tid) return;
       if (scroller.scrollHeight <= scroller.clientHeight + 40) return;
@@ -259,7 +635,50 @@
       pullOlderDm(ctx, { trigger: 'auto' });
     };
 
-    if (typeof IntersectionObserver === 'function' && sentinel) {
+    const onWheel = (e) => {
+      if (!dmSuppressScrollPull && dmInitBackfillActiveTid !== tid && Number(e?.deltaY || 0) < 0) {
+        dmUserScrolledTid = tid;
+        if (scroller.scrollTop <= 140) tryAutoPull();
+      }
+    };
+    const onTouchStart = (e) => {
+      lastTouchY = e?.touches?.[0]?.clientY ?? null;
+    };
+    const onTouchMove = (e) => {
+      const y = e?.touches?.[0]?.clientY;
+      if (!dmSuppressScrollPull && dmInitBackfillActiveTid !== tid && lastTouchY !== null && typeof y === 'number' && y > lastTouchY) {
+        dmUserScrolledTid = tid;
+      }
+      if (typeof y === 'number') lastTouchY = y;
+    };
+    let lastFallbackAt = 0;
+    const hasIO = typeof IntersectionObserver === 'function' && Boolean(sentinel);
+    const onScroll = () => {
+      const curTop = scroller.scrollTop || 0;
+      if (!dmSuppressScrollPull && dmInitBackfillActiveTid !== tid && curTop < lastScrollTop) {
+        dmUserScrolledTid = tid;
+      }
+      lastScrollTop = curTop;
+      if (!hasIO) {
+        const now = Date.now();
+        if (now - lastFallbackAt < 180) return;
+        lastFallbackAt = now;
+        tryAutoPull();
+      }
+    };
+
+    scroller.addEventListener('wheel', onWheel, { passive: true });
+    scroller.addEventListener('touchstart', onTouchStart, { passive: true });
+    scroller.addEventListener('touchmove', onTouchMove, { passive: true });
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    dmScrollerCleanup = () => {
+      scroller.removeEventListener('wheel', onWheel);
+      scroller.removeEventListener('touchstart', onTouchStart);
+      scroller.removeEventListener('touchmove', onTouchMove);
+      scroller.removeEventListener('scroll', onScroll);
+    };
+
+    if (hasIO) {
       dmTopObserver = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
@@ -272,18 +691,36 @@
         { root: scroller, rootMargin: '120px 0px 0px 0px', threshold: 0 }
       );
       dmTopObserver.observe(sentinel);
-    } else {
-      let lastFallbackAt = 0;
-      scroller.addEventListener('scroll', () => {
-        const now = Date.now();
-        if (now - lastFallbackAt < 180) return;
-        lastFallbackAt = now;
-        tryAutoPull();
-      });
     }
   }
 
   const isFallbackThreadName = (s) => !s || /^Thread\s+\S{1,8}$/i.test(String(s).trim());
+
+  function resolveDmPartner(store, thread, chat) {
+    const partnerHandle = String(thread?.partnerUsername || chat?.partnerUsername || '').trim();
+    const isHandleOnly = (name) => {
+      const n = String(name || '').trim().replace(/^@/, '').toLowerCase();
+      const h = partnerHandle.replace(/^@/, '').toLowerCase();
+      return Boolean(n && h && n === h);
+    };
+    const userRec = partnerHandle ? (store?.entities?.users?.[partnerHandle] || null) : null;
+    const candidates = [
+      thread?.displayName,
+      thread?.fullName,
+      thread?.name,
+      chat?.displayName,
+      chat?.fullName,
+      chat?.partnerName,
+      userRec?.fullName,
+      userRec?.displayName
+    ].map((v) => String(v || '').trim()).filter(Boolean);
+
+    const isWeak = (c) => isFallbackThreadName(c) || /^Direct Message$/i.test(c);
+    const rich = candidates.find((c) => !isWeak(c) && !isHandleOnly(c));
+    const nonFallback = rich || candidates.find((c) => !isWeak(c));
+    const partner = nonFallback || partnerHandle || 'Direct Message';
+    return { partner, partnerHandle };
+  }
 
   function safeStringify(val) {
     try {
@@ -326,6 +763,7 @@
     return heights;
   }
 
+  const ERR = TCO.ERR || {};
   function applyDmMediaHeights(container, heightMap) {
     if (!container || !heightMap || !heightMap.size) return;
     container.querySelectorAll('.tco-media-box[data-mkey]').forEach((box) => {
@@ -334,16 +772,40 @@
       if (!h) return;
       box.style.minHeight = `${h}px`;
       const img = box.querySelector('img');
-      if (!img || img.complete) {
-        box.style.minHeight = '';
+      if (img) {
+        if (img.complete) {
+          box.style.minHeight = '';
+          return;
+        }
+        let done = false;
+        const clear = () => {
+          if (done) return;
+          done = true;
+          if (box.isConnected) box.style.minHeight = '';
+        };
+        img.addEventListener('load', clear, { once: true });
+        img.addEventListener('error', clear, { once: true });
+        setTimeout(clear, 1200);
         return;
       }
-      const clear = () => {
-        if (box.isConnected) box.style.minHeight = '';
-      };
-      img.addEventListener('load', clear, { once: true });
-      img.addEventListener('error', clear, { once: true });
-      setTimeout(clear, 1200);
+      const vid = box.querySelector('video');
+      if (vid) {
+        if (Number(vid.readyState || 0) >= 1 || Number(vid.videoHeight || 0) > 0) {
+          box.style.minHeight = '';
+          return;
+        }
+        let done = false;
+        const clear = () => {
+          if (done) return;
+          done = true;
+          if (box.isConnected) box.style.minHeight = '';
+        };
+        vid.addEventListener('loadedmetadata', clear, { once: true });
+        vid.addEventListener('error', clear, { once: true });
+        setTimeout(clear, 800);
+        return;
+      }
+      box.style.minHeight = '';
     });
   }
 
@@ -389,26 +851,119 @@
     return { head, scroll };
   }
 
-  function pullOlderDm(ctx, optsOrSilent = false) {
-    const store = ctx.store;
-    const isAuto = typeof optsOrSilent === 'object'
-      ? optsOrSilent?.trigger === 'auto'
-      : Boolean(optsOrSilent);
-    if (!TCO.isBetaActive?.(store.config)) {
-      if (!isAuto) ctx.toast?.(store.t().betaDisabledNotice);
+  function clearDmInitHideTimer() {
+    if (dmInitHideTimer !== null) {
+      clearTimeout(dmInitHideTimer);
+      dmInitHideTimer = null;
+    }
+  }
+
+  function findActiveDmScroller(ctx, tid) {
+    if (!ctx?.root) return null;
+    const viewEl = ctx.root.querySelector?.('.tco-dm-view');
+    if (viewEl && (!tid || viewEl.dataset?.tid === tid)) {
+      return viewEl.querySelector?.('.tco-dm-scroll') || null;
+    }
+    return ctx.root.querySelector?.('.tco-dm-scroll') || null;
+  }
+
+  function scrollDmToBottom(ctx, tid) {
+    const store = ctx?.store;
+    if (!store || store.dmActiveThreadId !== tid) return;
+    const scroller = findActiveDmScroller(ctx, tid);
+    if (!scroller) return;
+    dmSuppressScrollPull = true;
+    try {
+      scroller.scrollTop = scroller.scrollHeight;
+    } finally {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          if (store.dmActiveThreadId === tid && scroller && document.contains?.(scroller)) {
+            scroller.scrollTop = scroller.scrollHeight;
+          }
+          dmSuppressScrollPull = false;
+        });
+      } else {
+        dmSuppressScrollPull = false;
+      }
+    }
+  }
+
+  function revealInitializedThread(ctx, tid, gen) {
+    clearDmInitHideTimer();
+    const store = ctx?.store;
+    if ((gen !== undefined && gen !== dmInitBackfillGen) || !store || store.dmActiveThreadId !== tid) {
+      if (dmInitHideTid === tid) dmInitHideTid = '';
+      const staleScroller = ctx?.root?.querySelector?.('.tco-dm-scroll.is-initializing');
+      staleScroller?.classList?.remove?.('is-initializing');
       return;
     }
-    const tid = store.dmActiveThreadId || store.dmChat?.threadId || '';
-    if (!tid) return;
-    const curInfo = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
-    if (curInfo?.loadingOlder || store.dmLoadingOlder) return;
-    if (curInfo && curInfo.hasMore === false) return;
+    store.dmOlderWindowUntil = 0;
+    dmPinToBottomUntil = Date.now() + 800;
+    renderParts(ctx, ['list', 'reading', 'status']);
+    const scroller = findActiveDmScroller(ctx, tid);
+    if (!scroller) {
+      if (dmInitHideTid === tid) dmInitHideTid = '';
+      return;
+    }
+    dmSuppressScrollPull = true;
+    const finishReveal = () => {
+      try {
+        if (store.dmActiveThreadId === tid && scroller && (!document.contains || document.contains(scroller))) {
+          scroller.scrollTop = scroller.scrollHeight;
+        }
+        if (dmInitHideTid === tid) dmInitHideTid = '';
+        scroller.classList?.remove?.('is-initializing');
+      } finally {
+        dmSuppressScrollPull = false;
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if ((gen !== undefined && gen !== dmInitBackfillGen) || store.dmActiveThreadId !== tid) {
+          if (dmInitHideTid === tid) dmInitHideTid = '';
+          scroller.classList?.remove?.('is-initializing');
+          dmSuppressScrollPull = false;
+          return;
+        }
+        if (scroller && (!document.contains || document.contains(scroller))) {
+          scroller.scrollTop = scroller.scrollHeight;
+        }
+        requestAnimationFrame(finishReveal);
+      });
+    } else {
+      finishReveal();
+    }
+  }
 
-    if (!isAuto) {
+  function pullOlderDm(ctx, optsOrSilent = false) {
+    const store = ctx.store;
+    const trigger = typeof optsOrSilent === 'object'
+      ? String(optsOrSilent?.trigger || 'manual')
+      : (optsOrSilent ? 'auto' : 'manual');
+    const isInit = trigger === 'init';
+    const isAuto = trigger === 'auto';
+    const isSilent = isAuto || isInit;
+    if (!TCO.isBetaActive?.(store.config)) {
+      if (!isSilent) ctx.toast?.(store.t().betaDisabledNotice);
+      return Promise.resolve(null);
+    }
+    const tid = store.dmActiveThreadId || store.dmChat?.threadId || '';
+    if (!tid) return Promise.resolve(null);
+    const curInfo = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
+    if (curInfo?.loadingOlder || store.dmLoadingOlder) return Promise.resolve(null);
+    if (curInfo && curInfo.hasMore === false) return Promise.resolve(null);
+
+    if (!isSilent) {
       dmZeroAddStreakByTid.set(tid, 0);
     }
     const now = Date.now();
-    store.dmOlderWindowUntil = now + 4500;
+    if (isInit) {
+      store.dmOlderWindowUntil = 0;
+      dmPinToBottomUntil = now + 800;
+    } else {
+      store.dmOlderWindowUntil = now + 4500;
+    }
     if (typeof store.setDmPageLoading === 'function') {
       store.setDmPageLoading(tid, true);
     } else {
@@ -416,24 +971,25 @@
     }
     renderParts(ctx, ['reading', 'status']);
 
-    Promise.resolve(TCO.Extractor?.loadOlderDm?.(tid))
+    return Promise.resolve(TCO.Extractor?.loadOlderDm?.(tid))
       .then((res) => {
+        if (isInit) {
+          store.dmOlderWindowUntil = 0;
+          dmPinToBottomUntil = Date.now() + 800;
+        }
         if (res?.reason === 'session_expired') {
           store.dmOlderWindowUntil = 0;
           ctx.toast?.(store.t().toasts.sessionExpired);
-          return;
+          return res;
         }
         const ok = res === true || res?.ok === true;
         if (!ok) {
           store.dmOlderWindowUntil = 0;
-          if (!isAuto && res?.reason && res.reason !== 'no_thread') {
-            ctx.toast?.(
-              store.lang() === 'zh-Hant'
-                ? '無法同步原對話以載入較早訊息 — 請按「同步」或 Alt+Shift+O'
-                : 'Could not load older messages — sync or press Alt+Shift+O'
-            );
+          if (!isSilent && res?.reason && res.reason !== ERR.NO_THREAD) {
+            const tr = store.t?.() || TCO.I18N[store.lang()] || TCO.I18N.en;
+            ctx.toast?.(tr.toasts.dmOlderSyncFail);
           }
-          return;
+          return res;
         }
         const added = Number(res?.addedCount || 0);
         if (isAuto) {
@@ -445,9 +1001,11 @@
         } else if (added > 0) {
           dmZeroAddStreakByTid.set(tid, 0);
         }
+        return res;
       })
       .catch(() => {
         store.dmOlderWindowUntil = 0;
+        return null;
       })
       .finally(() => {
         if (typeof store.setDmPageLoading === 'function') {
@@ -455,8 +1013,51 @@
         } else {
           store.dmLoadingOlder = false;
         }
-        renderParts(ctx, ['reading', 'status']);
+        if (isInit) {
+          store.dmOlderWindowUntil = 0;
+          dmPinToBottomUntil = Date.now() + 800;
+          renderParts(ctx, ['reading', 'status']);
+          scrollDmToBottom(ctx, tid);
+        } else {
+          renderParts(ctx, ['reading', 'status']);
+          store.dmOlderWindowUntil = 0;
+        }
       });
+  }
+
+  async function runInitBackfill(ctx, tid, gen, maxRounds = 2) {
+    const store = ctx.store;
+    if (!store || gen !== dmInitBackfillGen || store.dmActiveThreadId !== tid) return;
+    const initialMsgs = getStoreMessages(store, tid);
+    const initialPi = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
+    if (!initialMsgs.length || initialMsgs.length >= 10 || initialPi?.hasMore !== true || !initialPi?.endCursor) {
+      return;
+    }
+
+    dmInitBackfillActiveTid = tid;
+    store.dmOlderWindowUntil = 0;
+    dmPinToBottomUntil = Date.now() + 800;
+    try {
+      for (let round = 0; round < maxRounds; round++) {
+        if (gen !== dmInitBackfillGen || store.dmActiveThreadId !== tid) break;
+        const curMsgs = getStoreMessages(store, tid);
+        const curPi = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
+        if (!curMsgs.length || curMsgs.length >= 10 || curPi?.hasMore !== true || !curPi?.endCursor) break;
+        const res = await pullOlderDm(ctx, { trigger: 'init' });
+        if (!res || !(res === true || res.ok === true)) break;
+        if (Number(res.addedCount || 0) <= 0 || res.hasMore === false) break;
+      }
+    } finally {
+      if (dmInitBackfillActiveTid === tid) {
+        dmInitBackfillActiveTid = '';
+      }
+      if (gen === dmInitBackfillGen && store.dmActiveThreadId === tid && dmInitHideTid !== tid) {
+        store.dmOlderWindowUntil = 0;
+        dmPinToBottomUntil = Date.now() + 800;
+        renderParts(ctx, ['reading', 'status']);
+        scrollDmToBottom(ctx, tid);
+      }
+    }
   }
 
   function finalizeDmSendResult(ctx, { tid = '', text = '', replyTarget = null, previewItems = [], hadFiles = false, res = null, viewEl = null, input = null, sendBtn = null } = {}) {
@@ -467,6 +1068,7 @@
     const previewUrls = safeItems.map((it) => it?.url).filter(Boolean);
 
     if (res?.ok) {
+      const isDirectTextGraphql = !safeHadFiles && Boolean(res.messageId);
       const listPreview = text || '[Media]';
       if (input) input.value = '';
       dmPinToBottomUntil = Date.now() + 4500;
@@ -475,41 +1077,7 @@
       syncComposerExtras(ctx, viewEl, tid);
 
       if (tid) {
-        const now = Date.now();
-        const optMedia = safeItems
-          .filter((it) => it && it.url)
-          .map((it) => ({
-            type: 'image',
-            url: it.url,
-            thumbUrl: it.url,
-            alt: it.file?.name || ''
-          }));
-        if (optMedia.length) {
-          registerOptBlobUrls(tid, optMedia.map((m) => m.url));
-        }
-        const optReplyTo = replyTarget
-          ? {
-              id: replyTarget.id || '',
-              senderName: replyTarget.senderName || '',
-              isSelf: Boolean(replyTarget.isSelf),
-              text: replyTarget.text || '',
-              hasMedia: Boolean(replyTarget.hasMedia)
-            }
-          : null;
-        const optPayload = {
-          id: `opt-${now}`,
-          kind: 'message',
-          isSelf: true,
-          text,
-          timestamp: now,
-          media: optMedia,
-          sharedPosts: [],
-          hasMedia: safeHadFiles,
-          replyTo: optReplyTo
-        };
-        const optMsg = TCO.Schema?.createDmMessageRecord
-          ? TCO.Schema.createDmMessageRecord(optPayload)
-          : optPayload;
+        const now = isDirectTextGraphql ? (Number(res.timestampMs) || Date.now()) : Date.now();
         const timeLabel = typeof TCO.formatTimestamp === 'function'
           ? (TCO.formatTimestamp(now, store.lang?.() || 'en')?.short || '')
           : '';
@@ -518,36 +1086,82 @@
           ...(prevThread || { id: tid }),
           id: tid,
           preview: listPreview,
-          lastActivityAt: now,
+          lastActivityAt: Math.max(Number(prevThread?.lastActivityAt || 0), now),
           timeLabel: timeLabel || prevThread?.timeLabel || ''
         };
         store.dmOlderWindowUntil = 0;
         const upsertTarget = typeof store.upsertDmData === 'function'
           ? store
           : (typeof TCO.Store?.upsertDmData === 'function' ? TCO.Store : null);
-        if (upsertTarget) {
-          upsertTarget.upsertDmData({
-            threads: [threadPatch],
-            messagesByThreadId: { [tid]: [optMsg] },
-            activeThreadId: tid
-          });
-        }
-        renderParts(ctx, ['list', 'reading', 'status']);
-        if (!text && safeHadFiles) {
-          setTimeout(() => TCO.DmAdapter?.fetchDmThreadMessages?.(tid), 900);
-          setTimeout(() => TCO.DmAdapter?.fetchDmThreadMessages?.(tid), 1800);
-          setTimeout(() => {
-            if (store.dmActiveThreadId !== tid) return;
-            const curMsgs = getStoreMessages(store, tid);
-            const stillHasOptMedia = curMsgs.some((m) => String(m?.id || '').startsWith('opt-') && m?.hasMedia);
-            if (stillHasOptMedia) {
-              TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
-            }
-          }, 3200);
+
+        if (isDirectTextGraphql) {
+          // Pure native GraphQL send already committed the canonical SlideMessage to Store.
+          if (upsertTarget) {
+            upsertTarget.upsertDmData({
+              threads: [threadPatch],
+              activeThreadId: tid
+            });
+          }
+          renderParts(ctx, ['list', 'reading', 'status']);
         } else {
-          setTimeout(() => {
-            TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
-          }, 1200);
+          const optMedia = safeItems
+            .filter((it) => it && it.url)
+            .map((it) => ({
+              type: 'image',
+              url: it.url,
+              thumbUrl: it.url,
+              alt: it.file?.name || ''
+            }));
+          if (optMedia.length) {
+            registerOptBlobUrls(tid, optMedia.map((m) => m.url));
+          }
+          const optReplyTo = replyTarget
+            ? {
+                id: replyTarget.id || '',
+                senderName: replyTarget.senderName || '',
+                isSelf: Boolean(replyTarget.isSelf),
+                text: replyTarget.text || '',
+                hasMedia: Boolean(replyTarget.hasMedia)
+              }
+            : null;
+          const optPayload = {
+            id: `opt-${now}`,
+            kind: 'message',
+            isSelf: true,
+            text,
+            timestamp: now,
+            media: optMedia,
+            sharedPosts: [],
+            hasMedia: safeHadFiles,
+            replyTo: optReplyTo
+          };
+          const optMsg = TCO.Schema?.createDmMessageRecord
+            ? TCO.Schema.createDmMessageRecord(optPayload)
+            : optPayload;
+          if (upsertTarget) {
+            upsertTarget.upsertDmData({
+              threads: [threadPatch],
+              messagesByThreadId: { [tid]: [optMsg] },
+              activeThreadId: tid
+            });
+          }
+          renderParts(ctx, ['list', 'reading', 'status']);
+          if (!text && safeHadFiles) {
+            setTimeout(() => TCO.DmAdapter?.fetchDmThreadMessages?.(tid), 900);
+            setTimeout(() => TCO.DmAdapter?.fetchDmThreadMessages?.(tid), 1800);
+            setTimeout(() => {
+              if (store.dmActiveThreadId !== tid) return;
+              const curMsgs = getStoreMessages(store, tid);
+              const stillHasOptMedia = curMsgs.some((m) => String(m?.id || '').startsWith('opt-') && m?.hasMedia);
+              if (stillHasOptMedia) {
+                TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
+              }
+            }, 3200);
+          } else {
+            setTimeout(() => {
+              TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
+            }, 1200);
+          }
         }
       } else if (previewUrls.length) {
         revokeUrlList(previewUrls);
@@ -569,24 +1183,31 @@
           try { box.focus({ preventScroll: true }); } catch (_) { box.focus(); }
         }
       }, 180);
-      setTimeout(() => TCO.Runtime?.resync?.(), 380);
-      setTimeout(() => TCO.Runtime?.resync?.(), 1000);
-      setTimeout(() => TCO.Runtime?.resync?.(), 1900);
+      if (!isDirectTextGraphql) {
+        setTimeout(() => TCO.Runtime?.resync?.(), 380);
+        setTimeout(() => TCO.Runtime?.resync?.(), 1000);
+        setTimeout(() => TCO.Runtime?.resync?.(), 1900);
+      }
       return true;
     }
 
     if (previewUrls.length) {
       revokeUrlList(previewUrls);
     }
+    if (!safeHadFiles && replyTarget && tid) {
+      dmReplyTargetByThread.set(tid, replyTarget);
+    }
     TCO.Dom?.restoreButtonState?.(sendBtn);
     syncComposerExtras(ctx, viewEl, tid);
-    if (res?.reason === 'wrong_thread') {
+    if (res?.reason === ERR.SESSION_EXPIRED) {
+      ctx.toast?.(tr.toasts.sessionExpired);
+    } else if (res?.reason === ERR.WRONG_THREAD) {
       ctx.toast?.(tr.toasts.dmWrongThread || tr.toasts.dmSendFail);
-    } else if (res?.reason === 'no-reply-target') {
+    } else if (res?.reason === ERR.NO_REPLY_TARGET) {
       ctx.toast?.(tr.toasts.dmReplyNoTarget || tr.toasts.dmSendFail);
-    } else if (res?.reason === 'no-file-input') {
+    } else if (res?.reason === ERR.NO_FILE_INPUT) {
       ctx.toast?.(tr.toasts.dmAttachFail || tr.toasts.dmSendFail);
-    } else if (res?.reason !== 'busy' && res?.reason !== 'empty') {
+    } else if (res?.reason !== ERR.BUSY && res?.reason !== ERR.EMPTY) {
       ctx.toast?.(tr.toasts.dmSendFail);
     }
     return false;
@@ -641,6 +1262,7 @@
               text,
               replyToId: replyTarget?.id || '',
               replyToText: replyTarget?.text || '',
+              replyTo: replyTarget,
               files: fileObjs
             })
           : TCO.Extractor?.sendDm?.(text)
@@ -670,9 +1292,25 @@
     store.folder = 'dm';
     store.readingOverlay = null;
     store.dmActiveThreadId = tid;
+    const initGen = ++dmInitBackfillGen;
+    clearDmInitHideTimer();
+    dmInitHideTid = '';
+    dmInitBackfillActiveTid = '';
+    dmUserScrolledTid = '';
+    dmAutoLoadReadyTid = '';
+    store.dmOlderWindowUntil = 0;
+    dmPinToBottomUntil = Date.now() + 800;
+    closeDmContextMenu();
+    dmReactionPickerMid = '';
+    cleanupDocPopoverListener();
     lastReadingFp = '';
+    const prevThread = store.entities?.dmThreads?.[tid] || null;
+    const wasUnread = Boolean(prevThread?.unread);
     if (typeof store.markDmThreadRead === 'function') store.markDmThreadRead(tid);
     else TCO.Store?.markDmThreadRead?.(tid);
+    if (wasUnread && typeof TCO.DmAdapter?.markDmThreadReadViaGraphql === 'function') {
+      Promise.resolve(TCO.DmAdapter.markDmThreadReadViaGraphql(tid, prevThread?.lastActivityAt || Date.now())).catch(() => {});
+    }
     TCO.Runtime?.syncUnreadTabTitle?.();
     TCO.DmAdapter?.pokeDmPolling?.();
     const navigated = TCO.Extractor?.isOnMessagesPage?.()
@@ -687,8 +1325,22 @@
         })
         .catch(() => {});
     }
+    const existingMsgs = getStoreMessages(store, tid);
+    const existingPi = typeof store.getDmPageInfo === 'function' ? store.getDmPageInfo(tid) : null;
     const needFetch = typeof TCO.DmAdapter?.fetchDmThreadMessages === 'function' &&
-      (getStoreMessages(store, tid).length <= 1 || !navigated);
+      (existingMsgs.length <= 1 || !navigated);
+    const willNeedBackfill = existingMsgs.length > 0 && existingMsgs.length < 10 &&
+      existingPi?.hasMore === true && Boolean(existingPi?.endCursor);
+    const shouldHideInit = Boolean(needFetch || willNeedBackfill);
+    if (shouldHideInit) {
+      dmInitHideTid = tid;
+      dmInitHideTimer = setTimeout(() => {
+        dmInitHideTimer = null;
+        if (dmInitHideTid === tid) {
+          revealInitializedThread(ctx, tid, initGen);
+        }
+      }, 1500);
+    }
     store.dmBusy = needFetch;
     if (navigated) {
       setTimeout(() => TCO.Runtime?.resync?.(), 350);
@@ -704,8 +1356,24 @@
         .catch(() => {})
         .finally(() => {
           store.dmBusy = false;
-          renderParts(ctx, ['list', 'reading', 'status']);
+          if (initGen !== dmInitBackfillGen || store.dmActiveThreadId !== tid) {
+            if (dmInitHideTid === tid) revealInitializedThread(ctx, tid, initGen);
+            return;
+          }
+          runInitBackfill(ctx, tid, initGen, 2)
+            .catch(() => {})
+            .finally(() => {
+              revealInitializedThread(ctx, tid, initGen);
+            });
         });
+    } else if (willNeedBackfill) {
+      runInitBackfill(ctx, tid, initGen, 2)
+        .catch(() => {})
+        .finally(() => {
+          revealInitializedThread(ctx, tid, initGen);
+        });
+    } else {
+      scrollDmToBottom(ctx, tid);
     }
   }
 
@@ -766,15 +1434,12 @@
           }
           renderParts(ctx, ['list', 'reading', 'status']);
           ctx.toast?.(tr.toasts.unsent);
-          setTimeout(() => {
-            if (tid) TCO.DmAdapter?.fetchDmThreadMessages?.(tid);
-            TCO.DmAdapter?.fetchDmInbox?.();
-          }, 1000);
-          setTimeout(() => TCO.Runtime?.resync?.(), 350);
-          setTimeout(() => TCO.Runtime?.resync?.(), 1000);
-          setTimeout(() => TCO.Runtime?.resync?.(), 2000);
+          Promise.resolve(TCO.DmAdapter?.fetchDmInbox?.()).catch(() => {});
         } else {
-          ctx.toast?.(res?.reason === 'wrong_thread' ? (tr.toasts.dmWrongThread || tr.toasts.unsendFail) : tr.toasts.unsendFail);
+          const msg = res?.reason === ERR.SESSION_EXPIRED
+            ? tr.toasts.sessionExpired
+            : (res?.reason === ERR.WRONG_THREAD ? (tr.toasts.dmWrongThread || tr.toasts.unsendFail) : tr.toasts.unsendFail);
+          ctx.toast?.(msg);
         }
       })
       .catch((err) => {
@@ -992,7 +1657,7 @@
           <div class="tco-row ${t.unread ? 'unread' : ''} ${t.id === store.dmActiveThreadId ? 'selected' : ''}" data-act="dm-open" data-tid="${esc(t.id)}">
             <div class="tco-row-main">
               <div class="tco-row-top">
-                <span class="tco-row-sender">${esc(t.name)}</span>
+                <span class="tco-row-sender">${esc(resolveDmPartner(store, t, null).partner)}</span>
                 <span class="tco-row-time">${esc(t.timeLabel)}</span>
               </div>
               <div class="tco-row-mid"><span class="tco-row-subject">${ls.dmSub}</span></div>
@@ -1054,17 +1719,8 @@
       const storeMsgs = getStoreMessages(store, tid);
       const msgs = storeMsgs.length ? storeMsgs : (chat?.messages || []);
       const matchedThread = allThreads.find((t) => t.id === tid) || null;
-      const chatPartnerName = String(chat?.partnerName || '').trim();
-      const matchedName = String(matchedThread?.name || '').trim();
-      const partner = (
-        (!chatPartnerName || isFallbackThreadName(chatPartnerName) || /^Direct Message$/i.test(chatPartnerName)) &&
-        matchedName &&
-        !isFallbackThreadName(matchedName)
-      )
-        ? matchedName
-        : (chatPartnerName || matchedName || 'Direct Message');
-      const partnerHandle = chat?.partnerUsername || matchedThread?.partnerUsername || '';
-      const selfLabel = (store.config.displayName || '').trim() || (lang === 'zh-Hant' ? '我' : 'You');
+      const { partner, partnerHandle } = resolveDmPartner(store, matchedThread, chat);
+      const selfLabel = (store.config.displayName || '').trim() || tr.reading.you;
       const canReply = Boolean(chat?.canReply);
       const hasDmMedia = msgs.some((m) =>
         (m.media || []).some((x) => x && x.type !== 'audio') ||
@@ -1079,7 +1735,7 @@
       const fp = [
         lang, tid, partner, partnerHandle, selfLabel, canReply, revealed, store.config.hoverPeek,
         unlockedKeySig,
-        store.dmBusy, isOlderLoading, String(pageInfo?.hasMore), Boolean(pageInfo?.exhausted), store.dmUnsendingId || '',
+        store.dmBusy, isOlderLoading, String(pageInfo?.hasMore), Boolean(pageInfo?.exhausted), store.dmUnsendingId || '', dmReactionPickerMid,
         msgs.map((m) => {
           const replyKey = m.replyTo ? `${m.replyTo.id || ''}:${(m.replyTo.text || '').length}` : '';
           const reactKey = (m.reactions || []).map((r) => `${r.emoji}${r.count}${r.viewerReacted ? '*' : ''}`).join(',');
@@ -1117,6 +1773,17 @@
 
           const isUnavailable = Boolean(m.isUnavailable || m.text === 'This message is unavailable.');
           const canReplyMsg = Boolean(!isUnavailable && !String(m.id || '').startsWith('opt-'));
+          const dmTr = tr.dm || {};
+          const isPickerOpen = canReplyMsg && dmReactionPickerMid === m.id;
+          const pickerHtml = isPickerOpen
+            ? `<span class="tco-dm-react-picker" role="menu">${DM_QUICK_REACTIONS.map((emoji) => {
+                const active = Boolean(Array.isArray(m.reactions) && m.reactions.some((r) => r && r.emoji === emoji && r.viewerReacted));
+                return `<button type="button" class="tco-dm-react-opt${active ? ' is-active' : ''}" role="menuitem" data-act="dm-react-pick" data-mid="${esc(m.id)}" data-emoji="${esc(emoji)}" aria-label="${esc(emoji)}">${esc(emoji)}</button>`;
+              }).join('')}</span>`
+            : '';
+          const reactWrapHtml = canReplyMsg
+            ? `<span class="tco-dm-react-wrap${isPickerOpen ? ' is-open' : ''}"><button type="button" class="tco-dm-react-btn" data-act="dm-react-toggle" data-mid="${esc(m.id)}" aria-expanded="${isPickerOpen ? 'true' : 'false'}" title="${esc(dmTr.reactBtn || 'Add reaction')}">😊</button>${pickerHtml}</span>`
+            : '';
           const replyBtnHtml = canReplyMsg
             ? `<button type="button" class="tco-dm-reply-btn" data-act="dm-reply-arm" data-mid="${esc(m.id)}" title="${esc(rd.replyAction || 'Reply')}">${TCO.Icons.get('reply')}</button>`
             : '';
@@ -1133,8 +1800,8 @@
                 `
                 : `<button type="button" class="tco-unsend-btn" data-act="dm-unsend-arm" data-mid="${esc(m.id)}">${rd.unsend}</button>`)
             : '';
-          const actionsHtml = (replyBtnHtml || unsendHtml)
-            ? `<span class="tco-dm-msg-actions${isArmed ? ' is-armed' : ''}">${replyBtnHtml}${unsendHtml}</span>`
+          const actionsHtml = (reactWrapHtml || replyBtnHtml || unsendHtml)
+            ? `<span class="tco-dm-msg-actions${(isArmed || isPickerOpen) ? ' is-armed' : ''}">${reactWrapHtml}${replyBtnHtml}${unsendHtml}</span>`
             : '';
 
           const audioMedia = (m.media || []).filter((x) => x && x.type === 'audio' && x.url);
@@ -1167,12 +1834,25 @@
 
           let reactionsHtml = '';
           if (Array.isArray(m.reactions) && m.reactions.length) {
-            const pills = m.reactions.map((r) => `
-              <span class="tco-dm-reaction-pill${r.viewerReacted ? ' is-self' : ''}" title="${esc((r.senderNames || []).join(', '))}">
-                <span class="tco-dm-reaction-emoji">${esc(r.emoji)}</span>
-                ${r.count > 1 ? `<span class="tco-dm-reaction-count">${r.count}</span>` : ''}
-              </span>
-            `).join('');
+            const pills = m.reactions.map((r) => {
+              const namesTip = (r.senderNames || []).join(', ');
+              if (canReplyMsg && r.viewerReacted) {
+                const removeTip = dmTr.reactRemove || 'Remove reaction';
+                const pillTitle = namesTip ? `${namesTip} · ${removeTip}` : removeTip;
+                return `
+                  <button type="button" class="tco-dm-reaction-pill is-self" data-act="dm-react-pill" data-mid="${esc(m.id)}" data-emoji="${esc(r.emoji)}" title="${esc(pillTitle)}">
+                    <span class="tco-dm-reaction-emoji">${esc(r.emoji)}</span>
+                    ${r.count > 1 ? `<span class="tco-dm-reaction-count">${r.count}</span>` : ''}
+                  </button>
+                `;
+              }
+              return `
+                <span class="tco-dm-reaction-pill${r.viewerReacted ? ' is-self' : ''}" title="${esc(namesTip)}">
+                  <span class="tco-dm-reaction-emoji">${esc(r.emoji)}</span>
+                  ${r.count > 1 ? `<span class="tco-dm-reaction-count">${r.count}</span>` : ''}
+                </span>
+              `;
+            }).join('');
             reactionsHtml = `<div class="tco-dm-reactions">${pills}</div>`;
           }
 
@@ -1190,9 +1870,10 @@
             </div>
           `;
           const rowCls = `tco-dm-msg-row ${m.isSelf ? 'self' : 'other'}${isUnavailable ? ' is-unavailable' : ''}`;
+          const wrapCls = `tco-dm-msg-wrap${(isArmed || isPickerOpen) ? ' is-armed' : ''}`;
           return {
             key: `msg:${m.id}`,
-            html: `<div class="${rowCls}">${m.isSelf ? `${actionsHtml}${bubbleHtml}` : `${bubbleHtml}${actionsHtml}`}</div>`
+            html: `<div class="${rowCls}"><div class="${wrapCls}">${bubbleHtml}${actionsHtml}</div></div>`
           };
         });
       };
@@ -1241,8 +1922,9 @@
         const mediaToggle = dmMediaToggleLock;
         dmMediaToggleLock = false;
         const savedMediaHeights = scroller ? captureDmMediaHeights(scroller) : null;
-        const prepending = !mediaToggle && (Date.now() < store.dmOlderWindowUntil || headChanged);
-        const pinBottom = !mediaToggle && Date.now() < dmPinToBottomUntil;
+        const isInitBackfill = dmInitBackfillActiveTid === tid;
+        const prepending = !mediaToggle && !isInitBackfill && (Date.now() < store.dmOlderWindowUntil || headChanged);
+        const pinBottom = !mediaToggle && (isInitBackfill || Date.now() < dmPinToBottomUntil);
         const shouldStickBottom = pinBottom || (nearBottom && !prepending);
 
         let detached = false;
@@ -1253,12 +1935,32 @@
 
         const subj = existing.querySelector('.tco-subject-text');
         if (subj) subj.textContent = rd.dmTitle(partner);
+        const subjLine = existing.querySelector('.tco-subject-line');
+        const subjMeta = subjLine?.firstElementChild || subjLine;
+        const emailEl = subjMeta?.querySelector?.('.tco-sender-email') || null;
+        if (partnerHandle) {
+          const emailText = `<${partnerHandle}@threads.mail>`;
+          if (emailEl) {
+            emailEl.textContent = emailText;
+          } else if (subjMeta && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+            const span = document.createElement('span');
+            span.className = 'tco-sender-email';
+            span.textContent = emailText;
+            subjMeta.appendChild(span);
+          }
+        } else if (emailEl && typeof emailEl.remove === 'function') {
+          emailEl.remove();
+        }
         dmSuppressScrollPull = true;
+        scroller?.classList?.toggle?.('is-initializing', dmInitHideTid === tid);
+        const initLoadingText = existing.querySelector('.tco-dm-init-loading-text');
+        if (initLoadingText) initLoadingText.textContent = rd.dmLoading || 'Loading messages…';
         TCO.Dom.setHtml(existing.querySelector('.tco-dm-banner'), bannerHtml);
         const olderSlot = existing.querySelector('.tco-dm-older-slot');
         if (olderSlot) TCO.Dom.setHtml(olderSlot, olderBarHtml);
         const listEl = existing.querySelector('.tco-dm-list');
         patchListNode(listEl);
+        bindDmListInteractions(ctx, listEl, scroller);
         if (savedMediaHeights?.size) {
           applyDmMediaHeights(listEl, savedMediaHeights);
         }
@@ -1309,6 +2011,7 @@
 
       disconnectTopObserver();
       dmAutoLoadReadyTid = '';
+      dmUserScrolledTid = '';
       ctx.videoMirror?.stop?.();
       const draft = store.dmDraftByThread.get(tid) || '';
       pane.innerHTML = `
@@ -1326,7 +2029,8 @@
             </div>
           </div>
           <div class="tco-dm-banner">${bannerHtml}</div>
-          <div class="tco-reading-scroll tco-dm-scroll">
+          <div class="tco-reading-scroll tco-dm-scroll${dmInitHideTid === tid ? ' is-initializing' : ''}">
+            <div class="tco-dm-init-loading" aria-live="polite"><span class="tco-dm-spinner" aria-hidden="true"></span><span class="tco-dm-init-loading-text">${esc(rd.dmLoading || 'Loading messages…')}</span></div>
             <div class="tco-dm-top-sentinel" aria-hidden="true"></div>
             <div class="tco-dm-older-slot">${olderBarHtml}</div>
             <div class="tco-dm-list"></div>
@@ -1341,11 +2045,13 @@
           </div>
         </div>
       `;
-      patchListNode(pane.querySelector('.tco-dm-list'));
+      const listEl = pane.querySelector('.tco-dm-list');
+      patchListNode(listEl);
       const viewEl = pane.querySelector('.tco-dm-view');
       syncComposerExtras(ctx, viewEl, tid, canReply);
 
       const scroller = pane.querySelector('.tco-dm-scroll');
+      bindDmListInteractions(ctx, listEl, scroller);
       if (scroller) {
         dmSuppressScrollPull = true;
         scroller.scrollTop = scroller.scrollHeight;
@@ -1452,6 +2158,11 @@
 
     onKeydown(e, ctx) {
       const store = ctx.store;
+      if (e.key === 'Escape' && (dmContextMenuEl || dmReactionPickerMid)) {
+        e.preventDefault?.();
+        closeAllDmPopovers(ctx, { rerender: true });
+        return true;
+      }
       if (e.key === 'ArrowDown' || e.key === 'j' || e.key === 'ArrowUp' || e.key === 'k') {
         const list = filteredThreads(store);
         if (!list.length) return false;
@@ -1492,12 +2203,18 @@
       unsendTimer = null;
       clearDmSliceFlush();
       disconnectTopObserver();
+      dmInitBackfillGen++;
+      clearDmInitHideTimer();
+      dmInitHideTid = '';
+      dmInitBackfillActiveTid = '';
       dmAutoLoadReadyTid = '';
+      dmUserScrolledTid = '';
       dmAutoFetchAttempted = false;
       dmPinToBottomUntil = 0;
       dmSuppressScrollPull = false;
       dmMediaToggleLock = false;
       ctx.store.dmUnsendingId = null;
+      closeAllDmPopovers(ctx, { rerender: false });
       ctx.store.clearUnlockedMedia?.();
       clearAllReplyTargets();
       clearAllPendingFiles();
@@ -1545,6 +2262,54 @@
 
       'dm-send'(ctx, el) {
         sendActiveDm(ctx, el);
+      },
+
+      'dm-react-toggle'(ctx, el) {
+        const mid = String(el?.dataset?.mid || '').trim();
+        if (!mid) return;
+        closeDmContextMenu();
+        dmReactionPickerMid = dmReactionPickerMid === mid ? '' : mid;
+        if (dmReactionPickerMid) ensureOutsideClickDismiss(ctx);
+        else cleanupDocPopoverListener();
+        renderParts(ctx, ['reading']);
+      },
+
+      'dm-ctx-react'(ctx, el) {
+        closeDmContextMenu();
+        toggleDmReaction(ctx, el?.dataset?.mid, el?.dataset?.emoji);
+      },
+
+      'dm-ctx-reply'(ctx, el) {
+        closeDmContextMenu();
+        DmViewModule.actions['dm-reply-arm'](ctx, el);
+      },
+
+      'dm-ctx-copy'(ctx, el) {
+        closeDmContextMenu();
+        const msg = findDmMsgById(ctx?.store, el?.dataset?.mid);
+        const text = extractCopyableMsgText(msg);
+        const dmTr = ctx?.store?.t?.()?.dm || {};
+        if (!text) {
+          ctx?.toast?.(dmTr.copyFail || 'Could not copy message');
+          return;
+        }
+        return copyTextToClipboard(text).then((ok) => {
+          ctx?.toast?.(ok ? (dmTr.copied || 'Message copied') : (dmTr.copyFail || 'Could not copy message'));
+          return ok;
+        });
+      },
+
+      'dm-ctx-unsend'(ctx, el) {
+        closeDmContextMenu();
+        armUnsend(ctx, el?.dataset?.mid);
+      },
+
+      'dm-react-pick'(ctx, el) {
+        toggleDmReaction(ctx, el?.dataset?.mid, el?.dataset?.emoji);
+      },
+
+      'dm-react-pill'(ctx, el) {
+        toggleDmReaction(ctx, el?.dataset?.mid, el?.dataset?.emoji, { forceRemove: true });
       },
 
       'dm-reply-arm'(ctx, el) {
@@ -1629,7 +2394,12 @@
         const store = ctx.store;
         const closingTid = store.dmActiveThreadId || store.dmChat?.threadId || '';
         disconnectTopObserver();
+        dmInitBackfillGen++;
+        clearDmInitHideTimer();
+        dmInitHideTid = '';
+        dmInitBackfillActiveTid = '';
         dmAutoLoadReadyTid = '';
+        dmUserScrolledTid = '';
         clearReplyTarget(closingTid);
         clearPendingFiles(closingTid);
         revokeOptBlobUrls(closingTid);
@@ -1638,6 +2408,7 @@
         store.dmMessages = [];
         store.dmPartner = null;
         store.dmUnsendingId = null;
+        closeAllDmPopovers(ctx, { rerender: false });
         store.clearUnlockedMedia?.();
         clearTimeout(unsendTimer);
         unsendTimer = null;
@@ -1703,12 +2474,24 @@
 
   TCO.DmView = {
     module: DmViewModule,
+    applyDmMediaHeights,
     addPendingImageFiles,
     sendActiveDm,
     finalizeDmSendResult,
+    confirmUnsend,
+    toggleDmReaction,
+    _getReactionPickerMid: () => dmReactionPickerMid,
+    _handleDmMsgDblclick: handleDmMsgDblclick,
+    _handleDmMsgContextMenu: handleDmMsgContextMenu,
+    _closeDmContextMenu: closeDmContextMenu,
+    _getContextMenuState: () => ({ open: Boolean(dmContextMenuEl), mid: dmContextMenuMid, el: dmContextMenuEl }),
+    _buildDmContextMenuHtml: buildDmContextMenuHtml,
     _getPendingFileCount: (tid) => (tid ? (dmPendingFilesByThread.get(tid) || []).length : 0),
     _getOptBlobUrlCount: (tid) => (tid ? (optBlobUrlsByThread.get(tid)?.size || 0) : 0),
     resetReadingCache() {
+      closeDmContextMenu();
+      dmReactionPickerMid = '';
+      cleanupDocPopoverListener();
       lastReadingFp = '';
     }
   };

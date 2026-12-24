@@ -3,6 +3,8 @@
 
   const TCO = (window.TCO = window.TCO || {});
   const U = TCO.ExtractUtils;
+  const ERR = TCO.ERR || {};
+  const RC = () => TCO.RelayClient;
 
   const {
     dmThreadIndex,
@@ -93,14 +95,142 @@
   }
 
   let dmInboxInFlight = null;
+  let dmInboxMoreInFlight = null;
+  let dmIrisDeviceId = '';
   const dmThreadFetchInFlight = new Map();
 
-  function fetchDmInbox() {
-    if (dmInboxInFlight) return dmInboxInFlight;
-    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: 'unavailable' });
+  function generateUuidV4() {
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+      }
+    } catch (_) {}
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
+      const r = Math.floor(Math.random() * 16);
+      const v = ch === 'x' ? r : ((r & 0x3) | 0x8);
+      return v.toString(16);
+    });
+  }
+
+  function getDmIrisDeviceId() {
+    if (!dmIrisDeviceId) dmIrisDeviceId = generateUuidV4();
+    return dmIrisDeviceId;
+  }
+
+  function pickKnownDmPvFlags(defaults, ...overrides) {
+    const out = {};
+    if (!defaults || typeof defaults !== 'object') return out;
+    const prefix = '__relay_internal__pv__';
+    for (const [k, v] of Object.entries(defaults)) {
+      if (k.startsWith(prefix) && v !== undefined) out[k] = v;
+    }
+    const sessionFlags = dmRelaySessionCache.pvFlags || {};
+    for (const k of Object.keys(out)) {
+      if (sessionFlags[k] !== undefined) out[k] = sessionFlags[k];
+    }
+    for (const src of overrides) {
+      if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+      for (const k of Object.keys(out)) {
+        if (src[k] !== undefined) out[k] = src[k];
+      }
+    }
+    return out;
+  }
+
+  function extractMailboxMetaFromChunks(chunks) {
+    const list = Array.isArray(chunks) ? chunks : (chunks ? [chunks] : []);
+    let found = false;
+    let mailboxObj = null;
+    let mailboxId = '';
+    let threadsByFolder = null;
+    let endCursor = '';
+    let hasMore = false;
+
+    for (const chunk of list) {
+      const data = chunk?.data;
+      if (!data || typeof data !== 'object') continue;
+      let candidate = null;
+      if (data.get_slide_mailbox_for_iris_subscription && typeof data.get_slide_mailbox_for_iris_subscription === 'object') {
+        candidate = data.get_slide_mailbox_for_iris_subscription;
+      } else if (data.fetch__SlideMailbox && typeof data.fetch__SlideMailbox === 'object') {
+        candidate = data.fetch__SlideMailbox;
+      } else {
+        for (const [k, val] of Object.entries(data)) {
+          if (/^get_slide_mailbox_/i.test(k) && val && typeof val === 'object') {
+            candidate = val;
+            break;
+          }
+        }
+      }
+      if (!candidate) continue;
+      found = true;
+      mailboxObj = candidate;
+      if (candidate.id !== undefined && candidate.id !== null && String(candidate.id).trim()) {
+        mailboxId = String(candidate.id).trim();
+      }
+      const tbf = candidate.threads_by_folder;
+      if (tbf && typeof tbf === 'object') {
+        threadsByFolder = tbf;
+        const pi = tbf.page_info && typeof tbf.page_info === 'object' ? tbf.page_info : null;
+        if (pi) {
+          endCursor = String(pi.end_cursor || '').trim();
+          hasMore = typeof pi.has_next_page === 'boolean' ? pi.has_next_page : Boolean(endCursor);
+        } else {
+          endCursor = '';
+          hasMore = false;
+        }
+      }
+      if (threadsByFolder) break;
+    }
+
+    return { found, mailboxObj, mailboxId, threadsByFolder, endCursor, hasMore };
+  }
+
+  function extractSlideThreadMetaFromChunks(chunks) {
+    const list = Array.isArray(chunks) ? chunks : (chunks ? [chunks] : []);
+    let found = false;
+    let slideThread = null;
+    let readReceipts = [];
+    let endCursor = '';
+    let hasMore;
+    let hasMessagesConn = false;
+
+    for (const chunk of list) {
+      const st = chunk?.data?.get_slide_thread;
+      if (!st || typeof st !== 'object') continue;
+      found = true;
+      slideThread = st;
+      if (Array.isArray(st.read_receipts)) {
+        readReceipts = st.read_receipts;
+      } else if (Array.isArray(st.read_receipts?.nodes)) {
+        readReceipts = st.read_receipts.nodes;
+      } else {
+        readReceipts = [];
+      }
+      const msgConn = (st.messages && typeof st.messages === 'object')
+        ? st.messages
+        : ((st.as_micg_interface?.messages && typeof st.as_micg_interface.messages === 'object')
+          ? st.as_micg_interface.messages
+          : null);
+      hasMessagesConn = Boolean(msgConn);
+      const pi = msgConn?.page_info && typeof msgConn.page_info === 'object'
+        ? msgConn.page_info
+        : null;
+      if (pi) {
+        endCursor = String(pi.end_cursor || '').trim();
+        hasMore = typeof pi.has_next_page === 'boolean' ? pi.has_next_page : Boolean(endCursor);
+      }
+      break;
+    }
+
+    return { found, slideThread, readReceipts, endCursor, hasMore, hasMessagesConn };
+  }
+
+  function fetchDmInboxFromHtml() {
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
 
     const inboxUrl = `${getBaseOrigin()}/messages`;
-    const task = fetch(inboxUrl, {
+    return fetch(inboxUrl, {
       credentials: 'include',
       cache: 'no-store',
       headers: { Accept: 'text/html,application/xhtml+xml' }
@@ -108,10 +238,10 @@
       .then((resp) => {
         const finalUrl = String(resp?.url || '');
         if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
-          return { ok: false, reason: 'session_expired' };
+          return { ok: false, reason: ERR.SESSION_EXPIRED };
         }
         if (!resp || !resp.ok) {
-          return { ok: false, reason: 'http_error' };
+          return { ok: false, reason: ERR.HTTP_ERROR };
         }
         return resp.text().then((html) => {
           const blocks = extractJsonScriptsFromHtml(html);
@@ -147,6 +277,15 @@
           for (const raw of relevant) {
             try {
               const json = JSON.parse(raw);
+              const mbMeta = extractMailboxMetaFromChunks([json]);
+              if (mbMeta.mailboxId) dmRelaySessionCache.mailboxId = mbMeta.mailboxId;
+              if (mbMeta.threadsByFolder) {
+                dmRelaySessionCache.inboxPageInfo = {
+                  mailboxId: mbMeta.mailboxId || dmRelaySessionCache.mailboxId || '',
+                  endCursor: mbMeta.endCursor,
+                  hasMore: mbMeta.hasMore
+                };
+              }
               const res = ingestDmBatch(json, { source: 'dm-inbox-sjs', url: finalUrl || inboxUrl });
               if (res) {
                 threadsCount += res.threadsCount;
@@ -154,26 +293,200 @@
               }
             } catch (_) {}
           }
-          return { ok: true, threadsCount, messagesCount };
+          return { ok: true, via: 'html', threadsCount, messagesCount };
         });
       })
       .catch((err) => {
         console.warn('[TCO] fetchDmInbox failed:', err);
-        return { ok: false, reason: 'network_error' };
+        return { ok: false, reason: ERR.NETWORK_ERROR };
+      });
+  }
+
+  function fetchDmInbox() {
+    if (dmInboxInFlight) return dmInboxInFlight;
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
+
+    ensureDmRelayTokens();
+    const hasTokens = Boolean(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg);
+    let settled = false;
+
+    let task;
+    if (!hasTokens) {
+      task = fetchDmInboxFromHtml();
+    } else {
+      const q = (dmRelaySessionCache.mailboxQuery && dmRelaySessionCache.mailboxQuery.docId)
+        ? dmRelaySessionCache.mailboxQuery
+        : DEFAULT_DM_MAILBOX_QUERY;
+      const friendlyName = q.friendlyName || DEFAULT_DM_MAILBOX_QUERY.friendlyName;
+      const docId = q.docId || DEFAULT_DM_MAILBOX_QUERY.docId;
+      const variables = {
+        device_id_for_iris_subscription: getDmIrisDeviceId(),
+        folder: 'INBOX',
+        is_filtered: false,
+        is_live_chats: false,
+        is_unfiltered: true,
+        live_chat_states: [],
+        tags: [],
+        ...pickKnownDmPvFlags(DEFAULT_DM_MAILBOX_PV_FLAGS, q.pvFlags)
+      };
+
+      task = RC().postGraphql({
+        friendlyName,
+        docId,
+        variables,
+        cacheMode: 'no-store'
       })
+        .then((res) => {
+          if (res?.reason === ERR.SESSION_EXPIRED) {
+            return { ok: false, reason: ERR.SESSION_EXPIRED };
+          }
+          if (!res?.ok) {
+            return fetchDmInboxFromHtml();
+          }
+          const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+          const mbMeta = extractMailboxMetaFromChunks(chunks);
+          const hasErrors = chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0);
+          if (!mbMeta.found || !mbMeta.threadsByFolder || (hasErrors && !mbMeta.threadsByFolder)) {
+            return fetchDmInboxFromHtml();
+          }
+
+          let threadsCount = 0;
+          let messagesCount = 0;
+          for (const chunk of chunks) {
+            if (!chunk || typeof chunk !== 'object') continue;
+            const ingestRes = ingestDmBatch(chunk, {
+              source: 'dm-inbox-graphql',
+              friendlyName,
+              docId,
+              variables
+            });
+            if (ingestRes) {
+              threadsCount += ingestRes.threadsCount;
+              messagesCount += ingestRes.messagesCount;
+            }
+          }
+
+          const nextMailboxId = mbMeta.mailboxId || dmRelaySessionCache.mailboxId || '';
+          if (nextMailboxId) dmRelaySessionCache.mailboxId = nextMailboxId;
+          dmRelaySessionCache.inboxPageInfo = {
+            mailboxId: nextMailboxId,
+            endCursor: mbMeta.endCursor,
+            hasMore: mbMeta.hasMore
+          };
+          return {
+            ok: true,
+            via: 'graphql',
+            threadsCount,
+            messagesCount,
+            mailboxId: nextMailboxId,
+            endCursor: mbMeta.endCursor,
+            hasMore: mbMeta.hasMore
+          };
+        })
+        .catch(() => fetchDmInboxFromHtml());
+    }
+
+    const wrapped = task.finally(() => {
+      settled = true;
+      dmInboxInFlight = null;
+    });
+    if (!settled) dmInboxInFlight = wrapped;
+    return wrapped;
+  }
+
+  function fetchMoreDmInbox(afterCursor, mailboxId) {
+    const cursor = String(afterCursor || dmRelaySessionCache.inboxPageInfo?.endCursor || '').trim();
+    const mbId = String(mailboxId || dmRelaySessionCache.mailboxId || dmRelaySessionCache.inboxPageInfo?.mailboxId || '').trim();
+    if (!cursor || !mbId) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    if (dmInboxMoreInFlight) return dmInboxMoreInFlight;
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
+
+    ensureDmRelayTokens();
+    if (!(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg)) {
+      return Promise.resolve({ ok: false, reason: ERR.NO_TOKENS });
+    }
+
+    const q = (dmRelaySessionCache.mailboxPageQuery && dmRelaySessionCache.mailboxPageQuery.docId)
+      ? dmRelaySessionCache.mailboxPageQuery
+      : DEFAULT_DM_MAILBOX_PAGE_QUERY;
+    const friendlyName = q.friendlyName || DEFAULT_DM_MAILBOX_PAGE_QUERY.friendlyName;
+    const docId = q.docId || DEFAULT_DM_MAILBOX_PAGE_QUERY.docId;
+    const variables = {
+      after: cursor,
+      before: null,
+      first: 10,
+      folder: 'INBOX',
+      last: null,
+      id: mbId,
+      ...pickKnownDmPvFlags(DEFAULT_DM_MAILBOX_PV_FLAGS, q.pvFlags)
+    };
+
+    let settled = false;
+    const task = RC().postGraphql({
+      friendlyName,
+      docId,
+      variables,
+      cacheMode: 'no-store'
+    })
+      .then((res) => {
+        if (res?.reason === ERR.SESSION_EXPIRED) {
+          return { ok: false, reason: ERR.SESSION_EXPIRED };
+        }
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.NETWORK_ERROR };
+        }
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        const mbMeta = extractMailboxMetaFromChunks(chunks);
+        const hasErrors = chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0);
+        if (!mbMeta.found || !mbMeta.threadsByFolder || (hasErrors && !mbMeta.threadsByFolder)) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+
+        let threadsCount = 0;
+        let messagesCount = 0;
+        for (const chunk of chunks) {
+          if (!chunk || typeof chunk !== 'object') continue;
+          const ingestRes = ingestDmBatch(chunk, {
+            source: 'dm-inbox-more-graphql',
+            friendlyName,
+            docId,
+            variables
+          });
+          if (ingestRes) {
+            threadsCount += ingestRes.threadsCount;
+            messagesCount += ingestRes.messagesCount;
+          }
+        }
+
+        const nextMbId = mbMeta.mailboxId || mbId;
+        dmRelaySessionCache.mailboxId = nextMbId;
+        dmRelaySessionCache.inboxPageInfo = {
+          mailboxId: nextMbId,
+          endCursor: mbMeta.endCursor,
+          hasMore: mbMeta.hasMore
+        };
+        return {
+          ok: true,
+          via: 'graphql',
+          threadsCount,
+          messagesCount,
+          mailboxId: nextMbId,
+          endCursor: mbMeta.endCursor,
+          hasMore: mbMeta.hasMore
+        };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }))
       .finally(() => {
-        dmInboxInFlight = null;
+        settled = true;
+        dmInboxMoreInFlight = null;
       });
 
-    dmInboxInFlight = task;
+    if (!settled) dmInboxMoreInFlight = task;
     return task;
   }
 
-  function fetchDmThreadMessages(threadId) {
-    const tid = String(threadId || '').trim();
-    if (!tid) return Promise.resolve({ ok: false, reason: 'missing-id' });
-    if (dmThreadFetchInFlight.has(tid)) return dmThreadFetchInFlight.get(tid);
-    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: 'unavailable' });
+  function fetchDmThreadMessagesFromHtml(tid) {
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE, messagesCount: 0 });
 
     const origin = getBaseOrigin();
     const candidates = [
@@ -189,10 +502,10 @@
       }).then((resp) => {
         const finalUrl = String(resp?.url || '');
         if (/\/login(?:\/|\?|$)/i.test(finalUrl)) {
-          return { ok: false, reason: 'session_expired', messagesCount: 0 };
+          return { ok: false, reason: ERR.SESSION_EXPIRED, messagesCount: 0 };
         }
         if (!resp || !resp.ok) {
-          return { ok: false, reason: 'http_error', messagesCount: 0 };
+          return { ok: false, reason: ERR.HTTP_ERROR, messagesCount: 0 };
         }
         return resp.text().then((html) => {
           const blocks = extractJsonScriptsFromHtml(html);
@@ -220,19 +533,20 @@
               }
             } catch (_) {}
           }
-          return { ok: true, threadsCount, messagesCount };
+          return { ok: true, via: 'html', threadsCount, messagesCount };
         });
       });
 
-    const task = tryUrl(candidates[0])
+    return tryUrl(candidates[0])
       .then((firstRes) => {
-        if (firstRes?.reason === 'session_expired') return firstRes;
+        if (firstRes?.reason === ERR.SESSION_EXPIRED) return firstRes;
         if (firstRes?.ok && firstRes.messagesCount > 0) return firstRes;
         return tryUrl(candidates[1]).then((secRes) => {
-          if (secRes?.reason === 'session_expired') return secRes;
+          if (secRes?.reason === ERR.SESSION_EXPIRED) return secRes;
           if (secRes?.ok) {
             return {
               ok: true,
+              via: 'html',
               threadsCount: (firstRes?.threadsCount || 0) + (secRes.threadsCount || 0),
               messagesCount: (firstRes?.messagesCount || 0) + (secRes.messagesCount || 0)
             };
@@ -242,22 +556,183 @@
       })
       .catch((err) => {
         console.warn('[TCO] fetchDmThreadMessages failed:', err);
-        return { ok: false, reason: 'network_error', messagesCount: 0 };
-      })
-      .finally(() => {
-        dmThreadFetchInFlight.delete(tid);
+        return { ok: false, reason: ERR.NETWORK_ERROR, messagesCount: 0 };
       });
+  }
 
-    dmThreadFetchInFlight.set(tid, task);
-    return task;
+  function fetchDmThreadMessages(threadId) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    if (dmThreadFetchInFlight.has(tid)) return dmThreadFetchInFlight.get(tid);
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
+
+    ensureDmRelayTokens();
+    const hasTokens = Boolean(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg);
+    let settled = false;
+
+    let task;
+    if (!hasTokens) {
+      task = fetchDmThreadMessagesFromHtml(tid);
+    } else {
+      const q = (dmRelaySessionCache.containerQuery && dmRelaySessionCache.containerQuery.docId)
+        ? dmRelaySessionCache.containerQuery
+        : DEFAULT_DM_CONTAINER_QUERY;
+      const friendlyName = q.friendlyName || DEFAULT_DM_CONTAINER_QUERY.friendlyName;
+      const docId = q.docId || DEFAULT_DM_CONTAINER_QUERY.docId;
+      const variables = {
+        min_uq_seq_id: q.minUqSeqId !== undefined ? q.minUqSeqId : 0,
+        thread_fbid: tid,
+        ...pickKnownDmPvFlags(DEFAULT_DM_MESSAGE_LIST_PV_FLAGS, q.pvFlags)
+      };
+
+      task = RC().postGraphql({
+        friendlyName,
+        docId,
+        variables,
+        cacheMode: 'no-store'
+      })
+        .then((res) => {
+          if (res?.reason === ERR.SESSION_EXPIRED) {
+            return { ok: false, reason: ERR.SESSION_EXPIRED, messagesCount: 0 };
+          }
+          if (!res?.ok) {
+            return fetchDmThreadMessagesFromHtml(tid);
+          }
+          const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+          const threadMeta = extractSlideThreadMetaFromChunks(chunks);
+          const hasErrors = chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0);
+          if (!threadMeta.found || (hasErrors && !threadMeta.slideThread)) {
+            return fetchDmThreadMessagesFromHtml(tid);
+          }
+
+          let threadsCount = 0;
+          let messagesCount = 0;
+          for (const chunk of chunks) {
+            if (!chunk || typeof chunk !== 'object') continue;
+            const ingestRes = ingestDmBatch(
+              chunk,
+              { source: 'dm-thread-graphql', friendlyName, docId, variables },
+              tid,
+              { targetThreadId: tid }
+            );
+            if (ingestRes) {
+              threadsCount += ingestRes.threadsCount;
+              messagesCount += ingestRes.messagesCount;
+            }
+          }
+
+          if (messagesCount === 0 && (hasErrors || !threadMeta.hasMessagesConn)) {
+            return fetchDmThreadMessagesFromHtml(tid);
+          }
+
+          const storePi = TCO.Store?.getDmPageInfo?.(tid) || null;
+          const endCursor = threadMeta.endCursor || storePi?.endCursor || '';
+          const hasMore = typeof threadMeta.hasMore === 'boolean'
+            ? threadMeta.hasMore
+            : Boolean(storePi?.hasMore);
+          return {
+            ok: true,
+            via: 'graphql',
+            threadsCount,
+            messagesCount,
+            readReceipts: threadMeta.readReceipts,
+            endCursor,
+            hasMore
+          };
+        })
+        .catch(() => fetchDmThreadMessagesFromHtml(tid));
+    }
+
+    const wrapped = task.finally(() => {
+      settled = true;
+      dmThreadFetchInFlight.delete(tid);
+    });
+    if (!settled) dmThreadFetchInFlight.set(tid, wrapped);
+    return wrapped;
   }
 
   const DM_QUERY_FRIENDLY_RE = /Slide.*Message|THMessaging.*Message|BarcelonaMessages|Direct.*Message|Thread.*Message|Message.*Pagination|MessageList/i;
   const DM_QUERY_BLACKLIST_RE = /ThreadList|Inbox|Mailbox|Folder|ThreadsByFolder|Pending|Request|Search/i;
   const DM_SEND_MUTATION_RE = /Send|Reply|Reaction|Unsend|Direct.*Mutation|Slide.*Mutation|THMessaging.*Mutation/i;
   const DM_SHARE_MUTATION_RE = /^WmiSlideThreadsPostShareMutation$/i;
+  const DM_TEXT_SEND_MUTATION_RE = /^WmiSlideTextMessageMutation$/i;
+  const DM_UNSEND_MUTATION_RE = /^WmiSlideUnsendForEveryoneMessageMutation$/i;
+  const DM_MARK_READ_MUTATION_RE = /^WmiSlideThreadMutationsMarkReadMutation$/i;
+  const DM_SET_REACTION_MUTATION_RE = /^WmiSlideSetReactionMutation$/i;
+  const DM_REMOVE_REACTION_MUTATION_RE = /^WmiSlideRemoveReactionMutation$/i;
+  const DM_MAILBOX_QUERY_RE = /^BarcelonaMessagesThreadListMailboxQuery$/i;
+  const DM_MAILBOX_PAGE_QUERY_RE = /^BarcelonaMessagesThreadListPaginationQuery$/i;
+  const DM_CONTAINER_QUERY_RE = /^BarcelonaMessageListContainerQuery$/i;
   const DM_NON_TEXT_SEND_MUTATION_RE = /(?:PostShareMutation|Create1To1Mutation)/i;
-  const REQUIRED_SHARE_POST_PV_FLAGS = {
+  const DEFAULT_DM_MAILBOX_PV_FLAGS = {
+    __relay_internal__pv__BarcelonaHasWebFaviconsrelayprovider: false,
+    __relay_internal__pv__BarcelonaMessagesHasLiveChatMessagingrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasInboxLiveChatCreationrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasLiveChatCardRedesignrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasLiveChatsInboxTabrelayprovider: true,
+    __relay_internal__pv__BarcelonaIsMicgThreadOffProxyEnabledrelayprovider: true,
+    __relay_internal__pv__BarcelonaLiveChatHasHostingTipsrelayprovider: true,
+    __relay_internal__pv__BarcelonaMessagesHasFastFollowsrelayprovider: false,
+    __relay_internal__pv__BarcelonaMessagesHasLiveChatQnArelayprovider: true,
+    __relay_internal__pv__BarcelonaMessagesHasSnippetUnreadMessageCountrelayprovider: false,
+    __relay_internal__pv__BarcelonaReportedMessageCoverEnabledrelayprovider: false
+  };
+  const DEFAULT_DM_MESSAGE_LIST_PV_FLAGS = {
+    __relay_internal__pv__BarcelonaHasWebFaviconsrelayprovider: false,
+    __relay_internal__pv__BarcelonaMessagesHasLiveChatMessagingrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasLiveChatCardRedesignrelayprovider: false,
+    __relay_internal__pv__BarcelonaMessagesHasFastFollowsrelayprovider: false,
+    __relay_internal__pv__BarcelonaMessagesHasLiveChatQnArelayprovider: true,
+    __relay_internal__pv__BarcelonaMessagingHasMetaAIBotrelayprovider: true,
+    __relay_internal__pv__BarcelonaReportedMessageCoverEnabledrelayprovider: false
+  };
+  const DEFAULT_DM_MAILBOX_QUERY = {
+    friendlyName: 'BarcelonaMessagesThreadListMailboxQuery',
+    docId: '30199686439643339',
+    pvFlags: { ...DEFAULT_DM_MAILBOX_PV_FLAGS }
+  };
+  const DEFAULT_DM_MAILBOX_PAGE_QUERY = {
+    friendlyName: 'BarcelonaMessagesThreadListPaginationQuery',
+    docId: '29370363039281326',
+    pvFlags: { ...DEFAULT_DM_MAILBOX_PV_FLAGS }
+  };
+  const DEFAULT_DM_CONTAINER_QUERY = {
+    friendlyName: 'BarcelonaMessageListContainerQuery',
+    docId: '30381779834772706',
+    pvFlags: { ...DEFAULT_DM_MESSAGE_LIST_PV_FLAGS }
+  };
+  const DEFAULT_DM_OLD_MESSAGES_QUERY = {
+    friendlyName: 'BarcelonaMessageListPaginationQuery',
+    docId: '30080395308231162',
+    threadIdKey: 'id',
+    threadIdPath: ['id'],
+    cursorKey: 'after',
+    cursorPath: ['after'],
+    timestampKey: '',
+    timestampPath: null,
+    variables: {
+      after: null,
+      before: null,
+      first: 20,
+      has_live_chats: true,
+      last: null,
+      id: '',
+      ...DEFAULT_DM_MESSAGE_LIST_PV_FLAGS
+    }
+  };
+  const DEFAULT_DM_MARK_READ_MUTATION = {
+    friendlyName: 'WmiSlideThreadMutationsMarkReadMutation',
+    docId: '28922846890740640'
+  };
+  const DEFAULT_DM_SET_REACTION_MUTATION = {
+    friendlyName: 'WmiSlideSetReactionMutation',
+    docId: '30181807461409156'
+  };
+  const DEFAULT_DM_REMOVE_REACTION_MUTATION = {
+    friendlyName: 'WmiSlideRemoveReactionMutation',
+    docId: '39784047317877706'
+  };
+  const REQUIRED_DM_SEND_PV_FLAGS = {
     __relay_internal__pv__BarcelonaReportedMessageCoverEnabledrelayprovider: false,
     __relay_internal__pv__BarcelonaMessagesHasLiveChatQnArelayprovider: true,
     __relay_internal__pv__BarcelonaHasLiveChatCardRedesignrelayprovider: false
@@ -265,7 +740,16 @@
   const DEFAULT_SHARE_POST_TO_DM_QUERY = {
     friendlyName: 'WmiSlideThreadsPostShareMutation',
     docId: '29652099357732624',
-    pvFlags: { ...REQUIRED_SHARE_POST_PV_FLAGS }
+    pvFlags: { ...REQUIRED_DM_SEND_PV_FLAGS }
+  };
+  const DEFAULT_TEXT_MESSAGE_MUTATION = {
+    friendlyName: 'WmiSlideTextMessageMutation',
+    docId: '29519499080993582',
+    pvFlags: { ...REQUIRED_DM_SEND_PV_FLAGS }
+  };
+  const DEFAULT_UNSEND_MESSAGE_MUTATION = {
+    friendlyName: 'WmiSlideUnsendForEveryoneMessageMutation',
+    docId: '29219538821013908'
   };
   const loggedDmSendShapes = new Set();
   const DM_THREAD_ID_KEYS = ['thread_id', 'threadId', 'threadID', 'thread_fbid', 'threadFbid', 'slide_thread_id', 'id'];
@@ -294,22 +778,41 @@
   const DM_FORWARD_CURSOR_RE = /^(?:after|end_cursor|messages_after)$/i;
 
   const dmRelaySessionCache = {
-    lsd: '',
-    fbDtsg: '',
+    get lsd() {
+      return RC()?.getTokens?.().lsd || '';
+    },
+    set lsd(val) {
+      if (val) RC()?.setTokens?.({ lsd: String(val) });
+    },
+    get fbDtsg() {
+      return RC()?.getTokens?.().fbDtsg || '';
+    },
+    set fbDtsg(val) {
+      if (val) RC()?.setTokens?.({ fbDtsg: String(val) });
+    },
+    mailboxQuery: null,
+    mailboxPageQuery: null,
+    containerQuery: null,
+    mailboxId: '',
+    inboxPageInfo: null,
     olderMessagesQuery: null,
     sharePostQuery: null,
-    pvFlags: {}
+    textMessageQuery: null,
+    unsendMessageQuery: null,
+    markReadMutation: null,
+    setReactionMutation: null,
+    removeReactionMutation: null,
+    get pvFlags() {
+      return RC()?.getPvFlags?.() || Object.create(null);
+    }
   };
   const dmOlderInFlight = new Map();
 
   function harvestPvFlags(vars, target) {
     if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return {};
-    const found = {};
-    for (const [k, v] of Object.entries(vars)) {
-      if (k.startsWith('__relay_internal__pv__') && (typeof v === 'boolean' || typeof v === 'number' || typeof v === 'string')) {
-        found[k] = v;
-        if (target) target[k] = v;
-      }
+    const found = RC()?.harvestPvFlags?.(vars) || {};
+    if (target && target !== dmRelaySessionCache.pvFlags) {
+      Object.assign(target, found);
     }
     return found;
   }
@@ -328,15 +831,7 @@
   }
 
   function ensureDmRelayTokens() {
-    extractDmTokensFromDom();
-    TCO.FeedAdapter?.ensureRelayTokens?.();
-    const feedTokens = TCO.FeedAdapter?.getRelayTokens?.() || null;
-    if (!dmRelaySessionCache.lsd && feedTokens?.lsd) {
-      dmRelaySessionCache.lsd = String(feedTokens.lsd);
-    }
-    if (!dmRelaySessionCache.fbDtsg && feedTokens?.fbDtsg) {
-      dmRelaySessionCache.fbDtsg = String(feedTokens.fbDtsg);
-    }
+    RC()?.ensureTokens?.();
   }
 
   function getCursorDirection(cursorKey) {
@@ -424,35 +919,7 @@
   }
 
   function extractDmTokensFromDom() {
-    if (dmRelaySessionCache.lsd && dmRelaySessionCache.fbDtsg) return;
-    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
-    try {
-      const scripts = document.querySelectorAll('script');
-      for (const el of scripts) {
-        if (isForeign(el)) continue;
-        const txt = el?.textContent || '';
-        if (!txt) continue;
-        if (!dmRelaySessionCache.lsd && txt.includes('LSD')) {
-          const m =
-            txt.match(/\["LSD"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
-            txt.match(/"LSD"[^}]{0,120}"token"\s*:\s*"([^"]+)"/);
-          if (m?.[1]) dmRelaySessionCache.lsd = String(m[1]);
-        }
-        if (!dmRelaySessionCache.fbDtsg && txt.includes('DTSGInitialData')) {
-          const m =
-            txt.match(/\["DTSGInitialData"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/) ||
-            txt.match(/"DTSGInitialData"[^}]{0,120}"token"\s*:\s*"([^"]+)"/);
-          if (m?.[1]) dmRelaySessionCache.fbDtsg = String(m[1]);
-        }
-        if (dmRelaySessionCache.lsd && dmRelaySessionCache.fbDtsg) break;
-      }
-      if (!dmRelaySessionCache.fbDtsg && typeof document.querySelector === 'function') {
-        const dtsgInput = document.querySelector('input[name="fb_dtsg"]');
-        if (dtsgInput && !isForeign(dtsgInput) && dtsgInput.value) {
-          dmRelaySessionCache.fbDtsg = String(dtsgInput.value);
-        }
-      }
-    } catch (_) {}
+    RC()?.extractTokensFromDom?.();
   }
 
   const hasNonEmptyVarValue = (val) => val !== null && val !== undefined && String(val).trim() !== '';
@@ -618,7 +1085,109 @@
       return false;
     }
 
+    if (friendlyName && DM_TEXT_SEND_MUTATION_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.textMessageQuery = {
+          friendlyName,
+          docId,
+          pvFlags: { ...harvestedPv }
+        };
+      }
+      return false;
+    }
+
+    if (friendlyName && DM_UNSEND_MUTATION_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.unsendMessageQuery = {
+          friendlyName,
+          docId
+        };
+      }
+      return false;
+    }
+
+    if (friendlyName && DM_MARK_READ_MUTATION_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.markReadMutation = {
+          friendlyName,
+          docId
+        };
+      }
+      return false;
+    }
+
+    if (friendlyName && DM_SET_REACTION_MUTATION_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.setReactionMutation = {
+          friendlyName,
+          docId
+        };
+      }
+      return false;
+    }
+
+    if (friendlyName && DM_REMOVE_REACTION_MUTATION_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.removeReactionMutation = {
+          friendlyName,
+          docId
+        };
+      }
+      return false;
+    }
+
     if (friendlyName && DM_NON_TEXT_SEND_MUTATION_RE.test(friendlyName)) {
+      return false;
+    }
+
+    if (friendlyName && DM_MAILBOX_QUERY_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.mailboxQuery = {
+          friendlyName,
+          docId,
+          pvFlags: { ...harvestedPv }
+        };
+      }
+      if (payloads) {
+        const mbMeta = extractMailboxMetaFromChunks(payloads);
+        if (mbMeta.mailboxId) dmRelaySessionCache.mailboxId = mbMeta.mailboxId;
+        if (mbMeta.threadsByFolder) {
+          dmRelaySessionCache.inboxPageInfo = {
+            mailboxId: mbMeta.mailboxId || dmRelaySessionCache.mailboxId || '',
+            endCursor: mbMeta.endCursor,
+            hasMore: mbMeta.hasMore
+          };
+        }
+      }
+      return false;
+    }
+
+    if (friendlyName && DM_MAILBOX_PAGE_QUERY_RE.test(friendlyName)) {
+      if (docId) {
+        dmRelaySessionCache.mailboxPageQuery = {
+          friendlyName,
+          docId,
+          pvFlags: { ...harvestedPv }
+        };
+      }
+      if (vars && typeof vars === 'object' && vars.id !== undefined && vars.id !== null && String(vars.id).trim()) {
+        dmRelaySessionCache.mailboxId = String(vars.id).trim();
+      }
+      return false;
+    }
+
+    if (friendlyName && DM_CONTAINER_QUERY_RE.test(friendlyName)) {
+      if (docId) {
+        const entry = {
+          friendlyName,
+          docId,
+          pvFlags: { ...harvestedPv }
+        };
+        if (vars && typeof vars === 'object' && Object.prototype.hasOwnProperty.call(vars, 'min_uq_seq_id')) {
+          entry.minUqSeqId = vars.min_uq_seq_id;
+        }
+        dmRelaySessionCache.containerQuery = entry;
+      }
       return false;
     }
 
@@ -729,7 +1298,7 @@
         partnerName: matched?.name || matched?.partnerUsername || 'Direct Message',
         partnerUsername: matched?.partnerUsername || '',
         messages: msgs,
-        canReply: Boolean(activeThreadId && findDmInput())
+        canReply: Boolean(activeThreadId)
       };
     }
 
@@ -1027,7 +1596,7 @@
 
   async function loadOlderViaGraphql(tid, store, pageInfo) {
     extractDmTokensFromDom();
-    const q = dmRelaySessionCache.olderMessagesQuery;
+    const q = dmRelaySessionCache.olderMessagesQuery || DEFAULT_DM_OLD_MESSAGES_QUERY;
     const tokenReady = Boolean(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg);
     if (!q || !tokenReady || typeof fetch !== 'function') return null;
 
@@ -1063,50 +1632,30 @@
     };
 
     const vars = cloneVarsWithDmParams(q, tid, canUseCursor ? cursor : '', canUseTs ? oldestTs : 0);
-    const body = new URLSearchParams();
-    body.set('doc_id', q.docId);
-    body.set('fb_api_req_friendly_name', q.friendlyName);
-    body.set('variables', JSON.stringify(vars));
-    body.set('server_timestamps', 'true');
-    body.set('fb_api_caller_class', 'RelayModern');
-    if (dmRelaySessionCache.lsd) body.set('lsd', dmRelaySessionCache.lsd);
-    if (dmRelaySessionCache.fbDtsg) body.set('fb_dtsg', dmRelaySessionCache.fbDtsg);
-
-    const headers = {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'X-FB-Friendly-Name': q.friendlyName,
-      'X-IG-App-ID': '238260118697367'
-    };
-    if (dmRelaySessionCache.lsd) headers['X-FB-LSD'] = dmRelaySessionCache.lsd;
-    if (typeof document !== 'undefined' && typeof document.cookie === 'string') {
-      const csrfMatch = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
-      if (csrfMatch?.[1]) {
-        try {
-          headers['X-CSRFToken'] = decodeURIComponent(csrfMatch[1]);
-        } catch (_) {
-          headers['X-CSRFToken'] = csrfMatch[1];
-        }
+    if (!dmRelaySessionCache.olderMessagesQuery) {
+      const pvPrefix = '__relay_internal__pv__';
+      for (const k of Object.keys(vars)) {
+        if (k.startsWith(pvPrefix)) delete vars[k];
       }
+      Object.assign(vars, pickKnownDmPvFlags(DEFAULT_DM_MESSAGE_LIST_PV_FLAGS, q.variables));
     }
-
-    const resp = await fetch(`${getBaseOrigin()}/api/graphql`, {
-      method: 'POST',
-      credentials: 'include',
-      cache: 'no-store',
-      headers,
-      body: body.toString()
+    const res = await RC().postGraphql({
+      friendlyName: q.friendlyName,
+      docId: q.docId,
+      variables: vars,
+      cacheMode: 'no-store'
     });
-    const finalUrl = String(resp?.url || '');
-    if (resp?.status === 401 || resp?.status === 403 || /\/login(?:\/|\?|$)/i.test(finalUrl)) {
-      return { ok: false, via: 'graphql', addedCount: 0, reason: 'session_expired' };
+    if (res?.reason === ERR.SESSION_EXPIRED) {
+      return { ok: false, via: 'graphql', addedCount: 0, reason: ERR.SESSION_EXPIRED };
     }
-    if (!resp || !resp.ok) {
-      clearMismatchedQuery('http_error', { status: resp?.status || 0 });
+    if (!res?.ok) {
+      clearMismatchedQuery(res?.reason === ERR.GRAPHQL_ERROR ? 'empty_chunks' : (res?.reason || ERR.HTTP_ERROR), {
+        status: Number(res?.status || 0)
+      });
       return null;
     }
 
-    const rawText = await resp.text();
-    const chunks = parseGraphqlResponseChunks(rawText);
+    const chunks = Array.isArray(res.chunks) ? res.chunks : [];
     if (!chunks.length) {
       clearMismatchedQuery('empty_chunks');
       return null;
@@ -1320,481 +1869,39 @@
 
   let sendLocked = false;
 
-  const normText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-
-  function getAllBtnLabels(el) {
-    if (!el) return [];
-    const labels = new Set();
-    const add = (val) => {
-      const n = normText(val);
-      if (n) labels.add(n);
-    };
-    add(controlLabel(el));
-    add(el.getAttribute?.('aria-label'));
-    add(el.getAttribute?.('title'));
-    if (typeof el.querySelectorAll === 'function') {
-      for (const svg of el.querySelectorAll('svg[aria-label]')) {
-        add(svg.getAttribute?.('aria-label'));
-      }
-      for (const titleEl of el.querySelectorAll('svg title')) {
-        add(titleEl.textContent);
-      }
+  function buildRequiredDmSendPvFlags(queryPvFlags) {
+    const allMergedPv = RC().mergePvFlags(REQUIRED_DM_SEND_PV_FLAGS, queryPvFlags);
+    const mergedPv = { ...REQUIRED_DM_SEND_PV_FLAGS };
+    for (const key of Object.keys(REQUIRED_DM_SEND_PV_FLAGS)) {
+      if (allMergedPv[key] !== undefined) mergedPv[key] = allMergedPv[key];
     }
-    add(el.innerText);
-    add(el.textContent);
-    return Array.from(labels);
-  }
-
-  const REPLY_BTN_RE = /^(Reply|Reply to|Reply to message|回覆|回覆訊息|回复)$/i;
-  const MORE_BTN_RE = /^(More|More options|更多|更多選項)$/i;
-  const NON_REPLY_BTN_RE = /^(React|Emoji|Add reaction|Edit|Copy|Unsend|Delete|表情|心情|編輯|複製|收回|刪除)/i;
-  const CANCEL_REPLY_RE = /^(Cancel reply|Remove reply|Cancel|Close|取消回覆|取消回复|移除回覆|取消|關閉|关闭)$/i;
-  const REPLYING_TEXT_RE = /replying\s+to|正在回覆|回覆給|已選擇回覆/i;
-  const PLACEHOLDER_MSG_RE = /^\[(Media|Attachment|Shared Post)\]$/i;
-
-  function getVisibleSmallRowButtons(row) {
-    if (!row || typeof row.querySelectorAll !== 'function') return [];
-    return Array.from(row.querySelectorAll('button, [role="button"]'))
-      .filter((b) => {
-        if (isForeign(b) || b.closest?.('[hidden]')) return false;
-        const r = b.getBoundingClientRect?.();
-        return Boolean(r && r.width >= 16 && r.width <= 48 && r.height >= 16 && r.height <= 48);
-      })
-      .sort((a, b) => (a.getBoundingClientRect?.().left || 0) - (b.getBoundingClientRect?.().left || 0));
-  }
-
-  function hoverRowForToolbar(row) {
-    if (!row) return;
-    let bubble = row.querySelector?.('[dir="auto"]') || row.querySelector?.('a[href*="/post/"], a[href*="/t/"]') || null;
-    if (!bubble && typeof row.querySelectorAll === 'function') {
-      let bestArea = 0;
-      for (const el of row.querySelectorAll('img, video')) {
-        if (isForeign(el) || el.closest?.('[hidden]')) continue;
-        const r = el.getBoundingClientRect?.();
-        if (!r || r.width < 48 || r.height <= 0) continue;
-        const area = r.width * r.height;
-        if (area > bestArea) {
-          bestArea = area;
-          bubble = el;
+    if (queryPvFlags && typeof queryPvFlags === 'object') {
+      for (const [k, v] of Object.entries(queryPvFlags)) {
+        if (Object.prototype.hasOwnProperty.call(REQUIRED_DM_SEND_PV_FLAGS, k) && v !== undefined) {
+          mergedPv[k] = v;
         }
       }
     }
-    if (!bubble) bubble = row;
-
-    const hoverChain = [];
-    let curHover = bubble;
-    for (let depth = 0; depth < 10 && curHover; depth++) {
-      hoverChain.push(curHover);
-      if (curHover === row) break;
-      curHover = curHover.parentElement;
+    for (const [k, defVal] of Object.entries(REQUIRED_DM_SEND_PV_FLAGS)) {
+      if (mergedPv[k] === undefined) mergedPv[k] = defVal;
     }
-    if (!hoverChain.includes(row)) hoverChain.push(row);
-
-    for (const node of hoverChain) {
-      const rect = node.getBoundingClientRect?.();
-      const clientX = rect ? rect.left + rect.width / 2 : 0;
-      const clientY = rect ? rect.top + rect.height / 2 : 0;
-      if (typeof PointerEvent === 'function') {
-        for (const [evName, bubbles] of [['pointerover', true], ['pointerenter', false], ['pointermove', true]]) {
-          try {
-            node.dispatchEvent(new PointerEvent(evName, { bubbles, cancelable: true, clientX, clientY, pointerType: 'mouse' }));
-          } catch (_) {}
-        }
-      }
-      for (const [evName, bubbles] of [['mouseover', true], ['mouseenter', false], ['mousemove', true]]) {
-        try {
-          node.dispatchEvent(new MouseEvent(evName, { bubbles, cancelable: true, clientX, clientY }));
-        } catch (_) {}
-      }
-    }
-  }
-
-  function pickRowMoreButton(row) {
-    const smallBtns = getVisibleSmallRowButtons(row);
-    if (!smallBtns.length) return null;
-
-    const labeledHit = smallBtns.find((b) => getAllBtnLabels(b).some((lbl) => MORE_BTN_RE.test(lbl)));
-    if (labeledHit) return labeledHit;
-
-    const structHit = smallBtns.find((b) => {
-      const popup = String(b.getAttribute?.('aria-haspopup') || '').trim().toLowerCase();
-      if (popup !== 'dialog') return false;
-      const svg = b.querySelector?.('svg');
-      if (!svg || typeof svg.querySelectorAll !== 'function') return false;
-      return svg.querySelectorAll('path, circle, line, polyline, polygon, rect').length === 1;
-    });
-    return structHit || null;
-  }
-
-  function pickRowReplyButton(row) {
-    const smallBtns = getVisibleSmallRowButtons(row);
-    if (!smallBtns.length) return null;
-
-    const labeledHit = smallBtns.find((b) => getAllBtnLabels(b).some((lbl) => REPLY_BTN_RE.test(lbl)));
-    if (labeledHit) return labeledHit;
-
-    const candidates = smallBtns.filter((b) => {
-      const labels = getAllBtnLabels(b);
-      if (labels.some((lbl) => MORE_BTN_RE.test(lbl) || NON_REPLY_BTN_RE.test(lbl))) return false;
-      const popup = String(b.getAttribute?.('aria-haspopup') || '').trim().toLowerCase();
-      if (popup === 'dialog' || popup === 'menu') return false;
-      if (!b.querySelector?.('svg')) return false;
-      return true;
-    });
-    if (!candidates.length) return null;
-    if (candidates.length === 1) return candidates[0];
-
-    const singlePrim = candidates.filter((b) => {
-      const svg = b.querySelector?.('svg');
-      if (!svg || typeof svg.querySelectorAll !== 'function') return false;
-      return svg.querySelectorAll('path, circle, line, polyline, polygon, rect').length === 1;
-    });
-    let pool = singlePrim.length ? singlePrim : candidates;
-    if (pool.length === 1) return pool[0];
-    const moreBtn = pickRowMoreButton(row);
-    if (moreBtn) {
-      const shared = pool.filter((b) =>
-        (moreBtn.parentElement && b.parentElement === moreBtn.parentElement) ||
-        (moreBtn.parentElement?.parentElement && b.parentElement?.parentElement === moreBtn.parentElement.parentElement)
-      );
-      if (shared.length) pool = shared;
-      if (pool.length === 1) return pool[0];
-    }
-    if (smallBtns.length === 3 && pool.includes(smallBtns[1])) return smallBtns[1];
-    return pool[0];
-  }
-
-  function findNativeMsgRow(msgId, fallbackText = '') {
-    const isValidRow = (el) => {
-      if (!el || !document.contains(el) || isForeign(el) || el.closest?.('[hidden]')) return false;
-      const r = el.getBoundingClientRect?.();
-      return Boolean(r && r.height >= 16);
-    };
-
-    const cached = msgId ? dmRowIndex.get(msgId) : null;
-    if (isValidRow(cached)) return cached;
-
-    const grid = activeDmGrid();
-    if (!grid) return null;
-
-    let rawRows = grid.firstElementChild ? Array.from(grid.firstElementChild.children) : [];
-    if (!rawRows.length && typeof grid.querySelectorAll === 'function') {
-      rawRows = Array.from(grid.querySelectorAll('[role="row"]'));
-    }
-    const rows = rawRows.filter(isValidRow);
-    if (!rows.length) return null;
-
-    const tid = getDmThreadId();
-    const targetMsg = tid && msgId ? (TCO.Store?.getDmMessages?.(tid) || []).find((m) => m.id === msgId) : null;
-    const msgTextNorm = normText(targetMsg?.text);
-    const fbNorm = normText(fallbackText);
-    const needle = msgTextNorm || (fbNorm && !PLACEHOLDER_MSG_RE.test(fbNorm) ? fbNorm : '');
-
-    let matched = null;
-    if (needle) {
-      for (let i = rows.length - 1; i >= 0; i--) {
-        const r = rows[i];
-        const autoNodes = typeof r.querySelectorAll === 'function' ? Array.from(r.querySelectorAll('[dir="auto"]')) : [];
-        const hasExactAuto = autoNodes.some((n) => normText(n.innerText || n.textContent) === needle);
-        if (hasExactAuto || normText(r.innerText || r.textContent) === needle) {
-          matched = r;
-          break;
-        }
-      }
-      if (!matched) {
-        for (let i = rows.length - 1; i >= 0; i--) {
-          const r = rows[i];
-          if (normText(r.innerText || r.textContent).includes(needle)) {
-            matched = r;
-            break;
-          }
-        }
-      }
-    } else if (Array.isArray(targetMsg?.media) && targetMsg.media.length) {
-      const mediaUrl = String(targetMsg.media[0]?.url || targetMsg.media[0]?.poster || '').trim();
-      const basePath = mediaUrl.split(/[?#]/)[0];
-      const token = basePath.split('/').pop() || '';
-      if (token.length >= 10) {
-        for (let i = rows.length - 1; i >= 0; i--) {
-          const r = rows[i];
-          const mediaEls = typeof r.querySelectorAll === 'function'
-            ? Array.from(r.querySelectorAll('img[src], video[src], video[poster]'))
-            : [];
-          const hit = mediaEls.some((el) => {
-            const src = String(el.getAttribute?.('src') || el.src || '');
-            const poster = String(el.getAttribute?.('poster') || el.poster || '');
-            return src.includes(token) || poster.includes(token);
-          });
-          if (hit) {
-            matched = r;
-            break;
-          }
-        }
-      }
-    }
-
-    if (!matched && Array.isArray(targetMsg?.sharedPosts) && targetMsg.sharedPosts.length) {
-      const sharedList = targetMsg.sharedPosts;
-      // (a) Post code link
-      for (const sp of sharedList) {
-        if (!sp?.url) continue;
-        const m = String(sp.url).match(/\/(?:post|t)\/([A-Za-z0-9_-]+)/i);
-        const code = m?.[1] || '';
-        if (!code) continue;
-        for (let i = rows.length - 1; i >= 0; i--) {
-          const r = rows[i];
-          const links = typeof r.querySelectorAll === 'function' ? Array.from(r.querySelectorAll('a[href]')) : [];
-          if (links.some((a) => {
-            const href = String(a.getAttribute?.('href') || a.href || '');
-            return href.includes(`/post/${code}`) || href.includes(`/t/${code}`);
-          })) {
-            matched = r;
-            break;
-          }
-        }
-        if (matched) break;
-      }
-      // (b) Truncation-tolerant summary text
-      if (!matched) {
-        for (const sp of sharedList) {
-          const cleanSummary = normText(sp?.text).replace(/(?:…|\.\.\.)+$/g, '').trim();
-          if (cleanSummary.length < 4) continue;
-          const prefix24 = cleanSummary.length > 28 ? cleanSummary.slice(0, 24) : '';
-          for (let i = rows.length - 1; i >= 0; i--) {
-            const r = rows[i];
-            const rowTxt = normText(r.innerText || r.textContent);
-            if (rowTxt.includes(cleanSummary) || (prefix24 && rowTxt.includes(prefix24))) {
-              matched = r;
-              break;
-            }
-          }
-          if (matched) break;
-        }
-      }
-      // (c) Thumbnail filename token
-      if (!matched) {
-        for (const sp of sharedList) {
-          const thumbUrl = String(sp?.thumb || '').trim();
-          const token = thumbUrl.split(/[?#]/)[0].split('/').pop() || '';
-          if (token.length < 10) continue;
-          for (let i = rows.length - 1; i >= 0; i--) {
-            const r = rows[i];
-            const imgs = typeof r.querySelectorAll === 'function' ? Array.from(r.querySelectorAll('img[src]')) : [];
-            if (imgs.some((img) => String(img.getAttribute?.('src') || img.src || '').includes(token))) {
-              matched = r;
-              break;
-            }
-          }
-          if (matched) break;
-        }
-      }
-      // (d) Author fallback (only when a-c all miss)
-      if (!matched) {
-        for (const sp of sharedList) {
-          const author = String(sp?.author || '').replace(/^@+/, '').trim();
-          if (author.length < 3) continue;
-          const wordRe = new RegExp(`(?:^|[^A-Za-z0-9_])${escapeRegex(author)}(?:$|[^A-Za-z0-9_])`, 'i');
-          for (let i = rows.length - 1; i >= 0; i--) {
-            const r = rows[i];
-            const rowTxt = normText(r.innerText || r.textContent);
-            if (rowTxt.toLowerCase().includes(`@${author.toLowerCase()}`) || wordRe.test(rowTxt)) {
-              matched = r;
-              break;
-            }
-          }
-          if (matched) break;
-        }
-      }
-    }
-
-    if (matched && msgId) dmRowIndex.set(msgId, matched);
-    return matched;
-  }
-
-  async function armNativeReply(msgId, fallbackText = '') {
-    const logDevDiag = (info) => {
-      if (TCO.isDevBuild?.()) {
-        console.debug('[TCO-DM-REPLY]', info);
-      }
-    };
-
-    const row = findNativeMsgRow(msgId, fallbackText);
-    if (!row) {
-      logDevDiag({
-        step: 'find-row',
-        foundRow: false,
-        smallBtnCount: 0,
-        clickedMode: null,
-        composerBtnsAfter: 0,
-        newBtnCount: 0,
-        textGrew: false
-      });
-      return { ok: false, reason: 'no-reply-target' };
-    }
-
-    const closeAnyMenu = () => {
-      try {
-        document.dispatchEvent(new KeyboardEvent('keydown', {
-          key: 'Escape',
-          code: 'Escape',
-          keyCode: 27,
-          which: 27,
-          bubbles: true,
-          cancelable: true
-        }));
-      } catch (_) {}
-    };
-
-    const findComposerScope = () => {
-      const box = findDmInput();
-      if (!box) return null;
-      let best = box.parentElement || box;
-      let cur = box.parentElement;
-      for (let depth = 0; depth < 7 && cur && cur !== document.body && !isForeign(cur); depth++) {
-        if (typeof cur.querySelector === 'function' && cur.querySelector('[role="grid"]')) break;
-        best = cur;
-        cur = cur.parentElement;
-      }
-      return best;
-    };
-
-    hoverRowForToolbar(row);
-
-    let replyBtn = null;
-    const inlineStart = Date.now();
-    while (Date.now() - inlineStart < 450) {
-      replyBtn = pickRowReplyButton(row);
-      if (replyBtn) break;
-      await new Promise((r) => setTimeout(r, 40));
-    }
-
-    const scopeBefore = findComposerScope();
-    const beforeBtns = new Set(
-      scopeBefore && typeof scopeBefore.querySelectorAll === 'function'
-        ? Array.from(scopeBefore.querySelectorAll('button, [role="button"]'))
-        : []
-    );
-    const beforeText = scopeBefore ? normText(scopeBefore.innerText || scopeBefore.textContent) : '';
-
-    let clickedMode = null;
-    if (replyBtn) {
-      try {
-        replyBtn.click();
-        clickedMode = 'inline';
-      } catch (_) {}
-    } else {
-      const smallBtns = getVisibleSmallRowButtons(row);
-      const moreBtn = smallBtns.find((b) => getAllBtnLabels(b).some((lbl) => MORE_BTN_RE.test(lbl)))
-        || Array.from(row.querySelectorAll('button, [role="button"]'))
-          .find((b) => !isForeign(b) && !b.closest?.('[hidden]') && getAllBtnLabels(b).some((lbl) => MORE_BTN_RE.test(lbl)))
-        || null;
-      if (moreBtn) {
-        try {
-          moreBtn.click();
-          const menuStart = Date.now();
-          let menuReply = null;
-          while (Date.now() - menuStart < 300) {
-            menuReply = Array.from(document.querySelectorAll('[role="menuitem"], button, [role="button"]')).find((el) => {
-              if (isForeign(el) || el.closest?.('[hidden]') || row.contains(el)) return false;
-              const r = el.getBoundingClientRect?.();
-              if (!r || !r.width || !r.height) return false;
-              return getAllBtnLabels(el).some((lbl) => REPLY_BTN_RE.test(lbl));
-            }) || null;
-            if (menuReply) break;
-            await new Promise((r) => setTimeout(r, 50));
-          }
-          if (menuReply) {
-            menuReply.click();
-            clickedMode = 'more-menu';
-          } else {
-            closeAnyMenu();
-          }
-        } catch (_) {}
-      }
-    }
-
-    if (!clickedMode) {
-      closeAnyMenu();
-      logDevDiag({
-        step: 'find-reply-btn',
-        foundRow: true,
-        smallBtnCount: getVisibleSmallRowButtons(row).length,
-        clickedMode: null,
-        composerBtnsAfter: 0,
-        newBtnCount: 0,
-        textGrew: false
-      });
-      return { ok: false, reason: 'no-reply-target' };
-    }
-
-    let lastAfterCount = 0;
-    let lastNewCount = 0;
-    let lastTextGrew = false;
-    const confirmStart = Date.now();
-    while (Date.now() - confirmStart < 900) {
-      const scope = (scopeBefore && document.contains(scopeBefore)) ? scopeBefore : findComposerScope();
-      if (scope && typeof scope.querySelectorAll === 'function') {
-        const afterBtns = Array.from(scope.querySelectorAll('button, [role="button"]'))
-          .filter((b) => !isForeign(b) && !b.closest?.('[hidden]'));
-        lastAfterCount = afterBtns.length;
-        const newBtns = afterBtns.filter((b) => !beforeBtns.has(b));
-        lastNewCount = newBtns.length;
-        const hasCancelBtn = afterBtns.some((b) => getAllBtnLabels(b).some((lbl) => CANCEL_REPLY_RE.test(lbl)));
-        const afterText = normText(scope.innerText || scope.textContent);
-        const textGrew = afterText.length > beforeText.length && REPLYING_TEXT_RE.test(afterText);
-        lastTextGrew = textGrew;
-        if (hasCancelBtn || newBtns.length > 0 || textGrew) {
-          return { ok: true };
-        }
-      }
-      await new Promise((r) => setTimeout(r, 60));
-    }
-
-    if (clickedMode === 'more-menu') closeAnyMenu();
-    logDevDiag({
-      step: 'confirm-reply',
-      foundRow: true,
-      smallBtnCount: getVisibleSmallRowButtons(row).length,
-      clickedMode,
-      composerBtnsAfter: lastAfterCount,
-      newBtnCount: lastNewCount,
-      textGrew: lastTextGrew
-    });
-    return { ok: false, reason: 'no-reply-target' };
+    return mergedPv;
   }
 
   function dedupeDmFiles(files) {
-    if (!Array.isArray(files) || !files.length) return [];
-    const out = [];
-    const seenRefs = new Set();
-    const seenSigs = new Set();
-    for (const f of files) {
-      if (!f) continue;
-      if (typeof f.type === 'string' && f.type && !/^image\//i.test(f.type)) continue;
-      if (seenRefs.has(f)) continue;
-      seenRefs.add(f);
-      const name = String(f.name || '');
-      const size = Number(f.size || 0);
-      if (size > 0 || name) {
-        const sig = `${name}|${size}|${String(f.type || '')}|${Number(f.lastModified || 0)}`;
-        if (seenSigs.has(sig)) continue;
-        seenSigs.add(sig);
-      }
-      out.push(f);
-    }
-    return out;
+    return typeof U.dedupeImageFiles === 'function' ? U.dedupeImageFiles(files) : [];
   }
 
   async function attachFilesToNativeDm(files) {
     const validFiles = dedupeDmFiles(files);
-    if (!validFiles.length) return { ok: false, reason: 'no-file-input' };
+    if (!validFiles.length) return { ok: false, reason: ERR.NO_FILE_INPUT };
 
     let dt;
     try {
       dt = new DataTransfer();
       for (const f of validFiles) dt.items.add(f);
     } catch (_) {
-      return { ok: false, reason: 'no-file-input' };
+      return { ok: false, reason: ERR.NO_FILE_INPUT };
     }
 
     const box = findDmInput();
@@ -1838,13 +1945,14 @@
       } catch (_) {}
     }
 
-    if (!triggered) return { ok: false, reason: 'no-file-input' };
+    if (!triggered) return { ok: false, reason: ERR.NO_FILE_INPUT };
 
     await new Promise((r) => setTimeout(r, 350));
     return { ok: true };
   }
 
-  function insertAndSubmitDmBox(box, cleanText, opts = {}) {
+  // Media attachment upload bridge only; text & reply sends use pure GraphQL.
+  function submitNativeDmAttachment(box, cleanText, opts = {}) {
     const allowEmpty = Boolean(opts?.allowEmpty);
     const timeoutMs = Number(opts?.timeoutMs) > 0 ? Number(opts.timeoutMs) : 450;
     const clean = String(cleanText || '').trim();
@@ -1980,51 +2088,165 @@
     }
   }
 
-  function sendDm(text, opts = {}) {
+  function sendDmTextViaGraphql({ threadId, text, replyToId = '', replyTo = null } = {}) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
     const clean = String(text || '').trim();
-    if (!clean) return { ok: false, reason: 'empty' };
-    if (opts && opts.threadId && isOnMessagesPage() && getDmThreadId() && getDmThreadId() !== String(opts.threadId)) {
-      return { ok: false, reason: 'wrong_thread' };
-    }
-    if (sendLocked) return { ok: false, reason: 'busy' };
-    const box = findDmInput();
-    if (!box) return { ok: false, reason: 'no-input' };
-    return insertAndSubmitDmBox(box, clean, { allowEmpty: false, timeoutMs: 450 });
+    if (!clean) return Promise.resolve({ ok: false, reason: ERR.EMPTY });
+    ensureDmRelayTokens();
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
+
+    const cached = dmRelaySessionCache.textMessageQuery;
+    const query = cached && cached.docId ? cached : DEFAULT_TEXT_MESSAGE_MUTATION;
+    const mergedPv = buildRequiredDmSendPvFlags(query.pvFlags);
+    const otid = generateOfflineThreadingId();
+    const repId = String(replyToId || '').trim() || null;
+    const variables = {
+      ...mergedPv,
+      text_body: { sensitive_string_value: clean },
+      recipient_fbids: null,
+      thread_fbid: tid,
+      offline_threading_id: otid,
+      replied_to_message_id: repId,
+      forwarded_message_id: null,
+      send_silently: false,
+      mentioned_users: null,
+      logging_data: { nav_chain: 'BarcelonaMessagesColumn:ig_text_feed_slide_chat:1:via_cold_start' }
+    };
+    const meta = {
+      source: 'dm-send-text',
+      friendlyName: query.friendlyName || DEFAULT_TEXT_MESSAGE_MUTATION.friendlyName,
+      docId: query.docId || DEFAULT_TEXT_MESSAGE_MUTATION.docId,
+      variables
+    };
+
+    return RC().postGraphql({
+      friendlyName: meta.friendlyName,
+      docId: meta.docId,
+      variables,
+      serverTimestamps: true
+    })
+      .then((res) => {
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.GRAPHQL_ERROR };
+        }
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        let sendPayload = null;
+        let sendChunk = null;
+        for (const chunk of chunks) {
+          if (Array.isArray(chunk?.errors) && chunk.errors.length > 0) {
+            return { ok: false, reason: ERR.GRAPHQL_ERROR };
+          }
+          if (chunk?.data && chunk.data.send_slide_text_message && typeof chunk.data.send_slide_text_message === 'object') {
+            sendPayload = chunk.data.send_slide_text_message;
+            sendChunk = chunk;
+          }
+        }
+        if (!sendPayload || !sendChunk) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+        const msgNode =
+          sendPayload.message ||
+          sendPayload.slide_message ||
+          sendPayload.node ||
+          sendPayload;
+        const miNode = (msgNode?.as_micg_interface && typeof msgNode.as_micg_interface === 'object')
+          ? msgNode.as_micg_interface
+          : msgNode;
+        const messageId = String(
+          miNode?.message_id ||
+          miNode?.id ||
+          msgNode?.id ||
+          miNode?.offline_threading_id ||
+          otid
+        ).trim();
+        const resolvedTid = String(
+          sendPayload.thread_fbid ||
+          sendPayload.thread_id ||
+          sendPayload.thread?.id ||
+          sendPayload.thread?.thread_fbid ||
+          miNode?.thread_fbid ||
+          miNode?.thread_id ||
+          tid
+        ).trim();
+        const timestampMs = Number(miNode?.timestamp_ms || msgNode?.timestamp_ms || 0) || Date.now();
+        try {
+          ingestDmBatch(sendChunk, meta, null, {
+            source: 'dm-send-text',
+            targetThreadId: resolvedTid,
+            fallbackText: clean,
+            fallbackReplyTo: replyTo || null
+          });
+        } catch (_) {}
+        return { ok: true, via: 'graphql', messageId, threadId: resolvedTid, timestampMs };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
   }
 
-  async function sendDmMessage({ threadId, text = '', replyToId = '', replyToText = '', files = [] } = {}) {
+  function sendDm(text, opts = {}) {
+    const clean = String(text || '').trim();
+    if (!clean) return { ok: false, reason: ERR.EMPTY };
+    if (opts && opts.threadId && isOnMessagesPage() && getDmThreadId() && getDmThreadId() !== String(opts.threadId)) {
+      return { ok: false, reason: ERR.WRONG_THREAD };
+    }
+    if (sendLocked) return { ok: false, reason: ERR.BUSY };
+    const tid = String(opts?.threadId || TCO.Store?.getActive?.()?.dmActiveThreadId || getDmThreadId() || '').trim();
+    if (!tid) return { ok: false, reason: ERR.MISSING_ID };
+    sendLocked = true;
+    return sendDmTextViaGraphql({
+      threadId: tid,
+      text: clean,
+      replyToId: opts?.replyToId || '',
+      replyTo: opts?.replyTo || null
+    }).finally(() => {
+      sendLocked = false;
+    });
+  }
+
+  async function sendDmMessage({ threadId, text = '', replyToId = '', replyToText = '', replyTo = null, files = [] } = {}) {
     const clean = String(text || '').trim();
     const validFiles = dedupeDmFiles(Array.isArray(files) ? files.filter(Boolean) : []);
-    if (!clean && !validFiles.length) return { ok: false, reason: 'empty' };
-    if (sendLocked) return { ok: false, reason: 'busy' };
+    if (!clean && !validFiles.length) return { ok: false, reason: ERR.EMPTY };
+    if (sendLocked) return { ok: false, reason: ERR.BUSY };
 
+    const targetTid = String(threadId || TCO.Store?.getActive?.()?.dmActiveThreadId || getDmThreadId() || '').trim();
+
+    // Pure text / reply-to-message: pure native GraphQL (zero background DOM access)
+    if (!validFiles.length) {
+      if (!targetTid) return { ok: false, reason: ERR.MISSING_ID };
+      sendLocked = true;
+      try {
+        return await sendDmTextViaGraphql({
+          threadId: targetTid,
+          text: clean,
+          replyToId,
+          replyTo: replyTo || (replyToId ? { id: replyToId, text: replyToText || '' } : null)
+        });
+      } finally {
+        sendLocked = false;
+      }
+    }
+
+    // Media attachments: preserve single <input type="file"> change bridge
     sendLocked = true;
     let handedOffToSubmit = false;
     try {
-      const targetTid = threadId ? String(threadId).trim() : '';
       if (targetTid && getDmThreadId() !== targetTid) {
         await ensureNativeDmThread(targetTid);
         if (getDmThreadId() !== targetTid) {
-          return { ok: false, reason: 'wrong_thread' };
+          return { ok: false, reason: ERR.WRONG_THREAD };
         }
       }
 
       const box = findDmInput();
-      if (!box) return { ok: false, reason: 'no-input' };
+      if (!box) return { ok: false, reason: ERR.NO_INPUT };
 
-      if (replyToId) {
-        const armed = await armNativeReply(replyToId, replyToText);
-        if (!armed?.ok) return { ok: false, reason: 'no-reply-target' };
-      }
-
-      if (validFiles.length) {
-        const attached = await attachFilesToNativeDm(validFiles);
-        if (!attached?.ok) return attached;
-      }
+      const attached = await attachFilesToNativeDm(validFiles);
+      if (!attached?.ok) return attached;
 
       handedOffToSubmit = true;
-      return insertAndSubmitDmBox(box, clean, {
-        allowEmpty: validFiles.length > 0,
+      return submitNativeDmAttachment(box, clean, {
+        allowEmpty: true,
         timeoutMs: 2500,
         lockAlreadyHeld: true
       });
@@ -2035,159 +2257,41 @@
     }
   }
 
-  async function unsendDm(msgId, opts = {}) {
-    const logUnsendDiag = (info) => {
-      if (TCO.isDevBuild?.()) {
-        console.debug('[TCO-DM-UNSEND]', info);
-      }
+  function unsendDm(msgId, opts = {}) {
+    const mid = String(msgId || '').trim();
+    if (!mid || mid.startsWith('opt-')) {
+      return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    }
+    ensureDmRelayTokens();
+    if (typeof fetch !== 'function') {
+      return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
+    }
+    const cached = dmRelaySessionCache.unsendMessageQuery;
+    const query = cached && cached.docId ? cached : DEFAULT_UNSEND_MESSAGE_MUTATION;
+    const variables = {
+      message_id: mid,
+      offline_threading_id: generateOfflineThreadingId()
     };
-    const closeAnyMenu = () => {
-      try {
-        document.dispatchEvent(new KeyboardEvent('keydown', {
-          key: 'Escape',
-          code: 'Escape',
-          keyCode: 27,
-          which: 27,
-          bubbles: true,
-          cancelable: true
-        }));
-      } catch (_) {}
-    };
-
-    const targetTid = opts?.threadId ? String(opts.threadId).trim() : '';
-    if (targetTid && getDmThreadId() !== targetTid) {
-      await ensureNativeDmThread(targetTid);
-      if (getDmThreadId() !== targetTid) {
-        return { ok: false, reason: 'wrong_thread' };
-      }
-    }
-
-    const row = findNativeMsgRow(msgId, opts?.fallbackText || '');
-    if (!row) {
-      logUnsendDiag({
-        step: 'find-row',
-        foundRow: false,
-        hasMoreBtn: false,
-        menuItemLabels: [],
-        dialogCount: 0,
-        dialogBtnLabels: []
-      });
-      return { ok: false, reason: 'detached' };
-    }
-
-    hoverRowForToolbar(row);
-    let moreBtn = null;
-    const moreStart = Date.now();
-    while (Date.now() - moreStart < 450) {
-      moreBtn = pickRowMoreButton(row);
-      if (moreBtn) break;
-      await new Promise((r) => setTimeout(r, 40));
-    }
-    if (!moreBtn) {
-      logUnsendDiag({
-        step: 'find-more',
-        foundRow: true,
-        hasMoreBtn: false,
-        menuItemLabels: [],
-        dialogCount: 0,
-        dialogBtnLabels: []
-      });
-      return { ok: false, reason: 'no-more' };
-    }
-
-    const UNSEND_PAT = /^(Unsend|Unsend message|收回|收回訊息|取消傳送|撤回)$/i;
-    const CONFIRM_PAT = /^(Unsend|Unsend message|Confirm|收回|收回訊息|確定|確認|取消傳送|撤回)$/i;
-
-    const pickControl = (scope, pat, exclude) =>
-      Array.from(scope.querySelectorAll('[role="menuitem"], [role="button"], button')).find((el) => {
-        if (isForeign(el) || el.closest?.('[hidden]')) return false;
-        if (exclude && (exclude === el || exclude.contains?.(el))) return false;
-        const r = el.getBoundingClientRect?.();
-        if (!r || !r.width || !r.height) return false;
-        return getAllBtnLabels(el).some((lbl) => pat.test(lbl));
-      }) || null;
-
-    const collectVisibleLabels = (scope, exclude) =>
-      Array.from(scope.querySelectorAll('[role="menuitem"], [role="button"], button'))
-        .filter((el) => {
-          if (isForeign(el) || el.closest?.('[hidden]')) return false;
-          if (exclude && (exclude === el || exclude.contains?.(el))) return false;
-          const r = el.getBoundingClientRect?.();
-          return Boolean(r && r.width && r.height);
-        })
-        .slice(0, 12)
-        .map((el) => getAllBtnLabels(el).slice(0, 2).join('/'))
-        .filter(Boolean);
-
-    try {
-      moreBtn.click();
-    } catch (_) {
-      return { ok: false, reason: 'click-failed' };
-    }
-
-    let menuItem = null;
-    const menuStart = Date.now();
-    while (Date.now() - menuStart < 800) {
-      menuItem = pickControl(document, UNSEND_PAT, row);
-      if (menuItem) break;
-      await new Promise((r) => setTimeout(r, 60));
-    }
-
-    if (!menuItem) {
-      const menuItemLabels = collectVisibleLabels(document, row);
-      closeAnyMenu();
-      logUnsendDiag({
-        step: 'find-unsend-item',
-        foundRow: true,
-        hasMoreBtn: true,
-        menuItemLabels,
-        dialogCount: 0,
-        dialogBtnLabels: []
-      });
-      return { ok: false, reason: 'no-unsend' };
-    }
-
-    try {
-      menuItem.click();
-    } catch (err) {
-      console.warn('[TCO] unsendDm error:', err);
-      return { ok: false, reason: 'exception' };
-    }
-
-    let lastDialogs = [];
-    const confirmStart = Date.now();
-    while (Date.now() - confirmStart < 1200) {
-      lastDialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'))
-        .filter((d) => !isForeign(d) && !d.closest?.('[hidden]'));
-      for (const d of lastDialogs) {
-        const btn = pickControl(d, UNSEND_PAT, null) || pickControl(d, CONFIRM_PAT, null);
-        if (btn) {
-          try {
-            btn.click();
-            return { ok: true };
-          } catch (err) {
-            console.warn('[TCO] unsendDm error:', err);
-            return { ok: false, reason: 'exception' };
-          }
+    return RC().postGraphql({
+      friendlyName: query.friendlyName || DEFAULT_UNSEND_MESSAGE_MUTATION.friendlyName,
+      docId: query.docId || DEFAULT_UNSEND_MESSAGE_MUTATION.docId,
+      variables,
+      serverTimestamps: true
+    })
+      .then((res) => {
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.GRAPHQL_ERROR };
         }
-      }
-      await new Promise((r) => setTimeout(r, 75));
-    }
-
-    if (!document.contains(row)) {
-      return { ok: true };
-    }
-
-    const dialogBtnLabels = lastDialogs.flatMap((d) => collectVisibleLabels(d, null)).slice(0, 12);
-    logUnsendDiag({
-      step: 'confirm-dialog',
-      foundRow: true,
-      hasMoreBtn: true,
-      menuItemLabels: [],
-      dialogCount: lastDialogs.length,
-      dialogBtnLabels
-    });
-    return { ok: false, reason: 'dialog-no-confirm' };
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        if (chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0)) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+        const unsentOk = chunks.some((c) => c?.data?.slide_unsend_message === true);
+        return unsentOk
+          ? { ok: true, via: 'graphql', messageId: mid }
+          : { ok: false, reason: ERR.GRAPHQL_ERROR };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
   }
 
   const POLL_DM_ACTIVE_MS = 8000;
@@ -2354,22 +2458,7 @@
     ensureDmRelayTokens();
     const cached = dmRelaySessionCache.sharePostQuery;
     const query = cached && cached.docId ? cached : DEFAULT_SHARE_POST_TO_DM_QUERY;
-    const feedPv = TCO.FeedAdapter?.getRelayPvFlags?.() || {};
-    const mergedPv = { ...REQUIRED_SHARE_POST_PV_FLAGS };
-    for (const key of Object.keys(REQUIRED_SHARE_POST_PV_FLAGS)) {
-      if (feedPv[key] !== undefined) mergedPv[key] = feedPv[key];
-      if (dmRelaySessionCache.pvFlags && dmRelaySessionCache.pvFlags[key] !== undefined) {
-        mergedPv[key] = dmRelaySessionCache.pvFlags[key];
-      }
-    }
-    if (query.pvFlags && typeof query.pvFlags === 'object') {
-      for (const [k, v] of Object.entries(query.pvFlags)) {
-        if (v !== undefined) mergedPv[k] = v;
-      }
-    }
-    for (const [k, defVal] of Object.entries(REQUIRED_SHARE_POST_PV_FLAGS)) {
-      if (mergedPv[k] === undefined) mergedPv[k] = defVal;
-    }
+    const mergedPv = buildRequiredDmSendPvFlags(query.pvFlags);
     const trimmedNote = (typeof textBody === 'string' && textBody.trim()) ? textBody.trim() : null;
     const otid = generateOfflineThreadingId();
     const variables = {
@@ -2384,14 +2473,6 @@
       logging_data: { nav_chain: 'BarcelonaHomeRoot:ig_text_feed_timeline:1:via_cold_start' }
     };
 
-    const body = new URLSearchParams();
-    body.set('fb_api_caller_class', 'RelayModern');
-    body.set('fb_api_req_friendly_name', query.friendlyName || DEFAULT_SHARE_POST_TO_DM_QUERY.friendlyName);
-    body.set('doc_id', query.docId || DEFAULT_SHARE_POST_TO_DM_QUERY.docId);
-    body.set('variables', JSON.stringify(variables));
-    if (dmRelaySessionCache.lsd) body.set('lsd', dmRelaySessionCache.lsd);
-    if (dmRelaySessionCache.fbDtsg) body.set('fb_dtsg', dmRelaySessionCache.fbDtsg);
-
     const meta = {
       source: 'dm-share-post',
       friendlyName: query.friendlyName || DEFAULT_SHARE_POST_TO_DM_QUERY.friendlyName,
@@ -2400,29 +2481,21 @@
     };
 
     try {
-      return fetch(`${getBaseOrigin()}/api/graphql`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
+      return RC().postGraphql({
+        friendlyName: query.friendlyName || DEFAULT_SHARE_POST_TO_DM_QUERY.friendlyName,
+        docId: query.docId || DEFAULT_SHARE_POST_TO_DM_QUERY.docId,
+        variables
       })
-        .then((resp) => {
-          const finalUrl = String(resp?.url || '');
-          if (finalUrl && /\/login(?:\/|\?|$)/i.test(finalUrl)) {
-            return { __tcoShareError: 'session_expired' };
+        .then((res) => {
+          if (res?.reason === ERR.SESSION_EXPIRED) {
+            return { ok: false, reason: ERR.SESSION_EXPIRED };
           }
-          if (!resp || !resp.ok) {
-            return { __tcoShareError: 'graphql_error' };
+          if (!res?.ok) {
+            return { ok: false, reason: ERR.GRAPHQL_ERROR };
           }
-          return resp.text();
-        })
-        .then((raw) => {
-          if (raw && typeof raw === 'object' && raw.__tcoShareError) {
-            return { ok: false, reason: raw.__tcoShareError };
-          }
-          const chunks = parseGraphqlResponseChunks(String(raw || ''));
+          const chunks = Array.isArray(res.chunks) ? res.chunks : [];
           if (!chunks.length) {
-            return { ok: false, reason: 'graphql_error' };
+            return { ok: false, reason: ERR.GRAPHQL_ERROR };
           }
           let sharePayload = null;
           let shareChunk = null;
@@ -2492,12 +2565,149 @@
     }
   }
 
+  function markDmThreadReadViaGraphql(threadId, timestampMs) {
+    const tid = String(threadId || '').trim();
+    if (!tid) return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    ensureDmRelayTokens();
+    if (!(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg) || typeof fetch !== 'function') {
+      return Promise.resolve({ ok: false, reason: ERR.NO_TOKENS });
+    }
+    const tsNum = Number(timestampMs);
+    const tsStr = String(Number.isFinite(tsNum) && tsNum > 0 ? Math.floor(tsNum) : Date.now());
+    const q = dmRelaySessionCache.markReadMutation || DEFAULT_DM_MARK_READ_MUTATION;
+    return RC().postGraphql({
+      friendlyName: q.friendlyName || DEFAULT_DM_MARK_READ_MUTATION.friendlyName,
+      docId: q.docId || DEFAULT_DM_MARK_READ_MUTATION.docId,
+      variables: {
+        thread_fbid: tid,
+        timestamp_ms: tsStr
+      }
+    })
+      .then((res) => {
+        if (res?.reason === ERR.SESSION_EXPIRED) {
+          return { ok: false, reason: ERR.SESSION_EXPIRED };
+        }
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.GRAPHQL_ERROR };
+        }
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        if (chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0)) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+        return { ok: true, threadId: tid, timestampMs: tsStr };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
+  }
+
+  function setDmMessageReactionViaGraphql(messageId, emoji) {
+    const mid = String(messageId || '').trim();
+    if (!mid || mid.startsWith('opt-')) {
+      return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    }
+    const reaction = String(emoji || '').trim();
+    if (!reaction) {
+      return Promise.resolve({ ok: false, reason: ERR.EMPTY });
+    }
+    ensureDmRelayTokens();
+    if (!(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg) || typeof fetch !== 'function') {
+      return Promise.resolve({ ok: false, reason: ERR.NO_TOKENS });
+    }
+    const q = dmRelaySessionCache.setReactionMutation || DEFAULT_DM_SET_REACTION_MUTATION;
+    const otid = generateOfflineThreadingId();
+    return RC().postGraphql({
+      friendlyName: q.friendlyName || DEFAULT_DM_SET_REACTION_MUTATION.friendlyName,
+      docId: q.docId || DEFAULT_DM_SET_REACTION_MUTATION.docId,
+      variables: {
+        message_id: mid,
+        offline_threading_id: otid,
+        reaction,
+        logging_data: { nav_chain: 'BarcelonaMessagesColumn:ig_text_feed_slide_chat:2:entrypoint_inbox' }
+      }
+    })
+      .then((res) => {
+        if (res?.reason === ERR.SESSION_EXPIRED) {
+          return { ok: false, reason: ERR.SESSION_EXPIRED };
+        }
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.GRAPHQL_ERROR };
+        }
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        if (chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0)) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+        let slideNode = null;
+        for (const chunk of chunks) {
+          if (chunk?.data?.slide_set_reaction && typeof chunk.data.slide_set_reaction === 'object') {
+            slideNode = chunk.data.slide_set_reaction;
+            break;
+          }
+        }
+        const miNode = (slideNode?.as_micg_interface && typeof slideNode.as_micg_interface === 'object')
+          ? slideNode.as_micg_interface
+          : slideNode;
+        const reactions = (slideNode && typeof TCO.RelayParser?.extractSlideReactions === 'function')
+          ? TCO.RelayParser.extractSlideReactions(miNode, slideNode)
+          : [];
+        return { ok: true, messageId: mid, reaction, reactions };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
+  }
+
+  function removeDmMessageReactionViaGraphql(messageId) {
+    const mid = String(messageId || '').trim();
+    if (!mid || mid.startsWith('opt-')) {
+      return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+    }
+    ensureDmRelayTokens();
+    if (!(dmRelaySessionCache.lsd || dmRelaySessionCache.fbDtsg) || typeof fetch !== 'function') {
+      return Promise.resolve({ ok: false, reason: ERR.NO_TOKENS });
+    }
+    const q = dmRelaySessionCache.removeReactionMutation || DEFAULT_DM_REMOVE_REACTION_MUTATION;
+    const otid = generateOfflineThreadingId();
+    return RC().postGraphql({
+      friendlyName: q.friendlyName || DEFAULT_DM_REMOVE_REACTION_MUTATION.friendlyName,
+      docId: q.docId || DEFAULT_DM_REMOVE_REACTION_MUTATION.docId,
+      variables: {
+        message_id: mid,
+        offline_threading_id: otid
+      }
+    })
+      .then((res) => {
+        if (res?.reason === ERR.SESSION_EXPIRED) {
+          return { ok: false, reason: ERR.SESSION_EXPIRED };
+        }
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.GRAPHQL_ERROR };
+        }
+        const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+        if (chunks.some((c) => Array.isArray(c?.errors) && c.errors.length > 0)) {
+          return { ok: false, reason: ERR.GRAPHQL_ERROR };
+        }
+        let slideNode = null;
+        for (const chunk of chunks) {
+          if (chunk?.data?.slide_remove_reaction && typeof chunk.data.slide_remove_reaction === 'object') {
+            slideNode = chunk.data.slide_remove_reaction;
+            break;
+          }
+        }
+        const miNode = (slideNode?.as_micg_interface && typeof slideNode.as_micg_interface === 'object')
+          ? slideNode.as_micg_interface
+          : slideNode;
+        const reactions = (slideNode && typeof TCO.RelayParser?.extractSlideReactions === 'function')
+          ? TCO.RelayParser.extractSlideReactions(miNode, slideNode)
+          : [];
+        return { ok: true, messageId: mid, reactions };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
+  }
+
   TCO.DmAdapter = {
     isOnMessagesPage,
     getDmThreadId,
     readDmSnapshot,
     normalizeDmRelayPayload: (payload, meta = null) => TCO.RelayParser?.normalizeDmPayload?.(payload, meta, { activeThreadId: getDmThreadId() }),
     fetchDmInbox,
+    fetchMoreDmInbox,
     fetchDmThreadMessages,
     ensureDmThreadsLoaded,
     navigateMessages,
@@ -2507,27 +2717,63 @@
     loadOlderDm,
     scrollDmLatest,
     sendDm,
+    sendDmTextViaGraphql,
     sendDmMessage,
     attachFilesToNativeDm,
     dedupeDmFiles,
     sharePostToDm,
     unsendDm,
+    markDmThreadReadViaGraphql,
+    setDmMessageReactionViaGraphql,
+    removeDmMessageReactionViaGraphql,
+    DEFAULT_DM_MAILBOX_QUERY,
+    DEFAULT_DM_MAILBOX_PAGE_QUERY,
+    DEFAULT_DM_CONTAINER_QUERY,
+    DEFAULT_DM_OLD_MESSAGES_QUERY,
+    DEFAULT_DM_MARK_READ_MUTATION,
+    DEFAULT_DM_SET_REACTION_MUTATION,
+    DEFAULT_DM_REMOVE_REACTION_MUTATION,
     startDmPolling,
     stopDmPolling,
     pokeDmPolling,
     _learnDmQueryFromMeta: learnDmQueryFromMeta,
     _generateOfflineThreadingId: generateOfflineThreadingId,
-    _pickRowReplyButton: pickRowReplyButton,
-    _pickRowMoreButton: pickRowMoreButton,
-    _findNativeMsgRow: findNativeMsgRow,
     _inspectPaginationCache: () => ({
       lsd: dmRelaySessionCache.lsd,
       fbDtsg: dmRelaySessionCache.fbDtsg,
+      mailboxQuery: dmRelaySessionCache.mailboxQuery
+        ? { ...dmRelaySessionCache.mailboxQuery }
+        : null,
+      mailboxPageQuery: dmRelaySessionCache.mailboxPageQuery
+        ? { ...dmRelaySessionCache.mailboxPageQuery }
+        : null,
+      containerQuery: dmRelaySessionCache.containerQuery
+        ? { ...dmRelaySessionCache.containerQuery }
+        : null,
+      mailboxId: dmRelaySessionCache.mailboxId || '',
+      inboxPageInfo: dmRelaySessionCache.inboxPageInfo
+        ? { ...dmRelaySessionCache.inboxPageInfo }
+        : null,
       olderMessagesQuery: dmRelaySessionCache.olderMessagesQuery
         ? { ...dmRelaySessionCache.olderMessagesQuery }
         : null,
       sharePostQuery: dmRelaySessionCache.sharePostQuery
         ? { ...dmRelaySessionCache.sharePostQuery }
+        : null,
+      textMessageQuery: dmRelaySessionCache.textMessageQuery
+        ? { ...dmRelaySessionCache.textMessageQuery }
+        : null,
+      unsendMessageQuery: dmRelaySessionCache.unsendMessageQuery
+        ? { ...dmRelaySessionCache.unsendMessageQuery }
+        : null,
+      markReadMutation: dmRelaySessionCache.markReadMutation
+        ? { ...dmRelaySessionCache.markReadMutation }
+        : null,
+      setReactionMutation: dmRelaySessionCache.setReactionMutation
+        ? { ...dmRelaySessionCache.setReactionMutation }
+        : null,
+      removeReactionMutation: dmRelaySessionCache.removeReactionMutation
+        ? { ...dmRelaySessionCache.removeReactionMutation }
         : null
     })
   };

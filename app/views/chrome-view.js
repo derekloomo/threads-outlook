@@ -372,8 +372,14 @@
 
       if (this.helpOpen) {
         const tr = store.t();
+        const up = tr.update || {};
         const betaEnabled = Boolean(TCO.isBetaActive?.(store.config));
         const buildVer = TCO.getBuildVersion?.() || '';
+        const upState = TCO.Runtime?.getUpdateState?.() || {};
+        const showPill = Boolean(upState.pendingUpdateVersion && !upState.contextInvalidated);
+        const pillHtml = showPill
+          ? `<button type="button" class="tco-ver-update-pill" data-act="apply-update"${upState.applyingUpdate ? ' disabled' : ''}>${esc(upState.applyingUpdate ? (up.applyingBtn || '') : (up.badgeShort || ''))}</button>`
+          : '';
         slot.innerHTML = `
           <div class="tco-backdrop" data-act="close-modal">
             <div class="tco-dialog">
@@ -397,7 +403,7 @@
                 <span class="tco-beta-badge">${esc(tr.betaBadge)}</span>
               </label>
               <div class="tco-dialog-foot">
-                <span class="tco-build-ver" title="Extension build version">${buildVer ? `v${esc(buildVer)}` : ''}</span>
+                <span class="tco-ver-wrap"><span class="tco-build-ver" title="Extension build version">${buildVer ? `v${esc(buildVer)}` : ''}</span>${pillHtml}</span>
                 <button class="tco-btn" data-act="close-modal">${md.gotIt}</button>
               </div>
             </div>
@@ -407,6 +413,44 @@
       }
 
       slot.innerHTML = '';
+    }
+
+    renderUpdateBanner(store, slot) {
+      if (!slot || !store) return;
+      const esc = TCO.escapeHtml;
+      const tr = store.t();
+      const up = tr.update || {};
+      const st = TCO.Runtime?.getUpdateState?.() || {};
+
+      if (st.contextInvalidated && !st.staleDismissed) {
+        TCO.Dom.setHtml(slot, `
+          <div class="tco-update-banner is-stale" role="status">
+            <span class="tco-update-text">${esc(up.staleBanner || '')}</span>
+            <div class="tco-update-actions">
+              <button type="button" class="tco-update-btn" data-act="refresh-tab">${esc(up.refreshTabBtn || '')}</button>
+              <button type="button" class="tco-update-dismiss" data-act="dismiss-update-banner" title="${esc(up.dismissTitle || '')}" aria-label="${esc(up.dismissTitle || '')}">✕</button>
+            </div>
+          </div>
+        `);
+        return;
+      }
+
+      if (!st.contextInvalidated && st.pendingUpdateVersion && st.dismissedPendingVersion !== st.pendingUpdateVersion) {
+        const msg = String(up.availableBanner || '').replace('{ver}', st.pendingUpdateVersion);
+        const btnText = st.applyingUpdate ? (up.applyingBtn || '') : (up.applyBtn || '');
+        TCO.Dom.setHtml(slot, `
+          <div class="tco-update-banner is-available" role="status">
+            <span class="tco-update-text">${esc(msg)}</span>
+            <div class="tco-update-actions">
+              <button type="button" class="tco-update-btn" data-act="apply-update"${st.applyingUpdate ? ' disabled' : ''}>${esc(btnText)}</button>
+              <button type="button" class="tco-update-dismiss" data-act="dismiss-update-banner" title="${esc(up.dismissTitle || '')}" aria-label="${esc(up.dismissTitle || '')}">✕</button>
+            </div>
+          </div>
+        `);
+        return;
+      }
+
+      TCO.Dom.setHtml(slot, '');
     }
 
     toast(msg, toastEl) {

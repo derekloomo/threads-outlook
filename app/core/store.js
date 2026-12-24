@@ -854,9 +854,20 @@
             const nextActivity = Number(norm.lastActivityAt || 0);
             const mergedActivity = Math.max(prevActivity, nextActivity);
             const isNewerOrEqual = nextActivity >= prevActivity;
-            const mergedName = (!isFallbackThreadName(prev.name) && isFallbackThreadName(norm.name))
+            const isHandleOnlyName = (name, handle) => {
+              const n = String(name || '').trim().replace(/^@/, '').toLowerCase();
+              const h = String(handle || '').trim().replace(/^@/, '').toLowerCase();
+              return Boolean(n && h && n === h);
+            };
+            const prevHandle = prev.partnerUsername || norm.partnerUsername || '';
+            const nextHandle = norm.partnerUsername || prev.partnerUsername || '';
+            const prevIsRich = Boolean(prev.name && !isFallbackThreadName(prev.name) && !isHandleOnlyName(prev.name, prevHandle));
+            const nextIsWeak = !norm.name || isFallbackThreadName(norm.name) || isHandleOnlyName(norm.name, nextHandle);
+            const mergedName = (prevIsRich && nextIsWeak)
               ? prev.name
-              : (norm.name || prev.name || '');
+              : ((!isFallbackThreadName(prev.name) && isFallbackThreadName(norm.name))
+                ? prev.name
+                : (norm.name || prev.name || ''));
             merged = {
               ...prev,
               ...norm,

@@ -67,7 +67,12 @@
       statusPaused: 'Overlay paused on Threads',
       statusNoTab: 'Open threads.com to use mailbox view',
       statusNeedRefresh: 'Refresh the Threads tab (F5) to apply',
-      badgeCount: (n) => `${n} items`
+      badgeCount: (n) => `${n} items`,
+      updateAvailable: 'Update v{ver} ready',
+      updateApplyBtn: 'Apply update',
+      updateApplyingBtn: 'Applying…',
+      updateApplied: 'Update applied — please refresh open tabs.',
+      updateApplyFailed: 'Could not reload extension. Please restart your browser.'
     },
     'zh-Hant': {
       appTitle: 'Working with Threads',
@@ -108,7 +113,12 @@
       statusPaused: '已暫停套用信箱介面',
       statusNoTab: '請開啟 threads.com 以使用信箱介面',
       statusNeedRefresh: '請重新整理 Threads 分頁（F5）以套用',
-      badgeCount: (n) => `${n} 則項目`
+      badgeCount: (n) => `${n} 則項目`,
+      updateAvailable: '新版本 v{ver} 已就緒',
+      updateApplyBtn: '立即套用',
+      updateApplyingBtn: '套用中…',
+      updateApplied: '已套用更新，請重新整理已開啟的分頁。',
+      updateApplyFailed: '無法自動套用更新，請稍後重開瀏覽器。'
     }
   };
 
@@ -133,14 +143,78 @@
     modernThemeBadge: document.getElementById('modern-theme-badge'),
     shortcutsDetails: document.getElementById('shortcuts-details'),
     shortcutsList: document.getElementById('shortcuts-list'),
-    shortcutHint: document.getElementById('shortcut-hint')
+    shortcutHint: document.getElementById('shortcut-hint'),
+    updateStrip: document.getElementById('update-strip'),
+    updateText: document.getElementById('update-text'),
+    applyUpdateBtn: document.getElementById('btn-apply-update')
   };
 
   const SEEN_MODERN_THEME_KEY = 'tco_seen_modern_theme';
+  const UPDATE_PENDING_KEY = 'tco_pending_update_version';
   let state = { ...DEFAULT_CONFIG };
   let liveState = { connected: false, needsRefresh: false, itemCount: 0 };
   let seenModernTheme = true;
+  let pendingUpdateVersion = '';
+  let updateApplying = false;
+  let updateApplied = false;
+  let updateFailed = false;
   let textTimer = null;
+
+  function compareVersions(a, b) {
+    const parse = (raw) => {
+      const clean = String(raw || '').trim().replace(/^v/i, '').replace(/\s*\(.*\)\s*$/, '').trim();
+      const dashIdx = clean.indexOf('-');
+      const mainStr = dashIdx >= 0 ? clean.slice(0, dashIdx) : clean;
+      const preStr = dashIdx >= 0 ? clean.slice(dashIdx + 1) : '';
+      const nums = mainStr ? mainStr.split('.').map((p) => {
+        const n = parseInt(p, 10);
+        return Number.isFinite(n) && n >= 0 ? n : 0;
+      }) : [0];
+      return { nums, pre: preStr };
+    };
+    const pa = parse(a);
+    const pb = parse(b);
+    const len = Math.max(pa.nums.length, pb.nums.length);
+    for (let i = 0; i < len; i++) {
+      const na = pa.nums[i] || 0;
+      const nb = pb.nums[i] || 0;
+      if (na !== nb) return na > nb ? 1 : -1;
+    }
+    if (!pa.pre && !pb.pre) return 0;
+    if (pa.pre && !pb.pre) return -1;
+    if (!pa.pre && pb.pre) return 1;
+    const devA = pa.pre.match(/^(?:dev|alpha|beta|rc)\.(\d+)$/i);
+    const devB = pb.pre.match(/^(?:dev|alpha|beta|rc)\.(\d+)$/i);
+    if (devA && devB) {
+      const na = parseInt(devA[1], 10);
+      const nb = parseInt(devB[1], 10);
+      if (na !== nb) return na > nb ? 1 : -1;
+      return 0;
+    }
+    if (pa.pre === pb.pre) return 0;
+    return pa.pre > pb.pre ? 1 : -1;
+  }
+
+  function renderUpdateStrip() {
+    if (!els.updateStrip || !els.updateText || !els.applyUpdateBtn) return;
+    const t = langPack();
+    if (!pendingUpdateVersion && !updateApplied) {
+      els.updateStrip.hidden = true;
+      return;
+    }
+    els.updateStrip.hidden = false;
+    if (updateApplied) {
+      els.updateText.textContent = t.updateApplied;
+      els.applyUpdateBtn.hidden = true;
+      return;
+    }
+    els.updateText.textContent = updateFailed
+      ? t.updateApplyFailed
+      : t.updateAvailable.replace('{ver}', pendingUpdateVersion);
+    els.applyUpdateBtn.hidden = false;
+    els.applyUpdateBtn.disabled = updateApplying;
+    els.applyUpdateBtn.textContent = updateApplying ? t.updateApplyingBtn : t.updateApplyBtn;
+  }
 
   const THREADS_URL_RE = /^https:\/\/(www\.)?threads\.(com|net)(\/|$)/i;
   const isThreadsTab = (tab) => Boolean(tab?.id && typeof tab.url === 'string' && THREADS_URL_RE.test(tab.url));
@@ -265,6 +339,7 @@
     renderShortcuts();
     applyColorScheme();
     renderStatus();
+    renderUpdateStrip();
   }
 
   function renderStatus() {
@@ -442,6 +517,26 @@
       });
     };
 
+    els.applyUpdateBtn?.addEventListener('click', async () => {
+      if (updateApplying || updateApplied) return;
+      updateApplying = true;
+      updateFailed = false;
+      renderUpdateStrip();
+      try {
+        const res = await chrome.runtime.sendMessage({ type: 'TCO_APPLY_UPDATE' });
+        if (res?.ok) {
+          updateApplied = true;
+        } else {
+          updateFailed = true;
+        }
+      } catch (_) {
+        updateFailed = true;
+      } finally {
+        updateApplying = false;
+        renderUpdateStrip();
+      }
+    });
+
     bindText(els.email, 'accountEmail', DEFAULT_CONFIG.accountEmail);
     bindText(els.name, 'displayName', DEFAULT_CONFIG.displayName);
     bindText(els.title, 'tabTitle', DEFAULT_CONFIG.tabTitle);
@@ -457,10 +552,14 @@
     const saved = await chrome.storage.sync.get(Object.keys(DEFAULT_CONFIG));
     state = { ...DEFAULT_CONFIG, ...(saved || {}) };
     try {
-      const localSaved = await chrome.storage.local?.get?.(SEEN_MODERN_THEME_KEY);
+      const localSaved = await chrome.storage.local?.get?.([SEEN_MODERN_THEME_KEY, UPDATE_PENDING_KEY]);
       seenModernTheme = Boolean(localSaved?.[SEEN_MODERN_THEME_KEY]);
+      const rawPending = String(localSaved?.[UPDATE_PENDING_KEY] || '').trim();
+      const curVer = String(manifest?.version || '').trim();
+      pendingUpdateVersion = (rawPending && (!curVer || compareVersions(rawPending, curVer) > 0)) ? rawPending : '';
     } catch (_) {
       seenModernTheme = true;
+      pendingUpdateVersion = '';
     }
     if (isLegacyTabTitle(state.tabTitle)) {
       state.tabTitle = DEFAULT_CONFIG.tabTitle;

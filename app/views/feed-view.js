@@ -537,7 +537,7 @@
   function pullMoreFeed(ctx) {
     const store = ctx.store;
     const activeKey = resolveFeedRenderKey(store);
-    if (activeKey === 'saved' || activeKey === 'liked') {
+    if (activeKey === 'for_you' || activeKey === 'following' || activeKey === 'saved' || activeKey === 'liked') {
       const pageInfo = store.getFeedPageInfo?.(activeKey);
       if (pageInfo && pageInfo.hasNextPage === false) {
         return;
@@ -550,6 +550,12 @@
         Promise.resolve(TCO.Extractor.fetchMoreFeed(activeKey))
           .then((res) => {
             if (res?.via === 'scroll') {
+              if (isOffActiveFeed(store)) {
+                store.loadingMore = false;
+                renderParts(ctx, ['list', 'status']);
+                returnToActiveFeed(ctx);
+                return;
+              }
               setTimeout(() => {
                 if (store.loadingMore) {
                   store.loadingMore = false;
@@ -1536,10 +1542,10 @@
       }
     }
 
-    const isSavedOrLiked = activeKey === 'saved' || activeKey === 'liked';
-    const feedPageInfo = isSavedOrLiked ? store.getFeedPageInfo?.(activeKey) : null;
+    const isPaginatedFeed = activeKey === 'for_you' || activeKey === 'following' || activeKey === 'saved' || activeKey === 'liked';
+    const feedPageInfo = isPaginatedFeed ? store.getFeedPageInfo?.(activeKey) : null;
     const feedExhausted = Boolean(feedPageInfo && feedPageInfo.hasNextPage === false);
-    const canDirectCursorMore = Boolean(isSavedOrLiked && feedPageInfo?.hasNextPage && feedPageInfo?.endCursor);
+    const canDirectCursorMore = Boolean(isPaginatedFeed && feedPageInfo?.hasNextPage && feedPageInfo?.endCursor);
     const footerOffFeed = offFeed && !canDirectCursorMore;
     if (allowLoadMore && !feedExhausted) {
       blocks.push({
@@ -1590,9 +1596,10 @@
 
   function buildReadingMainContext(store, post, revealedOverride) {
     const lang = store.lang();
+    const tr = store.t?.() || TCO.I18N[lang] || TCO.I18N.en;
     const subject = TCO.deriveSubject(post, store.config);
     const rawName = (store.config.displayName || '').trim();
-    const recipient = TCO.escapeHtml(rawName || (lang === 'zh-Hant' ? '目前使用者' : 'Current User'));
+    const recipient = TCO.escapeHtml(rawName || tr.reading.defaultRecipient);
     const revealed = typeof revealedOverride === 'boolean'
       ? revealedOverride
       : (!store.config.blurMedia || store.revealedIds.has(post.id));
@@ -1968,7 +1975,7 @@
       if (imgs.length) parts.push(rd.imgUnit(imgs.length));
       if (vids.length) parts.push(rd.vidUnit(vids.length));
       if (hasLinkThumbs || (hasInlineVisual && !imgs.length && !vids.length) || (repliesOpen && replyHasVisual)) parts.push(rd.extraMedia);
-      const sep = lang === 'zh-Hant' ? '、' : ', ';
+      const sep = rd.listSep;
 
       if (modernBarEl) {
         const backSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>';

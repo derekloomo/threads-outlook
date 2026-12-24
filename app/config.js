@@ -4,8 +4,44 @@
   const TCO = (window.TCO = window.TCO || {});
 
   TCO.CACHE_KEY = 'tco-preload-cache';
-  TCO.VERSION = '1.8.2';
-  TCO.VERSION_DISPLAY = '1.8.2';
+  TCO.UPDATE_PENDING_KEY = 'tco_pending_update_version';
+  TCO.VERSION = '1.8.3.9';
+  TCO.VERSION_DISPLAY = '1.8.3-dev.9 (1224-1038)';
+
+  TCO.compareVersions = (a, b) => {
+    const parse = (raw) => {
+      const clean = String(raw || '').trim().replace(/^v/i, '').replace(/\s*\(.*\)\s*$/, '').trim();
+      const dashIdx = clean.indexOf('-');
+      const mainStr = dashIdx >= 0 ? clean.slice(0, dashIdx) : clean;
+      const preStr = dashIdx >= 0 ? clean.slice(dashIdx + 1) : '';
+      const nums = mainStr ? mainStr.split('.').map((p) => {
+        const n = parseInt(p, 10);
+        return Number.isFinite(n) && n >= 0 ? n : 0;
+      }) : [0];
+      return { nums, pre: preStr };
+    };
+    const pa = parse(a);
+    const pb = parse(b);
+    const len = Math.max(pa.nums.length, pb.nums.length);
+    for (let i = 0; i < len; i++) {
+      const na = pa.nums[i] || 0;
+      const nb = pb.nums[i] || 0;
+      if (na !== nb) return na > nb ? 1 : -1;
+    }
+    if (!pa.pre && !pb.pre) return 0;
+    if (pa.pre && !pb.pre) return -1;
+    if (!pa.pre && pb.pre) return 1;
+    const devA = pa.pre.match(/^(?:dev|alpha|beta|rc)\.(\d+)$/i);
+    const devB = pb.pre.match(/^(?:dev|alpha|beta|rc)\.(\d+)$/i);
+    if (devA && devB) {
+      const na = parseInt(devA[1], 10);
+      const nb = parseInt(devB[1], 10);
+      if (na !== nb) return na > nb ? 1 : -1;
+      return 0;
+    }
+    if (pa.pre === pb.pre) return 0;
+    return pa.pre > pb.pre ? 1 : -1;
+  };
 
   TCO.getBuildVersion = () => {
     try {
@@ -29,6 +65,51 @@
   TCO.isBetaActive = (cfg) => Boolean(cfg?.enableBetaFeatures);
 
   TCO.resolveColorScheme = (cfg) => (cfg?.colorScheme === 'dark' ? 'dark' : 'light');
+
+  TCO.ERR = Object.freeze({
+    SESSION_EXPIRED: 'session_expired',
+    HTTP_ERROR: 'http_error',
+    NETWORK_ERROR: 'network_error',
+    GRAPHQL_ERROR: 'graphql_error',
+    API_ERROR: 'api_error',
+    ABORTED: 'aborted',
+    NO_TOKENS: 'no_tokens',
+    NO_FETCH: 'no_fetch',
+    FETCH_FAILED: 'fetch_failed',
+    MISSING_ID: 'missing_id',
+    MISSING_PK: 'missing_pk',
+    MISSING_MEDIA_ID: 'missing_media_id',
+    MISSING_RECIPIENT: 'missing_recipient',
+    MISSING_PK_OR_TOKEN: 'missing_pk_or_token',
+    MISSING_NODE: 'missing_node',
+    MISSING_BTN: 'missing_btn',
+    MISSING_REPLY: 'missing_reply',
+    NO_MORE: 'no_more',
+    NO_MORE_BTN: 'no_more_btn',
+    NO_INPUT: 'no_input',
+    NO_FILE_INPUT: 'no_file_input',
+    NO_REPLY_TARGET: 'no_reply_target',
+    NO_UNSEND: 'no_unsend',
+    NO_REPLY_BUTTON: 'no_reply_button',
+    NO_COMPOSER: 'no_composer',
+    NO_SUBMIT_BUTTON: 'no_submit_button',
+    NO_CREATE_BUTTON: 'no_create_button',
+    NO_REPLIES_FOUND: 'no_replies_found',
+    NO_THREAD: 'no_thread',
+    INSERT_FAILED: 'insert_failed',
+    CLICK_FAILED: 'click_failed',
+    DIALOG_NO_CONFIRM: 'dialog_no_confirm',
+    WRONG_THREAD: 'wrong_thread',
+    NOT_FOUND: 'not_found',
+    UNKNOWN_KIND: 'unknown_kind',
+    BUSY: 'busy',
+    EMPTY: 'empty',
+    DETACHED: 'detached',
+    CANCELLED: 'cancelled',
+    COOLDOWN: 'cooldown',
+    UNAVAILABLE: 'unavailable',
+    EXCEPTION: 'exception'
+  });
 
   TCO.DEFAULT_CONFIG = {
     enabled: true,
@@ -417,6 +498,8 @@
         hideMedia: 'Hide media',
         dmLoading: 'Loading conversation…',
         dmEmpty: 'No messages visible in this conversation yet.',
+        defaultRecipient: 'Current User',
+        listSep: ', ',
         you: 'You',
         unsend: 'Unsend',
         confirmUnsend: 'Confirm Unsend?',
@@ -549,6 +632,7 @@
         loadingOlder: 'Loading older messages…',
         dmSent: 'Message sent',
         dmSendFail: 'Could not locate Threads reply box — sync or press Alt+Shift+O',
+        dmOlderSyncFail: 'Could not load older messages — sync or press Alt+Shift+O',
         dmReplyNoTarget: 'Could not locate target message for reply',
         dmAttachFail: 'Could not attach image to native composer',
         dmWrongThread: 'Conversation changed; message was not sent',
@@ -578,6 +662,26 @@
         reblurred: 'Hidden ✓',
         revealed: 'Shown ✓',
         loadingReplies: 'Loading replies…'
+      },
+      update: {
+        availableBanner: 'Extension v{ver} is ready to apply.',
+        applyBtn: 'Apply update',
+        applyingBtn: 'Applying…',
+        badgeShort: 'Update',
+        staleBanner: 'Extension was updated. Refresh this tab to restore all features.',
+        refreshTabBtn: 'Refresh tab',
+        dismissTitle: 'Dismiss',
+        applyFailed: 'Could not reload extension. Please restart your browser or update manually.',
+        popupTitle: 'Update available',
+        popupApplied: 'Update applied — please refresh open tabs.'
+      },
+      dm: {
+        reactBtn: 'Add reaction',
+        reactRemove: 'Remove reaction',
+        reactFail: 'Could not update reaction — try again',
+        copyText: 'Copy text',
+        copied: 'Message copied',
+        copyFail: 'Could not copy message'
       }
     },
     'zh-Hant': {
@@ -765,6 +869,8 @@
         hideMedia: '隱藏媒體',
         dmLoading: '正在載入對話內容…',
         dmEmpty: '目前尚未載入到此對話的訊息。',
+        defaultRecipient: '目前使用者',
+        listSep: '、',
         you: '我',
         unsend: '收回',
         confirmUnsend: '確定收回？',
@@ -897,6 +1003,7 @@
         loadingOlder: '正在載入較早訊息…',
         dmSent: '已傳送私人訊息',
         dmSendFail: '找不到原始回覆輸入框，請重新同步或按 Alt+Shift+O',
+        dmOlderSyncFail: '無法同步原對話以載入較早訊息 — 請按「同步」或 Alt+Shift+O',
         dmReplyNoTarget: '找不到可回覆的原始訊息',
         dmAttachFail: '無法將圖片附加至原生輸入框',
         dmWrongThread: '對話已切換，訊息未送出',
@@ -926,6 +1033,26 @@
         reblurred: '已隱藏 ✓',
         revealed: '已顯示 ✓',
         loadingReplies: '載入回覆中…'
+      },
+      update: {
+        availableBanner: '擴充功能 v{ver} 已就緒，套用後即可使用最新功能。',
+        applyBtn: '立即套用',
+        applyingBtn: '套用中…',
+        badgeShort: '可更新',
+        staleBanner: '擴充功能已更新，請重新整理此分頁以套用新版並恢復完整功能。',
+        refreshTabBtn: '重新整理分頁',
+        dismissTitle: '暫時關閉',
+        applyFailed: '無法自動套用更新，請稍後重開瀏覽器或手動更新。',
+        popupTitle: '有新版本可套用',
+        popupApplied: '已套用更新，請重新整理已開啟的分頁。'
+      },
+      dm: {
+        reactBtn: '加上表情反應',
+        reactRemove: '取消表情反應',
+        reactFail: '無法更新表情反應，請稍後再試',
+        copyText: '複製文字',
+        copied: '已複製訊息文字',
+        copyFail: '無法複製訊息文字'
       }
     }
   };

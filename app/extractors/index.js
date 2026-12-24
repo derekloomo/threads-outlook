@@ -29,6 +29,7 @@
     triggerPostAction: Feed.triggerPostAction,
     toggleLike: Feed.toggleLike,
     toggleSave: Feed.toggleSave,
+    toggleFollowUser: Feed.toggleFollowUser,
     fetchPostDetailReplies: Feed.fetchPostDetailReplies,
     fetchSortedPostReplies: Feed.fetchSortedPostReplies,
     fetchMorePostReplies: Feed.fetchMorePostReplies,
@@ -40,8 +41,10 @@
     navigateBack: Feed.navigateBack,
     scrollFeedDown: Feed.scrollFeedDown,
     openNativeComposer: Feed.openNativeComposer,
+    publishTextPostViaRest: Feed.publishTextPostViaRest,
     replyToPost: Feed.replyToPost,
     createNewPost: Feed.createNewPost,
+    expandSubRepliesViaGraphql: Feed.expandSubRepliesViaGraphql,
     expandSubReplies: Feed.expandSubReplies,
     loadMoreReplies: Feed.loadMoreReplies,
     openSidebarEntry: Feed.openSidebarEntry,
@@ -49,6 +52,7 @@
     getLiveVideo: Feed.getLiveVideo,
     navigateMessages: Dm.navigateMessages,
     fetchDmInbox: Dm.fetchDmInbox,
+    fetchMoreDmInbox: Dm.fetchMoreDmInbox,
     fetchDmThreadMessages: Dm.fetchDmThreadMessages,
     ensureDmThreadsLoaded: Dm.ensureDmThreadsLoaded,
     openDmThread: Dm.openDmThread,
@@ -56,6 +60,9 @@
     scrollDmLatest: Dm.scrollDmLatest,
     sendDm: Dm.sendDm,
     sharePostToDm: Dm.sharePostToDm,
-    unsendDm: Dm.unsendDm
+    unsendDm: Dm.unsendDm,
+    markDmThreadReadViaGraphql: Dm.markDmThreadReadViaGraphql,
+    setDmMessageReactionViaGraphql: Dm.setDmMessageReactionViaGraphql,
+    removeDmMessageReactionViaGraphql: Dm.removeDmMessageReactionViaGraphql
   };
 })();

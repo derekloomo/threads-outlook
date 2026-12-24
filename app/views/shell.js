@@ -57,6 +57,7 @@
     skeletonMarkup() {
       return `
         ${this.chromeView.titlebarMarkup()}
+        <div id="tco-update-banner-slot"></div>
         <div class="tco-body">
           <nav class="tco-rail" id="tco-rail"></nav>
           <div class="tco-stage">
@@ -975,6 +976,18 @@
           TCO.Runtime?.setOption?.('hoverPeek', !store.config.hoverPeek);
           return;
 
+        case 'apply-update':
+          TCO.Runtime?.applyPendingUpdate?.();
+          return;
+
+        case 'refresh-tab':
+          try { location.reload(); } catch (_) {}
+          return;
+
+        case 'dismiss-update-banner':
+          TCO.Runtime?.dismissUpdateBanner?.();
+          return;
+
         case 'menu-help':
         case 'help':
           this.chromeView.openHelp(store, modalSlot);
@@ -1034,6 +1047,9 @@
       if (set.has('titlebar')) {
         this.chromeView.updateTitlebar(this.store, this.root);
       }
+      if (set.has('updateBanner')) {
+        this.chromeView.renderUpdateBanner?.(this.store, this.root.querySelector('#tco-update-banner-slot'));
+      }
       if (set.has('rail')) {
         this.navView.renderRail(this.root.querySelector('#tco-rail'), this.store);
       }
@@ -1073,7 +1089,7 @@
       if (!this.root) return;
       TCO.FeedView?.resetReadingCache?.();
       TCO.DmView?.resetReadingCache?.();
-      this.render(['titlebar', 'rail', 'ribbon', 'folders', 'list', 'reading', 'compose', 'status', 'modal', 'menu']);
+      this.render(['titlebar', 'updateBanner', 'rail', 'ribbon', 'folders', 'list', 'reading', 'compose', 'status', 'modal', 'menu']);
     }
   }
 
