@@ -41,6 +41,7 @@
     navigateBack: Feed.navigateBack,
     scrollFeedDown: Feed.scrollFeedDown,
     openNativeComposer: Feed.openNativeComposer,
+    publishTextPostViaRest: Feed.publishTextPostViaRest,
     replyToPost: Feed.replyToPost,
     createNewPost: Feed.createNewPost,
     expandSubRepliesViaGraphql: Feed.expandSubRepliesViaGraphql,

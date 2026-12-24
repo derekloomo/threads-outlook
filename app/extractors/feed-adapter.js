@@ -3482,6 +3482,105 @@
     return false;
   }
 
+  function generateUuidV4() {
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+      }
+    } catch (_) {}
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const r = Math.floor(Math.random() * 16);
+      const v = c === 'x' ? r : ((r & 0x3) | 0x8);
+      return v.toString(16);
+    });
+  }
+
+  function publishTextPostViaRest({ text, replyToPk, gifMediaId, inlineStickers } = {}) {
+    const caption = String(text ?? '');
+    const hasText = caption.trim().length > 0;
+    const cleanGifId = (gifMediaId !== undefined && gifMediaId !== null) ? String(gifMediaId).trim() : '';
+    const stickers = Array.isArray(inlineStickers) ? inlineStickers.filter(Boolean) : [];
+    if (!hasText && !cleanGifId && !stickers.length) {
+      return Promise.resolve({ ok: false, reason: ERR.EMPTY });
+    }
+
+    const hasReplyArg = replyToPk !== undefined && replyToPk !== null && String(replyToPk).trim() !== '';
+    let cleanReplyPk = '';
+    if (hasReplyArg) {
+      const raw = String(replyToPk).trim();
+      if (!/^\d+$/.test(raw)) {
+        return Promise.resolve({ ok: false, reason: ERR.MISSING_ID });
+      }
+      cleanReplyPk = raw;
+    }
+
+    if (typeof fetch !== 'function' || typeof URLSearchParams !== 'function') {
+      return Promise.resolve({ ok: false, reason: ERR.UNAVAILABLE });
+    }
+
+    const isReply = Boolean(cleanReplyPk);
+    const textPostAppInfo = {
+      community_flair_id: null,
+      composer_session_id: generateUuidV4(),
+      composer_session_start_state: 'client_logged',
+      entry_point: isReply ? 'create_reply' : 'top_of_feed',
+      excluded_inline_media_ids: '[]',
+      fediverse_composer_enabled: true,
+      is_genai_invocation_post: false,
+      is_reply_approval_enabled: false,
+      is_spoiler_media: false,
+      reply_control: 0,
+      ...(isReply ? { reply_id: cleanReplyPk } : {}),
+      self_thread_context_id: generateUuidV4(),
+      special_effects_enabled_str: null,
+      tag_header: null,
+      threads_draft_id: null,
+      ...(cleanGifId ? { gif_media_id: cleanGifId } : {}),
+      ...(stickers.length ? { text_with_entities: { text: caption, entities: stickers } } : {})
+    };
+
+    const params = new URLSearchParams();
+    params.set('async_publish', '');
+    params.set('audience', 'default');
+    params.set('barcelona_source_reply_id', '');
+    params.set('caption', caption);
+    params.set('chain_id', '');
+    params.set('chain_index', '');
+    params.set('chain_length', '');
+    params.set('container_module', isReply ? 'ig_text_post_permalink' : 'ig_text_feed_timeline');
+    params.set('creator_geo_gating_info', '{"whitelist_country_codes":[]}');
+    params.set('cross_share_info', '');
+    params.set('custom_accessibility_caption', '');
+    params.set('gen_ai_detection_method', '');
+    params.set('internal_features', '');
+    params.set('is_meta_only_post', '');
+    params.set('is_paid_partnership', '');
+    params.set('is_upload_type_override_allowed', '1');
+    params.set('music_failures_supported', '1');
+    params.set('music_params', '');
+    params.set('publish_mode', 'text_post');
+    params.set('should_include_permalink', 'true');
+    params.set('text_post_app_info', JSON.stringify(textPostAppInfo));
+    params.set('upload_id', String(Date.now()));
+    const jazoest = RC()?.getJazoest?.() || '';
+    if (jazoest) params.set('jazoest', jazoest);
+
+    return RC().postRest('/api/v1/media/configure_text_only_post/', params)
+      .then((res) => {
+        if (res?.reason === ERR.SESSION_EXPIRED) {
+          return { ok: false, reason: ERR.SESSION_EXPIRED };
+        }
+        if (!res?.ok) {
+          return { ok: false, reason: res?.reason || ERR.NETWORK_ERROR };
+        }
+        if (res.json && res.json.status === 'ok') {
+          return { ok: true, media: res.json.media || null, via: 'rest' };
+        }
+        return { ok: false, reason: ERR.API_ERROR };
+      })
+      .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
+  }
+
   async function replyToPost(postId, text, files = []) {
     const clean = String(text || '').trim();
     const imgFiles = Array.isArray(files) ? files.filter(Boolean) : [];
@@ -3497,6 +3596,15 @@
     };
 
     try {
+      if (imgFiles.length === 0 && clean && postId) {
+        const targetPk = resolveNumericPkAndCode(TCO.Store?.getActive?.(), postId).pk;
+        if (targetPk) {
+          const restRes = await publishTextPostViaRest({ text: clean, replyToPk: targetPk });
+          if (restRes?.ok || restRes?.reason === ERR.SESSION_EXPIRED) {
+            return restRes;
+          }
+        }
+      }
       const node = postId ? findPostNodeById(postId) : null;
       let replyBtn = null;
       if (node && document.contains(node)) {
@@ -3567,6 +3675,12 @@
     };
 
     try {
+      if (imgFiles.length === 0 && clean) {
+        const restRes = await publishTextPostViaRest({ text: clean });
+        if (restRes?.ok || restRes?.reason === ERR.SESSION_EXPIRED) {
+          return restRes;
+        }
+      }
       let box = findOpenDialogTextbox();
       if (!box) {
         const opened = openNativeComposer();
@@ -3906,6 +4020,7 @@
     navigateBack,
     scrollFeedDown,
     openNativeComposer,
+    publishTextPostViaRest,
     replyToPost,
     createNewPost,
     expandSubRepliesViaGraphql,

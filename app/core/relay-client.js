@@ -44,6 +44,17 @@
     }
   }
 
+  function getJazoest() {
+    try {
+      if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return '';
+      const input = document.querySelector('input[name="jazoest"]');
+      if (input && !isForeignEl(input) && input.value) {
+        return String(input.value).trim();
+      }
+    } catch (_) {}
+    return '';
+  }
+
   function setTokens(tokens = {}) {
     if (!tokens || typeof tokens !== 'object') return getTokens();
     const lsd = typeof tokens.lsd === 'string' ? tokens.lsd.trim() : (tokens.lsd != null ? String(tokens.lsd).trim() : '');
@@ -344,6 +355,98 @@
     }
   }
 
+  function postRest(endpointPath, params, opts = {}) {
+    ensureTokens();
+    if (typeof fetch !== 'function') {
+      return Promise.resolve({
+        ok: false,
+        reason: errCode('NETWORK_ERROR', 'network_error'),
+        status: 0,
+        finalUrl: '',
+        rawText: '',
+        json: null
+      });
+    }
+    const pathStr = String(endpointPath || '');
+    const url = /^https?:\/\//i.test(pathStr)
+      ? pathStr
+      : `${getBaseOrigin()}${pathStr.startsWith('/') ? pathStr : `/${pathStr}`}`;
+    const headers = buildHeaders('', opts?.extraHeaders);
+    const body = (params && typeof params.toString === 'function')
+      ? params.toString()
+      : (typeof params === 'string' ? params : '');
+    const fetchOpts = {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body
+    };
+    if (opts?.cacheMode) fetchOpts.cache = opts.cacheMode;
+
+    try {
+      return fetch(url, fetchOpts)
+        .then((resp) => {
+          const status = Number(resp?.status || 0);
+          const finalUrl = String(resp?.url || '');
+          if (status === 401 || status === 403 || /\/login(?:\/|\?|$)/i.test(finalUrl)) {
+            return {
+              ok: false,
+              reason: errCode('SESSION_EXPIRED', 'session_expired'),
+              status,
+              finalUrl,
+              rawText: '',
+              json: null
+            };
+          }
+          if (!resp || !resp.ok) {
+            return {
+              ok: false,
+              reason: errCode('API_ERROR', 'api_error'),
+              status,
+              finalUrl,
+              rawText: '',
+              json: null
+            };
+          }
+          return resp.text().then((rawText) => {
+            const text = String(rawText || '');
+            const cleaned = text.replace(/^\s*for\s*\(\s*;\s*;\s*\)\s*;\s*/, '').trim();
+            try {
+              const parsed = cleaned ? JSON.parse(cleaned) : null;
+              if (parsed && typeof parsed === 'object') {
+                return { ok: true, status, finalUrl, rawText: text, json: parsed };
+              }
+            } catch (_) {}
+            return {
+              ok: false,
+              reason: errCode('API_ERROR', 'api_error'),
+              status,
+              finalUrl,
+              rawText: text,
+              json: null
+            };
+          });
+        })
+        .catch(() => ({
+          ok: false,
+          reason: errCode('NETWORK_ERROR', 'network_error'),
+          status: 0,
+          finalUrl: '',
+          rawText: '',
+          json: null
+        }));
+    } catch (_) {
+      return Promise.resolve({
+        ok: false,
+        reason: errCode('NETWORK_ERROR', 'network_error'),
+        status: 0,
+        finalUrl: '',
+        rawText: '',
+        json: null
+      });
+    }
+  }
+
   function _resetForTest() {
     cache.lsd = '';
     cache.fbDtsg = '';
@@ -353,6 +456,7 @@
   TCO.RelayClient = {
     getBaseOrigin,
     getCsrfToken,
+    getJazoest,
     setTokens,
     getTokens,
     extractTokensFromDom,
@@ -363,6 +467,7 @@
     parseStreamedJson,
     buildHeaders,
     postGraphql,
+    postRest,
     _resetForTest
   };
 })();

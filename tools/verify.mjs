@@ -9568,6 +9568,147 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     }
   }
 
+  // 64. Native REST text post/reply (POST /api/v1/media/configure_text_only_post/) — synthetic fixtures only
+  {
+    casesRun++;
+    const mkRestVm64 = () => {
+      const calls = [];
+      let handler = () => mkSyncThenable({ ok: false, status: 500, url: '', text: () => mkSyncThenable('') });
+      const sb = {
+        console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+        URL,
+        URLSearchParams,
+        RegExp,
+        JSON,
+        Map,
+        Set,
+        WeakMap,
+        WeakSet,
+        Date,
+        Math,
+        Object,
+        Array,
+        Number,
+        String,
+        Boolean,
+        Error,
+        TypeError,
+        Promise: { resolve: (v) => (v && typeof v.then === 'function' ? v : mkSyncThenable(v)), reject: (e) => mkSyncThenable(e, true) },
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        requestAnimationFrame: (fn) => fn(),
+        location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        window: null,
+        self: null,
+        globalThis: null,
+        fetch: (url, init) => {
+          calls.push({ url, init });
+          return handler(url, init);
+        },
+        document: {
+          body: { contains: () => true },
+          cookie: 'csrftoken=syn_csrf_64',
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          addEventListener() {},
+          removeEventListener() {}
+        }
+      };
+      sb.window = sb;
+      sb.self = sb;
+      sb.globalThis = sb;
+      const ctx = vm.createContext(sb);
+      for (const rel of ['app/config.js', 'app/core/relay-client.js', 'app/schema.js', 'app/extractors/relay-parser.js', 'app/core/store.js', 'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js']) {
+        new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(ctx);
+      }
+      return { vmTco: sb.window.TCO, calls, setHandler: (fn) => { handler = fn; } };
+    };
+
+    const rest64 = mkRestVm64();
+    const uuidRe64 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+    // 64a: New text post with emoji
+    rest64.setHandler(() => mkSyncThenable({
+      ok: true,
+      status: 200,
+      url: 'https://www.threads.com/api/v1/media/configure_text_only_post/',
+      text: () => mkSyncThenable(JSON.stringify({ status: 'ok', media: { id: 'syn_m_1', pk: '9900001', permalink: 'https://www.threads.com/@syn/post/SYN1' } }))
+    }));
+    let newPostRes64 = null;
+    rest64.vmTco.FeedAdapter.publishTextPostViaRest({ text: 'hello syn 🚀' }).then((r) => { newPostRes64 = r; });
+    const npCall64 = rest64.calls[0];
+    const npParams64 = new URLSearchParams(npCall64?.init?.body || '');
+    const npInfo64 = JSON.parse(npParams64.get('text_post_app_info') || '{}');
+    assert(
+      npCall64?.url === 'https://www.threads.com/api/v1/media/configure_text_only_post/' &&
+      npCall64?.init?.method === 'POST' &&
+      npCall64?.init?.headers?.['X-IG-App-ID'] === '238260118697367' &&
+      npCall64?.init?.headers?.['X-CSRFToken'] === 'syn_csrf_64' &&
+      npParams64.get('caption') === 'hello syn 🚀' &&
+      npParams64.get('container_module') === 'ig_text_feed_timeline' &&
+      npParams64.get('barcelona_source_reply_id') === '' &&
+      npParams64.get('audience') === 'default' &&
+      npParams64.get('publish_mode') === 'text_post' &&
+      npParams64.get('creator_geo_gating_info') === '{"whitelist_country_codes":[]}' &&
+      npParams64.get('is_upload_type_override_allowed') === '1' &&
+      npParams64.get('music_failures_supported') === '1' &&
+      npParams64.get('should_include_permalink') === 'true' &&
+      /^\d+$/.test(npParams64.get('upload_id') || '') &&
+      npInfo64.entry_point === 'top_of_feed' &&
+      !Object.prototype.hasOwnProperty.call(npInfo64, 'reply_id') &&
+      uuidRe64.test(npInfo64.composer_session_id || '') &&
+      uuidRe64.test(npInfo64.self_thread_context_id || '') &&
+      newPostRes64?.ok === true && newPostRes64?.via === 'rest' && newPostRes64?.media?.id === 'syn_m_1',
+      `64a new text post REST mismatch: url=${npCall64?.url} module=${npParams64.get('container_module')} info=${JSON.stringify(npInfo64)} res=${JSON.stringify(newPostRes64)}`
+    );
+
+    // 64b: Reply with numeric replyToPk
+    rest64.calls.length = 0;
+    let replyRes64 = null;
+    rest64.vmTco.FeedAdapter.publishTextPostViaRest({ text: 'ok syn', replyToPk: '1234567890123456789' }).then((r) => { replyRes64 = r; });
+    const rpParams64 = new URLSearchParams(rest64.calls[0]?.init?.body || '');
+    const rpInfo64 = JSON.parse(rpParams64.get('text_post_app_info') || '{}');
+    assert(
+      rpParams64.get('container_module') === 'ig_text_post_permalink' &&
+      rpParams64.get('barcelona_source_reply_id') === '' &&
+      rpInfo64.entry_point === 'create_reply' &&
+      rpInfo64.reply_id === '1234567890123456789' &&
+      replyRes64?.ok === true && replyRes64?.via === 'rest',
+      `64b reply REST mismatch: module=${rpParams64.get('container_module')} srcReply=${rpParams64.get('barcelona_source_reply_id')} info=${JSON.stringify(rpInfo64)}`
+    );
+
+    // 64c: Validation (non-numeric replyToPk -> missing_id; empty -> empty)
+    rest64.calls.length = 0;
+    let badReplyRes64 = null;
+    let emptyRes64 = null;
+    rest64.vmTco.FeedAdapter.publishTextPostViaRest({ text: 'hi', replyToPk: 'abc_non_numeric' }).then((r) => { badReplyRes64 = r; });
+    rest64.vmTco.FeedAdapter.publishTextPostViaRest({ text: '   ' }).then((r) => { emptyRes64 = r; });
+    assert(
+      badReplyRes64?.ok === false && badReplyRes64?.reason === 'missing_id' &&
+      emptyRes64?.ok === false && emptyRes64?.reason === 'empty' &&
+      rest64.calls.length === 0,
+      `64c validation mismatch: bad=${JSON.stringify(badReplyRes64)} empty=${JSON.stringify(emptyRes64)} calls=${rest64.calls.length}`
+    );
+
+    // 64d: Error mapping (401 -> session_expired, status:fail -> api_error, throw -> network_error)
+    rest64.setHandler(() => mkSyncThenable({ ok: false, status: 401, url: 'https://www.threads.com/api/v1/media/configure_text_only_post/', text: () => mkSyncThenable('') }));
+    let e401 = null;
+    rest64.vmTco.FeedAdapter.publishTextPostViaRest({ text: 'test' }).then((r) => { e401 = r; });
+    rest64.setHandler(() => mkSyncThenable({ ok: true, status: 200, url: 'https://www.threads.com/api/v1/media/configure_text_only_post/', text: () => mkSyncThenable(JSON.stringify({ status: 'fail' })) }));
+    let eFail = null;
+    rest64.vmTco.FeedAdapter.publishTextPostViaRest({ text: 'test' }).then((r) => { eFail = r; });
+    rest64.setHandler(() => mkSyncThenable(new Error('net down'), true));
+    let eNet = null;
+    rest64.vmTco.FeedAdapter.publishTextPostViaRest({ text: 'test' }).then((r) => { eNet = r; });
+    assert(
+      e401?.ok === false && e401?.reason === 'session_expired' &&
+      eFail?.ok === false && eFail?.reason === 'api_error' &&
+      eNet?.ok === false && eNet?.reason === 'network_error',
+      `64d error mapping mismatch: e401=${JSON.stringify(e401)} eFail=${JSON.stringify(eFail)} eNet=${JSON.stringify(eNet)}`
+    );
+  }
+
   return casesRun;
 }
 

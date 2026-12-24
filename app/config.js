@@ -5,8 +5,8 @@
 
   TCO.CACHE_KEY = 'tco-preload-cache';
   TCO.UPDATE_PENDING_KEY = 'tco_pending_update_version';
-  TCO.VERSION = '1.8.3.7';
-  TCO.VERSION_DISPLAY = '1.8.3-dev.7 (1224-1003)';
+  TCO.VERSION = '1.8.3.8';
+  TCO.VERSION_DISPLAY = '1.8.3-dev.8 (1224-1027)';
 
   TCO.compareVersions = (a, b) => {
     const parse = (raw) => {
@@ -71,6 +71,7 @@
     HTTP_ERROR: 'http_error',
     NETWORK_ERROR: 'network_error',
     GRAPHQL_ERROR: 'graphql_error',
+    API_ERROR: 'api_error',
     ABORTED: 'aborted',
     NO_TOKENS: 'no_tokens',
     NO_FETCH: 'no_fetch',
