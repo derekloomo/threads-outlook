@@ -6,6 +6,16 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.8.5] - 2026-12-28
+
+- **Beta 開關雙語文案全面對齊**：將主介面 View 選單、說明彈窗、Ribbon 停用提示、DM 佔位頁與 Popup 設定面板中的 Beta 標籤與停用提示文字，從僅提及私訊更新為完整涵蓋所有受 `isBetaActive` 門控的功能（私訊、發文、回覆、草稿與 `R` / `N` 快捷鍵）。
+- **雙語文件與發佈資訊同步**：同步更新 `README.md`、`README.en.md`（完整列出 5 大類 Beta 門控功能、最新 `v1.8.4`–`v1.8.5` 改動亮點與 `R` / `N` 快捷鍵說明）、`docs/DEVELOPMENT.md` 與 `AGENTS.md`（對齊 69 組離線測試與最新版本範例）。
+
+---
+
+- **Aligned Bilingual Beta Toggle Copy**: Updates Beta toggle labels and disabled-state notices across the View menu, Help modal, Ribbon disabled tooltip, DM placeholder, and toolbar Popup to cover all features gated by `isBetaActive` (Direct Messages, built-in post/reply composer, drafts folder, and `R` / `N` shortcuts).
+- **Documentation & Release Metadata Sync**: Updates `README.md` and `README.en.md` with the complete 5-category Beta feature scope, recent `v1.8.4`–`v1.8.5` highlights, and `R` / `N` shortcut docs, plus updates `docs/DEVELOPMENT.md` and `AGENTS.md` to reflect 69 offline fixtures and current version examples.
+
 ## [1.8.4] - 2026-12-28
 
 - **原生 REST 回覆改採伺服器權威靜默重拉**：移除易出錯的手寫本地 optimistic reply 插入，改於 REST 回覆成功後立即靜默重新拉取同一貼文詳情與回覆串（拉取期間不清空畫面、遇索引延遲最多重試 1 次），確保回覆順序與樹狀縮排完全對齊伺服器，並修復 `hasPostChanged()` 數值指標比較以即時更新 `replyCount`。
