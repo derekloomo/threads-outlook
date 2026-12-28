@@ -1063,6 +1063,10 @@
         : TCO.Extractor?.createNewPost?.(clean, files)))
       .then((res) => {
         if (res && res.ok) {
+          const isRestReply = Boolean(isReply && res.via === 'rest');
+          const restThreadId = isRestReply
+            ? String(res.threadRootId || targetId || store.selectedId || '').trim()
+            : '';
           clearComposeFiles();
           store.composeDraftByKey?.delete(draftKey);
           TCO.Dom?.flashButtonState?.(sendBtn, tr.feedback.sent, {
@@ -1071,6 +1075,11 @@
             disabled: true
           });
           ctx.toast?.(isReply ? tr.toasts.replySent : tr.toasts.postSent);
+          if (isRestReply && restThreadId) {
+            store.repliesOpenIds.add(restThreadId);
+            clearDetailCache(true);
+            renderParts(ctx, ['reading', 'list', 'status']);
+          }
           TCO.Runtime?.resync?.();
           setTimeout(() => {
             store.composeSending = false;
@@ -1078,12 +1087,32 @@
             store.composeTargetId = null;
             store.readingOverlay = null;
             composeDockMinimized = false;
-            if (store.config?.theme !== 'modern-inbox') {
+            if (isRestReply || store.config?.theme !== 'modern-inbox') {
               clearDetailCache(true);
             }
-            renderParts(ctx, ['folders', 'reading', 'compose', 'status']);
+            renderParts(ctx, ['folders', 'list', 'reading', 'compose', 'status']);
           }, 420);
-          setTimeout(() => TCO.Runtime?.resync?.(), 800);
+          if (isRestReply && restThreadId && typeof TCO.Extractor?.fetchPostDetailReplies === 'function') {
+            setTimeout(() => {
+              const syncPost = store.findPostById?.(restThreadId) || store.getPost?.(restThreadId) || { id: restThreadId };
+              Promise.resolve(TCO.Extractor.fetchPostDetailReplies(syncPost, { refresh: true }))
+                .then((syncRes) => {
+                  if (!syncRes?.ok) return;
+                  const rawReplies = syncRes.replies || [];
+                  if (rawReplies.length) {
+                    store.registerReplyIds?.(rawReplies.map((r) => r.id));
+                    store.mergeDetailReplies?.(restThreadId, rawReplies);
+                    store.saveReplySortCache?.(restThreadId, store.getReplySort?.(restThreadId) || 'TOP');
+                    if (store.selectedId === restThreadId) {
+                      renderParts(ctx, ['reading', 'list', 'status']);
+                    }
+                  }
+                })
+                .catch(() => {});
+            }, 800);
+          } else {
+            setTimeout(() => TCO.Runtime?.resync?.(), 800);
+          }
           setTimeout(() => TCO.Runtime?.resync?.(), 2000);
         } else {
           store.composeSending = false;

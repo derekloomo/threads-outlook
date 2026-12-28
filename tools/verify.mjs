@@ -10297,23 +10297,70 @@ async function runAsyncFixtureTests() {
       `66b createNewPost 401 guard mismatch: res=${JSON.stringify(npAuth)} calls=${fd66.calls.length} dom=${fd66.getDomQueries()}`
     );
 
-    // 66c: replyToPost pure text -> REST with reply_id, zero DOM queries
+    // 66c: replyToPost pure text -> REST with reply_id, zero DOM queries + immediate Store insert & dedupe
     fd66.resetCounts();
     fd66.setHandler(async () => ({
       ok: true,
       status: 200,
       url: 'https://www.threads.com/api/v1/media/configure_text_only_post/',
-      text: async () => JSON.stringify({ status: 'ok', media: { id: 'syn_rp_1' } })
+      text: async () => JSON.stringify({
+        status: 'ok',
+        media: {
+          id: '9900006699_111',
+          pk: '9900006699',
+          code: 'SYN_REP_CODE_66',
+          taken_at: 1735000000,
+          caption: { text: 'hello syn reply' },
+          user: { username: 'syn_viewer', full_name: 'Syn Viewer' },
+          permalink: 'https://www.threads.com/@syn_viewer/post/SYN_REP_CODE_66'
+        }
+      })
     }));
     const rpOk = await fd66.vmTco.FeedAdapter.replyToPost('SYN_CODE_66', 'hello syn reply');
     const rpParams66 = new URLSearchParams(fd66.calls[0]?.init?.body || '');
     const rpInfo66 = JSON.parse(rpParams66.get('text_post_app_info') || '{}');
+    const rpList66 = fd66.vmStore.getReplies('SYN_CODE_66');
+    const rpParent66 = fd66.vmStore.getPost('SYN_CODE_66');
     assert(
       rpOk?.ok === true && rpOk?.via === 'rest' &&
       fd66.calls.length === 1 && fd66.getDomQueries() === 0 &&
       rpInfo66.reply_id === '9900006601' &&
-      rpInfo66.entry_point === 'create_reply',
-      `66c replyToPost REST-first mismatch: res=${JSON.stringify(rpOk)} info=${JSON.stringify(rpInfo66)} dom=${fd66.getDomQueries()}`
+      rpInfo66.entry_point === 'create_reply' &&
+      rpOk?.threadRootId === 'SYN_CODE_66' &&
+      rpList66.length === 1 &&
+      rpList66[0].id === 'SYN_REP_CODE_66' &&
+      rpList66[0].content.text === 'hello syn reply' &&
+      rpList66[0].author.username === 'syn_viewer' &&
+      rpParent66?.metrics?.replies === 1 &&
+      rpParent66?.metrics?.repliesLabel === '1',
+      `66c replyToPost REST-first mismatch: res=${JSON.stringify(rpOk)} info=${JSON.stringify(rpInfo66)} replies=${JSON.stringify(rpList66.map((r) => r.id))} count=${rpParent66?.metrics?.replies} dom=${fd66.getDomQueries()}`
+    );
+
+    // Dedupe on repeated insertSubmittedReply / mergeDetailReplies with same code/pk
+    fd66.vmStore.insertSubmittedReply('SYN_CODE_66', rpOk.replyPost, { incrementCount: true });
+    fd66.vmStore.mergeDetailReplies('SYN_CODE_66', [rpOk.replyPost]);
+    assert(
+      fd66.vmStore.getReplies('SYN_CODE_66').length === 1 &&
+      fd66.vmStore.getPost('SYN_CODE_66')?.metrics?.replies === 1,
+      `66c reply dedupe mismatch: len=${fd66.vmStore.getReplies('SYN_CODE_66').length} count=${fd66.vmStore.getPost('SYN_CODE_66')?.metrics?.replies}`
+    );
+
+    // Fallback record fields when res.media is minimal
+    fd66.resetCounts();
+    fd66.setHandler(async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://www.threads.com/api/v1/media/configure_text_only_post/',
+      text: async () => JSON.stringify({ status: 'ok', media: { id: 'syn_min_1' } })
+    }));
+    const rpMin = await fd66.vmTco.FeedAdapter.replyToPost('SYN_CODE_66', 'minimal syn reply');
+    const rpListMin66 = fd66.vmStore.getReplies('SYN_CODE_66');
+    assert(
+      rpMin?.ok === true &&
+      rpListMin66.length === 2 &&
+      rpListMin66.some((r) => r.id === 'syn_min_1' && r.content.text === 'minimal syn reply') &&
+      fd66.vmStore.getPost('SYN_CODE_66')?.metrics?.replies === 2,
+      `66c minimal media fallback mismatch: len=${rpListMin66.length} count=${fd66.vmStore.getPost('SYN_CODE_66')?.metrics?.replies}`
     );
 
     // replyToPost with local image -> skip REST, enter DOM flow

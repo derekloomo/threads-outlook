@@ -2006,6 +2006,73 @@
       return { rolledBack: false };
     }
 
+    insertSubmittedReply(parentId, replyPost, { incrementCount = true } = {}) {
+      if (!parentId || !replyPost || !replyPost.id) {
+        return { ok: false, added: false, replies: [] };
+      }
+      const pid = String(parentId);
+      const normPost = TCO.Schema?.createPostRecord ? TCO.Schema.createPostRecord(replyPost) : { ...replyPost };
+      const rid = String(normPost.id);
+      const rawPkStr = String(normPost.pk || '').trim();
+      const incomingPk = /^\d+(?:_\d+)?$/.test(rawPkStr) ? rawPkStr.split('_')[0] : '';
+
+      const curIds = Array.isArray(this.collections.repliesByPostId[pid])
+        ? this.collections.repliesByPostId[pid].slice()
+        : [];
+      let dupIdx = curIds.indexOf(rid);
+      if (dupIdx === -1 && incomingPk) {
+        dupIdx = curIds.findIndex((existingId) => {
+          const ex = this.resolvePost(existingId);
+          const exPkRaw = String(ex?.pk || '').trim();
+          const exPk = /^\d+(?:_\d+)?$/.test(exPkRaw) ? exPkRaw.split('_')[0] : '';
+          return Boolean(exPk && exPk === incomingPk);
+        });
+      }
+
+      this.upsertEntities({ posts: [normPost] }, { silent: true });
+      this.registerReplyIds([rid]);
+
+      const added = dupIdx === -1;
+      if (!added) {
+        if (curIds[dupIdx] !== rid) {
+          curIds[dupIdx] = rid;
+        }
+      } else {
+        const parentReplyId = normPost.thread?.parentReplyId ? String(normPost.thread.parentReplyId) : '';
+        const parentIdx = parentReplyId ? curIds.indexOf(parentReplyId) : -1;
+        if (parentIdx !== -1) {
+          const parentRec = this.resolvePost(parentReplyId);
+          const parentDepth = Number(parentRec?.thread?.depth || 0);
+          let insertAt = parentIdx + 1;
+          while (insertAt < curIds.length) {
+            const sibRec = this.resolvePost(curIds[insertAt]);
+            if (Number(sibRec?.thread?.depth || 0) <= parentDepth) break;
+            insertAt += 1;
+          }
+          curIds.splice(insertAt, 0, rid);
+        } else {
+          curIds.unshift(rid);
+        }
+        if (incrementCount) {
+          this._patchPostEverywhere(pid, (p) => {
+            const nextCount = Math.max(0, Number(p.metrics?.replies || 0)) + 1;
+            const rawLbl = String(p.metrics?.repliesLabel || '').trim();
+            const nextLbl = !rawLbl || /^\d+$/.test(rawLbl) ? String(nextCount) : rawLbl;
+            return { ...p, metrics: { ...p.metrics, replies: nextCount, repliesLabel: nextLbl } };
+          });
+        }
+        this.sentIds.add(rid);
+      }
+
+      this.collections.repliesByPostId[pid] = curIds;
+      const resolved = curIds.map((id) => this.resolvePost(id)).filter(Boolean);
+      this.repliesById.set(pid, resolved);
+      if (this.ui.selectedId === pid) this.detailReplies = resolved;
+      this.saveReplySortCache(pid, this.getReplySort(pid));
+      this.notifySlices(['reading', 'feed']);
+      return { ok: true, added, reply: this.resolvePost(rid), replies: resolved };
+    }
+
     markRead(id) {
       if (!id) return false;
       const strId = String(id);
@@ -2611,6 +2678,9 @@
   );
   Store.commitReplies = (parentId, orderedReplyIds, opts) => (
     activeStore ? activeStore.commitReplies(parentId, orderedReplyIds, opts) : queueEarlyOp('commitReplies', [parentId, orderedReplyIds, opts])
+  );
+  Store.insertSubmittedReply = (parentId, replyPost, opts) => (
+    activeStore ? activeStore.insertSubmittedReply(parentId, replyPost, opts) : { ok: false, added: false, replies: [] }
   );
   Store.applyOptimisticLike = (postId, liked, likes, ttlMs, likesLabel) => (
     activeStore ? activeStore.applyOptimisticLike(postId, liked, likes, ttlMs, likesLabel) : null

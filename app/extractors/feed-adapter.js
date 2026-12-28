@@ -3581,6 +3581,98 @@
       .catch(() => ({ ok: false, reason: ERR.NETWORK_ERROR }));
   }
 
+  function buildRestReplyRecord(store, postId, cleanText, media) {
+    const m = media && typeof media === 'object' ? media : {};
+    const targetInfo = resolveNumericPkAndCode(store, postId);
+    const targetCode = String(targetInfo.code || postId || '').trim();
+    const targetPk = String(targetInfo.pk || '').trim();
+    const targetRec = findPostRecordInStore(store, targetCode) || findPostRecordInStore(store, targetPk);
+
+    let threadRootId = targetCode;
+    let parentReplyId = null;
+    let depth = 0;
+    const selectedId = String(store?.selectedId || '').trim();
+    if (selectedId && selectedId !== targetCode && typeof store?.getReplies === 'function') {
+      const selReplies = store.getReplies(selectedId) || [];
+      const inSelectedThread = selReplies.some((r) => {
+        if (!r) return false;
+        const rPk = String(r.pk || '').split('_')[0].trim();
+        return r.id === targetCode || (targetPk && rPk === targetPk);
+      });
+      if (inSelectedThread) {
+        threadRootId = selectedId;
+        parentReplyId = targetCode;
+        depth = Math.min(2, Number(targetRec?.thread?.depth || 0) + 1);
+      }
+    }
+
+    const rootPost = findPostRecordInStore(store, threadRootId) || targetRec;
+    const rawIdStr = String(m.pk || m.id || '').trim();
+    const rawPk = /^\d+(?:_\d+)?$/.test(rawIdStr) ? rawIdStr.split('_')[0] : '';
+    const permalink = String(m.permalink || '').trim();
+    const code = String(m.code || permalink.match(/\/(?:post|t)\/([A-Za-z0-9_-]+)/i)?.[1] || '').trim();
+    const replyId = code || rawPk || rawIdStr || `rest-reply-${Date.now()}`;
+    const emailPrefix = String(store?.config?.accountEmail || '').split('@')[0].trim();
+    const username = String(m.user?.username || emailPrefix || 'you').trim() || 'you';
+    const fullName = String(m.user?.full_name || m.user?.name || store?.config?.displayName || '').trim();
+    const avatarUrl = String(m.user?.profile_pic_url || '').trim();
+    const rawCaption = m.caption && typeof m.caption === 'object' ? m.caption.text : m.caption;
+    const captionText = String(rawCaption ?? '').trim() || cleanText;
+
+    const rawTaken = Number(m.taken_at || m.device_timestamp || 0);
+    const tsMs = (Number.isFinite(rawTaken) && rawTaken > 0)
+      ? (rawTaken < 1e12 ? rawTaken * 1000 : rawTaken)
+      : Date.now();
+    const fmt = typeof TCO.formatTimestamp === 'function'
+      ? TCO.formatTimestamp(tsMs, store?.lang?.() || 'en')
+      : null;
+
+    const cleanUrl = permalink || (code ? buildCleanPostUrl('', username, code) : '');
+    const replyToAuthor = String(targetRec?.author?.username || '').trim();
+    const rootAuthor = String(rootPost?.author?.username || '').trim();
+    const isOp = Boolean(rootAuthor && username && rootAuthor.toLowerCase() === username.toLowerCase());
+
+    if (/^\d+$/.test(rawPk) && code) {
+      setBoundedMap(apiMediaPkByCode, code, rawPk, 500);
+      setBoundedMap(apiCodeByMediaPk, rawPk, code, 500);
+    }
+
+    const replyPost = TCO.Schema.createPostRecord({
+      id: replyId,
+      pk: rawPk,
+      url: cleanUrl,
+      text: captionText,
+      timestamp: tsMs,
+      timeLabel: fmt?.short || '',
+      fullTimeLabel: fmt?.full || '',
+      author: {
+        username,
+        fullName,
+        avatarUrl
+      },
+      thread: {
+        depth,
+        parentReplyId,
+        replyToAuthor,
+        replyToUsername: replyToAuthor,
+        replyToPostId: targetCode,
+        isOp
+      },
+      metrics: {
+        likes: 0,
+        replies: 0,
+        reposts: 0
+      },
+      viewerState: {
+        isLiked: false,
+        isReposted: false,
+        isSaved: false
+      }
+    });
+
+    return { replyPost, threadRootId };
+  }
+
   async function replyToPost(postId, text, files = []) {
     const clean = String(text || '').trim();
     const imgFiles = Array.isArray(files) ? files.filter(Boolean) : [];
@@ -3597,10 +3689,21 @@
 
     try {
       if (imgFiles.length === 0 && clean && postId) {
-        const targetPk = resolveNumericPkAndCode(TCO.Store?.getActive?.(), postId).pk;
+        const store = TCO.Store?.getActive?.() || null;
+        const targetPk = resolveNumericPkAndCode(store, postId).pk;
         if (targetPk) {
           const restRes = await publishTextPostViaRest({ text: clean, replyToPk: targetPk });
-          if (restRes?.ok || restRes?.reason === ERR.SESSION_EXPIRED) {
+          if (restRes?.reason === ERR.SESSION_EXPIRED) {
+            return restRes;
+          }
+          if (restRes?.ok) {
+            if (restRes.via === 'rest') {
+              const { replyPost, threadRootId } = buildRestReplyRecord(store, postId, clean, restRes.media);
+              if (threadRootId && replyPost) {
+                store?.insertSubmittedReply?.(threadRootId, replyPost, { incrementCount: true });
+              }
+              return { ...restRes, replyPost, threadRootId };
+            }
             return restRes;
           }
         }
