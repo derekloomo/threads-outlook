@@ -22,7 +22,7 @@
 
 ---
 
-## Key Features (v1.8.3)
+## Key Features (v1.8.5)
 
 - **Dual Themes (Light & Dark)**:
   - **Classic Mail**: Familiar three-pane desktop mail layout supporting **For You**, **Following**, **Liked**, **Saved**, and search tabs.
@@ -30,7 +30,7 @@
 
 - **Full Light / Dark Mode**: Synchronized Light and Dark palettes across the main workspace and toolbar Popup with flicker-free page loading.
 
-- **Native API Sync & Multi-Page Pagination**: `For You`, `Following` (incl. cold-start refresh), `Saved`, and `Liked` all use native GraphQL cursor pagination preserving native order; Like/Unlike, Save/Unsave, Repost/Unrepost, Follow/Unfollow (suggested sidebar cards), and plain-text Post/Reply (REST) connect directly to native endpoints.
+- **Native API Sync & Multi-Page Pagination**: `For You`, `Following` (incl. cold-start refresh), `Saved`, and `Liked` all use native GraphQL cursor pagination preserving native order; Like/Unlike, Save/Unsave, Repost/Unrepost, Follow/Unfollow (suggested sidebar cards), and plain-text Post/Reply (REST) connect directly to native endpoints. REST replies perform an immediate flicker-free server-authoritative re-fetch to preserve server reply order and nested tree depth, paired with canonical `pk` in-place deduplication and a home-feed `*Mutation` tap guard to prevent duplicate posts.
 
 - **Reply Experience, Stickers/GIFs & Scroll Stability**:
   - **Server-Side Sorting & Nested Hierarchy**: Native server-side `Top` / `Recent` reply sorting, indented nested replies with vertical connector lines, subtle **Author** badge, and sub-reply `inline_expansion`.
@@ -41,7 +41,7 @@
   - The reading pane paper-plane share menu combines **Forward via DM** and **Copy link**—sending native post cards with contact search, multi-recipient selection, optional notes, and on-demand DM conversation loading.
 
 - **Beta Features (Off by Default — Opt-In via "Enable Beta Features (DM, Post, Reply, Drafts)" in Settings)**:
-  - **Direct Messages**: Inbox and thread view (native GraphQL cold-start/pagination, tiered background polling, unread tab title prefix, plain-text send/reply, unsend, mark-read sync, and emoji set/remove reactions); bottom-right **mouse-hover floating action pill** on message bubbles (emoji reactions, reply, self-message unsend, hidden at rest with zero extra vertical spacing), double-click `❤️` toggle, and right-click context menu (quick reactions, Reply, Copy, Unsend); unified full display names (keeping `<handle@threads.mail>` subtitle) and smooth centered loading overlay pinned to bottom before reveal.
+  - **Direct Messages**: Inbox and thread view (native GraphQL cold-start/pagination, tiered background polling, unread tab title prefix, plain-text send/reply, unsend, mark-read sync, and emoji set/remove reactions); bottom-right **mouse-hover floating action pill** on message bubbles (emoji reactions, reply, self-message unsend, hidden at rest with zero extra vertical spacing; direction-aware emoji picker expansion with elevated `z-index` to prevent edge clipping), double-click `❤️` toggle, and right-click context menu (quick reactions, Reply, Copy, Unsend); unified full display names (keeping `<handle@threads.mail>` subtitle) and smooth centered loading overlay pinned to bottom before reveal.
   - **Built-in Post & Reply Composer**: Classic Mail reading-pane compose overlay, Modern Inbox floating bottom-right compose dock, and Classic Mail Ribbon **New Items** dropdown menu.
   - **Reply Buttons**: Title-bar QAT quick reply button, Classic Mail Ribbon Reply button, Modern Inbox reading-header Reply button, post thread-bar Reply button, and per-reply card Reply button.
   - **Drafts Folder**: Sidebar `drafts` folder (with `BETA` badge).
@@ -63,7 +63,7 @@
 
 ### Manual / Developer Installation
 
-1. Download the latest `threads-outlook-v1.8.3.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
+1. Download the latest `threads-outlook-v1.8.5.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
 2. Unzip the archive into a **permanent folder that you will not move or delete** (e.g., `C:\Extensions\working-with-threads`).
 3. Open `chrome://extensions/` (Chrome) or `edge://extensions/` (Edge) and enable **Developer mode**.
 4. Click **Load unpacked**, select the unzipped root folder (the folder containing `manifest.json`), and refresh [threads.com](https://www.threads.com/) (`F5`).

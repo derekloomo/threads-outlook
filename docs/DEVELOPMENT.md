@@ -68,7 +68,7 @@ threads-outlook/
 ├── popup/
 │   ├── popup.html / popup.css / popup.js  # Compact Light/Dark popup (44 STRINGS keys incl. update prompt)
 ├── tools/
-│   ├── verify.mjs                  # Static + 22-script vm smoke + i18n parity (349 keys) + 68 offline sync/async fixtures
+│   ├── verify.mjs                  # Static + 22-script vm smoke + i18n parity (349 keys) + 69 offline sync/async fixtures
 │   ├── pack.mjs                    # Pure-JS CRC32 + node:zlib ZIP packager
 │   └── sync-version.mjs            # Syncs package.json version into manifest.json & app/config.js (--dev supported)
 └── dist/                           # Generated release ZIPs (git-ignored)
@@ -113,7 +113,7 @@ npm run check
 4. Byte-for-byte parity of `DEFAULT_CONFIG` (12 keys) and `THREADS_PATTERNS` across `app/worker.js`, `app/config.js`, `popup/popup.js`, and `manifest.json`.
 5. `node:vm` sandbox execution of the full 22-script `ISOLATED` DAG and the `MAIN`-world `app/net-tap.js` tap.
 6. 100% key and type parity between `TCO.I18N.en` and `TCO.I18N['zh-Hant']` (349 keys).
-7. Offline Relay/permalink/Slide DM/share/REST JSON fixture & async integration tests (68 cases).
+7. Offline Relay/permalink/Slide DM/share/REST JSON fixture & async integration tests (69 cases).
 
 ---
 
