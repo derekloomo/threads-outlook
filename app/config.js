@@ -5,8 +5,8 @@
 
   TCO.CACHE_KEY = 'tco-preload-cache';
   TCO.UPDATE_PENDING_KEY = 'tco_pending_update_version';
-  TCO.VERSION = '1.8.3.1';
-  TCO.VERSION_DISPLAY = '1.8.3-dev.1 (1228-0921)';
+  TCO.VERSION = '1.8.4';
+  TCO.VERSION_DISPLAY = '1.8.4';
 
   TCO.compareVersions = (a, b) => {
     const parse = (raw) => {

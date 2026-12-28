@@ -6,6 +6,18 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.8.4] - 2026-12-28
+
+- **原生 REST 回覆改採伺服器權威靜默重拉**：移除易出錯的手寫本地 optimistic reply 插入，改於 REST 回覆成功後立即靜默重新拉取同一貼文詳情與回覆串（拉取期間不清空畫面、遇索引延遲最多重試 1 次），確保回覆順序與樹狀縮排完全對齊伺服器，並修復 `hasPostChanged()` 數值指標比較以即時更新 `replyCount`。
+- **Feed Canonical `pk` 去重與 Mutation 隔離**：在 `Store` 全面統一以純數字 `pk` 原地合併更新貼文與回覆（消除回覆或 re-fetch 帶回複合 ID／時間差造成的雙胞胎貼文），並於首頁攔截補上 `!isMutation` 防護防止 GraphQL mutation 回應誤寫入動態牆列表。
+- **DM Emoji 選單防裁切與文件同步**：依對方／本人訊息方向修正 DM Emoji 選單展開方向與 `z-index` 層級，避免貼近左邊界時遭截斷或與操作列重疊，同步更新 `README`、`DEVELOPMENT.md` 與 `AGENTS.md` 文件。
+
+---
+
+- **Server-Authoritative Silent Re-fetch After REST Replies**: Replaces manual local optimistic reply insertion with an immediate flicker-free thread re-fetch (`fetchPostDetailReplies`, with at most one short retry on index lag), keeping reply order and nested tree hierarchy aligned with the server and fixing numeric metric diffing in `hasPostChanged()` so `replyCount` updates reliably.
+- **Canonical `pk` Feed Deduplication & Mutation Guard**: Unifies in-place post and reply merging by canonical numeric `pk` in `Store` (preventing duplicate feed rows when replies or re-fetches return compound IDs or updated timestamps) and adds a `!isMutation` guard on home-feed Relay tap commits.
+- **DM Emoji Picker Alignment & Docs Sync**: Aligns DM emoji picker expansion direction by message side (`.other` expands right, `.self` expands left) with elevated `z-index` to prevent edge clipping and overlap, and updates `README`, `DEVELOPMENT.md`, and `AGENTS.md`.
+
 ## [1.8.3] - 2026-12-24
 
 - **全面對齊原生 GraphQL／REST 契約與共用架構**：新增共用 `TCO.RelayClient` 與統一 `TCO.ERR` 錯誤碼，將動態牆翻頁（`For You`、`Following`、`Saved`、`Liked`）、`Following` 冷啟動、熱門留言翻頁、子回覆展開（`inline_expansion`）、轉發／取消轉發、追蹤／取消追蹤（接通側欄推薦帳號）、純文字發文與回覆（`POST /api/v1/media/configure_text_only_post/`）全面升級為原生 API，並修復 `page_info` 接力、`isDetailPayload` 誤判與子回覆游標覆蓋等分頁問題。
