@@ -26,7 +26,7 @@
 
 - **Dual Themes (Light & Dark)**:
   - **Classic Mail**: Familiar three-pane desktop mail layout supporting **For You**, **Following**, **Liked**, **Saved**, and search tabs.
-  - **Modern Inbox**: Single-line inbox list (`Primary / Other`) ↔ full-page reading view, floating bottom-right compose/reply dock, and quick previous/next post navigation while keeping DM split-pane.
+  - **Modern Inbox**: Single-line inbox list (`Primary / Other`) ↔ full-page reading view, floating bottom-right compose/reply dock (Beta), and quick previous/next post navigation while keeping DM split-pane.
 
 - **Full Light / Dark Mode**: Synchronized Light and Dark palettes across the main workspace and toolbar Popup with flicker-free page loading.
 
@@ -40,10 +40,12 @@
   - Click the `↻` toolbar button, re-click the active sidebar folder, or press `Shift + R` to fetch fresh posts directly from the server (`For You`, `Following`, `Saved`, `Liked`, and `DM`) with spinning progress and toast feedback.
   - The reading pane paper-plane share menu combines **Forward via DM** and **Copy link**—sending native post cards with contact search, multi-recipient selection, optional notes, and on-demand DM conversation loading.
 
-- **Native Direct Messages (Beta) & Rich Interactions**:
-  - Off by default and opt-in from Settings—native GraphQL powers inbox cold-start/pagination, thread container/older-message pagination, plain-text send/reply, unsend, mark-read sync, and emoji set/remove reactions.
-  - Floating hover action pill at the bottom-right of bubbles (zero extra vertical spacing), quick emoji picker, double-click `❤️` toggle, and right-click context menu (quick reactions, Reply, Copy, Unsend).
-  - Unified full display names across inbox, header, and bubbles (keeping `<handle@threads.mail>` subtitle); smooth centered loading overlay pins sparse threads to the bottom before fading in, loading older messages only on user scroll-up.
+- **Beta Features (Off by Default — Opt-In via "Enable Beta Features (DM, Post, Reply, Drafts)" in Settings)**:
+  - **Direct Messages**: Inbox and thread view (native GraphQL cold-start/pagination, tiered background polling, unread tab title prefix, plain-text send/reply, unsend, mark-read sync, and emoji set/remove reactions); bottom-right **mouse-hover floating action pill** on message bubbles (emoji reactions, reply, self-message unsend, hidden at rest with zero extra vertical spacing), double-click `❤️` toggle, and right-click context menu (quick reactions, Reply, Copy, Unsend); unified full display names (keeping `<handle@threads.mail>` subtitle) and smooth centered loading overlay pinned to bottom before reveal.
+  - **Built-in Post & Reply Composer**: Classic Mail reading-pane compose overlay, Modern Inbox floating bottom-right compose dock, and Classic Mail Ribbon **New Items** dropdown menu.
+  - **Reply Buttons**: Title-bar QAT quick reply button, Classic Mail Ribbon Reply button, Modern Inbox reading-header Reply button, post thread-bar Reply button, and per-reply card Reply button.
+  - **Drafts Folder**: Sidebar `drafts` folder (with `BETA` badge).
+  - **Keyboard Shortcuts**: `R` (reply to selected post) and `N` (open built-in composer; falls back to native Threads composer when Beta is off).
 
 - **Search, Privacy Controls & Runtime Update Prompt**:
   - Press `/` to focus search with keyword highlighting, filter unread items in one click, keep per-folder scroll positions, inspect reposted sources and parent thread chains in place, and jump back with **Back to previous post**.
@@ -77,7 +79,8 @@
 | `/` | Focus search box |
 | `Shift + R` | Refresh current feed |
 | `Space` | Reveal or hide blurred media in the current item |
-| `N` | Switch to native Threads composer (or open compose dock) |
+| `R` | Reply to selected item (requires Beta) |
+| `N` | Open built-in composer (Beta), or switch to native Threads composer when Beta is off |
 | `Esc` | Clear search / close share menu, modal, compose, or return to list |
 
 ---
