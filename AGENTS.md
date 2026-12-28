@@ -204,7 +204,7 @@ Do **not** break any of the following invariants when modifying `app/schema.js`,
 ```bash
 # Validate manifest.json, version match with package.json,
 # referenced files, syntax-check app/**/*.js & popup/**/*.js,
-# run 22-script + MAIN-world node:vm smoke tests, 349 i18n keys parity, and 68 offline fixtures
+# run 22-script + MAIN-world node:vm smoke tests, 349 i18n keys parity, and 69 offline fixtures
 npm run check
 
 # Run verify() and package root runtime files into:
@@ -214,7 +214,7 @@ npm run build
 
 # Sync package.json version into manifest.json & app/config.js (or bump semver + sync)
 npm run sync-version
-npm run bump:dev     # 1.8.3.N + version_name: "1.8.3-dev.N (MMDD-HHMM)"
+npm run bump:dev     # 1.8.5.N + version_name: "1.8.5-dev.N (MMDD-HHMM)"
 npm run bump:patch   # also: bump:minor, bump:major
 ```
 

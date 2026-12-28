@@ -5,8 +5,8 @@
 
   TCO.CACHE_KEY = 'tco-preload-cache';
   TCO.UPDATE_PENDING_KEY = 'tco_pending_update_version';
-  TCO.VERSION = '1.8.4';
-  TCO.VERSION_DISPLAY = '1.8.4';
+  TCO.VERSION = '1.8.4.1';
+  TCO.VERSION_DISPLAY = '1.8.4-dev.1 (1228-1214)';
 
   TCO.compareVersions = (a, b) => {
     const parse = (raw) => {
@@ -314,9 +314,9 @@
 
   TCO.I18N = {
     en: {
-      enableBetaFeatures: 'Enable Direct Messages (Beta)',
+      enableBetaFeatures: 'Enable Beta Features (DM, Post, Reply, Drafts)',
       betaBadge: 'BETA',
-      betaDisabledNotice: 'Direct Messages are currently in Beta. Enable Direct Messages (Beta) in Settings to use them.',
+      betaDisabledNotice: 'Beta features are off. Enable Beta Features in Settings to use Direct Messages, built-in post/reply composer, drafts folder, and R/N shortcuts.',
       betaEnableBtn: 'Enable Beta Features',
       searchPlaceholder: 'Search',
       modernBrand: 'Mail',
@@ -564,7 +564,7 @@
         optBlur: 'Blur Images & Videos by Default',
         optPeek: 'Hover to Peek Blurred Media',
         optBlankStart: 'Start with Blank Reading Pane',
-        optBeta: 'Enable Direct Messages (Beta)',
+        optBeta: 'Enable Beta Features (DM, Post, Reply, Drafts)',
         optFolders: 'Show Folder Pane',
         schemeLight: 'Appearance: Light',
         schemeDark: 'Appearance: Dark',
@@ -685,9 +685,9 @@
       }
     },
     'zh-Hant': {
-      enableBetaFeatures: '啟用私訊 DM（Beta 實驗功能）',
+      enableBetaFeatures: '啟用 Beta 功能（私訊、發文、回覆、草稿）',
       betaBadge: 'BETA',
-      betaDisabledNotice: '私訊（DM）目前為 Beta 實驗功能，請先於「設定」開啟後使用。',
+      betaDisabledNotice: 'Beta 功能尚未開啟。請先於「設定」啟用，以使用私訊、內建發文與回覆編輯器、草稿資料夾及 R / N 快捷鍵。',
       betaEnableBtn: '啟用 Beta 功能',
       searchPlaceholder: '搜尋',
       modernBrand: '郵件',
@@ -935,7 +935,7 @@
         optBlur: '預設模糊圖片與影片',
         optPeek: '滑鼠懸停微預覽圖片',
         optBlankStart: '啟動時保持閱讀窗空白',
-        optBeta: '啟用私訊 DM（Beta）',
+        optBeta: '啟用 Beta 功能（私訊、發文、回覆、草稿）',
         optFolders: '顯示左側資料夾窗格',
         schemeLight: '外觀：淺色',
         schemeDark: '外觀：深色',
