@@ -382,6 +382,9 @@
       prev.metrics.likesLabel !== next.metrics.likesLabel ||
       prev.metrics.repliesLabel !== next.metrics.repliesLabel ||
       prev.metrics.repostsLabel !== next.metrics.repostsLabel ||
+      prev.metrics.likes !== next.metrics.likes ||
+      prev.metrics.replies !== next.metrics.replies ||
+      prev.metrics.reposts !== next.metrics.reposts ||
       prev.viewerState.isLiked !== next.viewerState.isLiked ||
       Boolean(prev.viewerState?.isSaved) !== Boolean(next.viewerState?.isSaved) ||
       prev.thread.depth !== next.thread.depth ||

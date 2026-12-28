@@ -1011,6 +1011,60 @@
     syncComposeAttachments(ctx.root, ctx.store);
   }
 
+  function refreshThreadAfterRestReply(ctx, threadId, { submittedReplyPk = '', submittedReplyCode = '', attempt = 0 } = {}) {
+    const store = ctx?.store;
+    const pid = store?.resolveCanonicalPostId?.(threadId) || String(threadId || '').trim();
+    if (!store || !pid || typeof TCO.Extractor?.fetchPostDetailReplies !== 'function') {
+      return Promise.resolve({ ok: false });
+    }
+    store.repliesOpenIds.add(pid);
+    const syncPost = store.findPostById?.(pid) || store.getPost?.(pid) || { id: pid };
+    const sortOrder = store.getReplySort?.(pid) || 'TOP';
+    const hasSubmittedReply = (replies) => {
+      if (!submittedReplyPk && !submittedReplyCode) return true;
+      return (replies || []).some((r) => {
+        if (!r) return false;
+        if (submittedReplyCode && String(r.id || '') === submittedReplyCode) return true;
+        if (submittedReplyPk) {
+          const rPk = String(r.pk || r.id || '').split('_')[0].trim();
+          if (rPk && rPk === submittedReplyPk) return true;
+        }
+        return false;
+      });
+    };
+    const scheduleRetry = () => {
+      if (attempt < 1) {
+        setTimeout(() => {
+          refreshThreadAfterRestReply(ctx, pid, { submittedReplyPk, submittedReplyCode, attempt: attempt + 1 });
+        }, 700);
+      }
+    };
+
+    return Promise.resolve(TCO.Extractor.fetchPostDetailReplies(syncPost, { refresh: true, sortOrder }))
+      .then((syncRes) => {
+        if (!syncRes?.ok) {
+          scheduleRetry();
+          return { ok: false };
+        }
+        if (syncRes.mainPost && syncRes.mainPost.id) {
+          store.upsertEntities?.({ posts: [syncRes.mainPost] }, { silent: true });
+        }
+        if (Array.isArray(syncRes.replies)) {
+          store.replaceDetailReplies?.(pid, syncRes.replies, syncRes.pageInfo || null, sortOrder);
+        }
+        clearDetailCache(true);
+        renderParts(ctx, ['reading', 'list', 'status']);
+        if (!hasSubmittedReply(syncRes.replies || [])) {
+          scheduleRetry();
+        }
+        return { ok: true, replies: syncRes.replies || [] };
+      })
+      .catch(() => {
+        scheduleRetry();
+        return { ok: false };
+      });
+  }
+
   function submitCompose(ctx) {
     const store = ctx.store;
     if (!store || store.composeSending) return;
@@ -1063,6 +1117,10 @@
         : TCO.Extractor?.createNewPost?.(clean, files)))
       .then((res) => {
         if (res && res.ok) {
+          const isRestReply = Boolean(isReply && res.via === 'rest');
+          const restThreadId = isRestReply
+            ? String(res.threadRootId || targetId || store.selectedId || '').trim()
+            : '';
           clearComposeFiles();
           store.composeDraftByKey?.delete(draftKey);
           TCO.Dom?.flashButtonState?.(sendBtn, tr.feedback.sent, {
@@ -1071,20 +1129,29 @@
             disabled: true
           });
           ctx.toast?.(isReply ? tr.toasts.replySent : tr.toasts.postSent);
-          TCO.Runtime?.resync?.();
+          if (isRestReply && restThreadId) {
+            refreshThreadAfterRestReply(ctx, restThreadId, {
+              submittedReplyPk: res.submittedReplyPk || '',
+              submittedReplyCode: res.submittedReplyCode || ''
+            });
+          } else {
+            TCO.Runtime?.resync?.();
+          }
           setTimeout(() => {
             store.composeSending = false;
             store.composeMode = 'new';
             store.composeTargetId = null;
             store.readingOverlay = null;
             composeDockMinimized = false;
-            if (store.config?.theme !== 'modern-inbox') {
+            if (!isRestReply && store.config?.theme !== 'modern-inbox') {
               clearDetailCache(true);
             }
-            renderParts(ctx, ['folders', 'reading', 'compose', 'status']);
+            renderParts(ctx, ['folders', 'list', 'reading', 'compose', 'status']);
           }, 420);
-          setTimeout(() => TCO.Runtime?.resync?.(), 800);
-          setTimeout(() => TCO.Runtime?.resync?.(), 2000);
+          if (!isRestReply) {
+            setTimeout(() => TCO.Runtime?.resync?.(), 800);
+            setTimeout(() => TCO.Runtime?.resync?.(), 2000);
+          }
         } else {
           store.composeSending = false;
           syncSendBtn(false);
@@ -3812,6 +3879,7 @@
     getFolderScrollTop,
     highlightSearchText,
     computeModernListPreview,
+    refreshThreadAfterRestReply,
     submitCompose,
     clearComposeFiles,
     removeComposeFile,
