@@ -1497,13 +1497,17 @@
 
     commitReplies(parentId, orderedReplyIds, { merge = true, pageInfo = null, silent = false } = {}) {
       if (!parentId) return { changed: false, replies: [] };
-      const pid = String(parentId);
+      const pid = this.resolveCanonicalPostId(parentId) || String(parentId);
       const seen = new Set();
+      const seenKeys = new Set();
       const incomingIds = [];
       for (const rawId of orderedReplyIds || []) {
-        const id = rawId ? String(rawId) : '';
+        const id = this.resolveCanonicalPostId(rawId);
         if (!id || id === pid || seen.has(id)) continue;
+        const dk = this.getCanonicalDedupeKey(id);
+        if (dk && seenKeys.has(dk)) continue;
         seen.add(id);
+        if (dk) seenKeys.add(dk);
         incomingIds.push(id);
       }
 
@@ -1512,11 +1516,23 @@
       const prevIds = Array.isArray(this.collections.repliesByPostId[pid]) ? this.collections.repliesByPostId[pid] : [];
       let nextIds;
       if (merge && prevIds.length) {
-        const existingSet = new Set(prevIds);
-        nextIds = prevIds.slice();
+        const existingSet = new Set();
+        const existingKeys = new Set();
+        nextIds = [];
+        for (const rawPrev of prevIds) {
+          const prevId = this.resolveCanonicalPostId(rawPrev);
+          if (!prevId || prevId === pid || existingSet.has(prevId)) continue;
+          const pkKey = this.getCanonicalDedupeKey(prevId);
+          if (pkKey && existingKeys.has(pkKey)) continue;
+          existingSet.add(prevId);
+          if (pkKey) existingKeys.add(pkKey);
+          nextIds.push(prevId);
+        }
         for (const id of incomingIds) {
-          if (!existingSet.has(id)) {
+          const dk = this.getCanonicalDedupeKey(id);
+          if (!existingSet.has(id) && (!dk || !existingKeys.has(dk))) {
             existingSet.add(id);
+            if (dk) existingKeys.add(dk);
             nextIds.push(id);
           }
         }
@@ -2085,75 +2101,6 @@
         this.notifySlices(['reading']);
       }
       return { rolledBack: false };
-    }
-
-    insertSubmittedReply(parentId, replyPost, { incrementCount = true } = {}) {
-      if (!parentId || !replyPost || !replyPost.id) {
-        return { ok: false, added: false, replies: [] };
-      }
-      const pid = this.resolveCanonicalPostId(parentId) || String(parentId);
-      const normPost = TCO.Schema?.createPostRecord ? TCO.Schema.createPostRecord(replyPost) : { ...replyPost };
-      const rid = String(normPost.id);
-      const incomingPk = extractCanonicalPk(normPost);
-
-      const curIds = Array.isArray(this.collections.repliesByPostId[pid])
-        ? this.collections.repliesByPostId[pid].slice()
-        : [];
-      let dupIdx = curIds.indexOf(rid);
-      if (dupIdx === -1 && incomingPk) {
-        dupIdx = curIds.findIndex((existingId) => {
-          const ex = this.resolvePost(existingId);
-          const exPk = extractCanonicalPk(ex);
-          return Boolean(exPk && exPk === incomingPk);
-        });
-      }
-
-      if (incomingPk) {
-        if (this.knownReplyPks.has(incomingPk)) this.knownReplyPks.delete(incomingPk);
-        this.knownReplyPks.add(incomingPk);
-      }
-      this.registerReplyIds([rid]);
-      this.upsertEntities({ posts: [normPost] }, { silent: true });
-
-      const added = dupIdx === -1;
-      if (!added) {
-        if (curIds[dupIdx] !== rid) {
-          curIds[dupIdx] = rid;
-        }
-      } else {
-        const parentReplyId = normPost.thread?.parentReplyId ? String(normPost.thread.parentReplyId) : '';
-        const parentIdx = parentReplyId ? curIds.indexOf(parentReplyId) : -1;
-        if (parentIdx !== -1) {
-          const parentRec = this.resolvePost(parentReplyId);
-          const parentDepth = Number(parentRec?.thread?.depth || 0);
-          let insertAt = parentIdx + 1;
-          while (insertAt < curIds.length) {
-            const sibRec = this.resolvePost(curIds[insertAt]);
-            if (Number(sibRec?.thread?.depth || 0) <= parentDepth) break;
-            insertAt += 1;
-          }
-          curIds.splice(insertAt, 0, rid);
-        } else {
-          curIds.unshift(rid);
-        }
-        if (incrementCount) {
-          this._patchPostEverywhere(pid, (p) => {
-            const nextCount = Math.max(0, Number(p.metrics?.replies || 0)) + 1;
-            const rawLbl = String(p.metrics?.repliesLabel || '').trim();
-            const nextLbl = !rawLbl || /^\d+$/.test(rawLbl) ? String(nextCount) : rawLbl;
-            return { ...p, metrics: { ...p.metrics, replies: nextCount, repliesLabel: nextLbl } };
-          });
-        }
-        this.sentIds.add(rid);
-      }
-
-      this.collections.repliesByPostId[pid] = curIds;
-      const resolved = curIds.map((id) => this.resolvePost(id)).filter(Boolean);
-      this.repliesById.set(pid, resolved);
-      if (this.ui.selectedId === pid) this.detailReplies = resolved;
-      this.saveReplySortCache(pid, this.getReplySort(pid));
-      this.notifySlices(['reading', 'feed']);
-      return { ok: true, added, reply: this.resolvePost(rid), replies: resolved };
     }
 
     markRead(id) {
@@ -2755,18 +2702,26 @@
 
     replaceDetailReplies(postId, replies, pageInfo = null, sortOrder = null) {
       if (!postId) return { replies: [], changed: false, pageInfo: null, sortOrder: 'TOP' };
-      const pid = String(postId);
+      const pid = this.resolveCanonicalPostId(postId) || String(postId);
       const normSort = sortOrder ? this.setReplySort(pid, sortOrder) : this.getReplySort(pid);
       const list = (replies || []).filter((r) => r && r.id);
       if (list.length) {
-        this.upsertEntities({ posts: list });
+        for (const r of list) {
+          const rPk = extractCanonicalPk(r);
+          if (rPk) {
+            if (this.knownReplyPks.has(rPk)) this.knownReplyPks.delete(rPk);
+            this.knownReplyPks.add(rPk);
+          }
+        }
+        this.registerReplyIds(list.map((r) => r.id));
+        this.upsertEntities({ posts: list }, { silent: true });
       }
       const nextPage = {
         endCursor: pageInfo?.endCursor ? String(pageInfo.endCursor) : '',
         hasNextPage: Boolean(pageInfo?.hasNextPage && pageInfo?.endCursor),
         loadingMore: false
       };
-      const res = this.commitReplies(pid, list.map((r) => r.id), { merge: false, pageInfo: nextPage });
+      const res = this.commitReplies(pid, list.map((r) => this.resolveCanonicalPostId(r.id)), { merge: false, pageInfo: nextPage });
       this.saveReplySortCache(pid, normSort, this.collections.repliesByPostId[pid] || [], nextPage);
       return { replies: res.replies, changed: res.changed, pageInfo: nextPage, sortOrder: normSort };
     }
@@ -2847,6 +2802,7 @@
   Store.getActive = () => activeStore;
   Store.getActiveFeedKey = () => (activeStore ? activeStore.getActiveFeedKey() : 'for_you');
   Store.setActiveFeedKey = (feedKey, opts) => (activeStore ? activeStore.setActiveFeedKey(feedKey, opts) : 'for_you');
+  Store.resolveCanonicalPostId = (id) => (activeStore ? activeStore.resolveCanonicalPostId(id) : (id ? String(id) : ''));
   Store.getPost = (id) => (activeStore ? activeStore.getPost(id) : null);
   Store.getFeedIds = (feedKey) => (activeStore ? activeStore.getFeedIds(feedKey) : []);
   Store.getFeedPosts = (feedKey) => (activeStore ? activeStore.getFeedPosts(feedKey) : []);
@@ -2872,9 +2828,6 @@
   );
   Store.commitReplies = (parentId, orderedReplyIds, opts) => (
     activeStore ? activeStore.commitReplies(parentId, orderedReplyIds, opts) : queueEarlyOp('commitReplies', [parentId, orderedReplyIds, opts])
-  );
-  Store.insertSubmittedReply = (parentId, replyPost, opts) => (
-    activeStore ? activeStore.insertSubmittedReply(parentId, replyPost, opts) : { ok: false, added: false, replies: [] }
   );
   Store.applyOptimisticLike = (postId, liked, likes, ttlMs, likesLabel) => (
     activeStore ? activeStore.applyOptimisticLike(postId, liked, likes, ttlMs, likesLabel) : null

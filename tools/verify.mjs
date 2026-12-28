@@ -10297,7 +10297,7 @@ async function runAsyncFixtureTests() {
       `66b createNewPost 401 guard mismatch: res=${JSON.stringify(npAuth)} calls=${fd66.calls.length} dom=${fd66.getDomQueries()}`
     );
 
-    // 66c: replyToPost pure text -> REST with reply_id, zero DOM queries + immediate Store insert & dedupe
+    // 66c: replyToPost pure text -> REST with reply_id, zero DOM queries, NO optimistic insert into Store
     fd66.resetCounts();
     fd66.setHandler(async () => ({
       ok: true,
@@ -10327,25 +10327,16 @@ async function runAsyncFixtureTests() {
       rpInfo66.reply_id === '9900006601' &&
       rpInfo66.entry_point === 'create_reply' &&
       rpOk?.threadRootId === 'SYN_CODE_66' &&
-      rpList66.length === 1 &&
-      rpList66[0].id === 'SYN_REP_CODE_66' &&
-      rpList66[0].content.text === 'hello syn reply' &&
-      rpList66[0].author.username === 'syn_viewer' &&
-      rpParent66?.metrics?.replies === 1 &&
-      rpParent66?.metrics?.repliesLabel === '1',
-      `66c replyToPost REST-first mismatch: res=${JSON.stringify(rpOk)} info=${JSON.stringify(rpInfo66)} replies=${JSON.stringify(rpList66.map((r) => r.id))} count=${rpParent66?.metrics?.replies} dom=${fd66.getDomQueries()}`
+      rpOk?.submittedReplyPk === '9900006699' &&
+      rpOk?.submittedReplyCode === 'SYN_REP_CODE_66' &&
+      !('replyPost' in rpOk) &&
+      rpList66.length === 0 &&
+      fd66.vmStore.getFeedIds('for_you').length === 1 &&
+      rpParent66?.metrics?.replies === 0,
+      `66c replyToPost REST-first mismatch: res=${JSON.stringify(rpOk)} info=${JSON.stringify(rpInfo66)} replies=${JSON.stringify(rpList66.map((r) => r.id))} feed=${JSON.stringify(fd66.vmStore.getFeedIds('for_you'))} count=${rpParent66?.metrics?.replies} dom=${fd66.getDomQueries()}`
     );
 
-    // Dedupe on repeated insertSubmittedReply / mergeDetailReplies with same code/pk
-    fd66.vmStore.insertSubmittedReply('SYN_CODE_66', rpOk.replyPost, { incrementCount: true });
-    fd66.vmStore.mergeDetailReplies('SYN_CODE_66', [rpOk.replyPost]);
-    assert(
-      fd66.vmStore.getReplies('SYN_CODE_66').length === 1 &&
-      fd66.vmStore.getPost('SYN_CODE_66')?.metrics?.replies === 1,
-      `66c reply dedupe mismatch: len=${fd66.vmStore.getReplies('SYN_CODE_66').length} count=${fd66.vmStore.getPost('SYN_CODE_66')?.metrics?.replies}`
-    );
-
-    // Fallback record fields when res.media is minimal
+    // Minimal media response still returns threadRootId and empty submittedReplyPk without local insert
     fd66.resetCounts();
     fd66.setHandler(async () => ({
       ok: true,
@@ -10354,13 +10345,15 @@ async function runAsyncFixtureTests() {
       text: async () => JSON.stringify({ status: 'ok', media: { id: 'syn_min_1' } })
     }));
     const rpMin = await fd66.vmTco.FeedAdapter.replyToPost('SYN_CODE_66', 'minimal syn reply');
-    const rpListMin66 = fd66.vmStore.getReplies('SYN_CODE_66');
     assert(
       rpMin?.ok === true &&
-      rpListMin66.length === 2 &&
-      rpListMin66.some((r) => r.id === 'syn_min_1' && r.content.text === 'minimal syn reply') &&
-      fd66.vmStore.getPost('SYN_CODE_66')?.metrics?.replies === 2,
-      `66c minimal media fallback mismatch: len=${rpListMin66.length} count=${fd66.vmStore.getPost('SYN_CODE_66')?.metrics?.replies}`
+      rpMin?.via === 'rest' &&
+      rpMin?.threadRootId === 'SYN_CODE_66' &&
+      rpMin?.submittedReplyPk === '' &&
+      rpMin?.submittedReplyCode === '' &&
+      fd66.vmStore.getReplies('SYN_CODE_66').length === 0 &&
+      fd66.vmStore.getFeedIds('for_you').length === 1,
+      `66c minimal media mismatch: res=${JSON.stringify(rpMin)} replies=${fd66.vmStore.getReplies('SYN_CODE_66').length}`
     );
 
     // replyToPost with local image -> skip REST, enter DOM flow
@@ -10486,36 +10479,117 @@ async function runAsyncFixtureTests() {
     );
   }
 
-  // 67. Canonical pk deduplication after reply + compound/numeric re-fetch & *Mutation tap guard on '/'
+  // 67. Server-authoritative re-fetch after REST reply (zero optimistic insert, 1x 700ms retry, tree parity) & canonical pk dedupe / *Mutation guard
   asyncCases++;
   {
-    const fd67 = mkAsyncVm66('/', [
-      'app/config.js', 'app/core/relay-client.js', 'app/schema.js',
+    const timers67 = [];
+    let timerId67 = 1;
+    let restHandler67 = async () => ({ ok: false, status: 500, url: '', text: async () => '' });
+    const sb67 = {
+      console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+      URL,
+      URLSearchParams,
+      RegExp,
+      JSON,
+      Map,
+      Set,
+      WeakMap,
+      WeakSet,
+      Date,
+      Math,
+      Object,
+      Array,
+      Number,
+      String,
+      Boolean,
+      Error,
+      TypeError,
+      BigInt,
+      Promise,
+      setTimeout: (fn, ms) => {
+        const id = timerId67++;
+        timers67.push({ id, fn, ms: Number(ms) || 0, cleared: false });
+        return id;
+      },
+      clearTimeout: (id) => {
+        const t = timers67.find((x) => x.id === id);
+        if (t) t.cleared = true;
+      },
+      requestAnimationFrame: (fn) => fn(),
+      location: { href: 'https://www.threads.com/', origin: 'https://www.threads.com', protocol: 'https:', pathname: '/' },
+      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      navigator: { userAgent: 'node-verify' },
+      window: null,
+      self: null,
+      globalThis: null,
+      fetch: (url, init) => restHandler67(url, init),
+      document: {
+        body: { contains: () => true },
+        cookie: 'csrftoken=syn_csrf_67',
+        visibilityState: 'visible',
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+        removeEventListener() {}
+      }
+    };
+    sb67.window = sb67;
+    sb67.self = sb67;
+    sb67.globalThis = sb67;
+    const vmCtx67 = vm.createContext(sb67);
+    const scripts67 = [
+      'app/config.js', 'app/core/icons.js', 'app/core/dom.js',
+      'app/core/relay-client.js', 'app/schema.js',
       'app/extractors/relay-parser.js', 'app/core/store.js',
-      'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js'
-    ]);
-    const topic67 = fd67.vmTco.Schema.createPostRecord({
+      'app/core/view-registry.js', 'app/nav/registry.js',
+      'app/extractors/dom-utils.js', 'app/extractors/feed-adapter.js',
+      'app/views/feed-view.js'
+    ];
+    for (const rel of scripts67) {
+      new vm.Script(fs.readFileSync(path.join(EXTENSION_DIR, rel), 'utf8'), { filename: rel }).runInContext(vmCtx67);
+    }
+    const tco67 = sb67.window.TCO;
+    tco67.RelayClient?.setTokens?.({ lsd: 'SYN_LSD_67', fbDtsg: 'SYN_DTSG_67' });
+    const store67 = new tco67.Store({ ...tco67.DEFAULT_CONFIG, enableBetaFeatures: true });
+    tco67.Store.setActive?.(store67);
+
+    const topic67 = tco67.Schema.createPostRecord({
       id: 'SYN_DUP_TOPIC',
       pk: '9912345678',
       timestamp: 1735000020000,
       author: { username: 'syn_topic_author' },
       content: { text: 'Synthetic topic body' },
-      metrics: { likes: 3, replies: 0, reposts: 0 }
+      metrics: { likes: 3, replies: 1, reposts: 0 }
     });
-    fd67.vmStore.ingestBatch({
-      schemaVersion: fd67.vmTco.Schema.SCHEMA_VERSION,
+    const oldRep67 = tco67.Schema.createPostRecord({
+      id: 'SYN_OLD_REP',
+      pk: '9911111111',
+      timestamp: 1735000040000,
+      author: { username: 'syn_other' },
+      content: { text: 'Old top-level reply' },
+      thread: { depth: 0, parentReplyId: null }
+    });
+    store67.ingestBatch({
+      schemaVersion: tco67.Schema.SCHEMA_VERSION,
       entities: {
-        posts: { SYN_DUP_TOPIC: topic67 },
+        posts: { SYN_DUP_TOPIC: topic67, SYN_OLD_REP: oldRep67 },
         users: {},
         dmThreads: {},
         dmMessages: {}
       },
-      collections: { feedIds: ['SYN_DUP_TOPIC'], feedsByKey: { for_you: ['SYN_DUP_TOPIC'] } }
+      collections: {
+        feedIds: ['SYN_DUP_TOPIC'],
+        feedsByKey: { for_you: ['SYN_DUP_TOPIC'] },
+        repliesByPostId: { SYN_DUP_TOPIC: ['SYN_OLD_REP'] }
+      }
     }, { commitFeed: true });
+    store67.selectedId = 'SYN_DUP_TOPIC';
+    store67.hasUserSelectedPost = true;
+    store67.composeMode = 'reply';
+    store67.composeTargetId = 'SYN_DUP_TOPIC';
+    store67.composeDraftByKey.set('reply:SYN_DUP_TOPIC', 'syn reply body');
 
-    // 67a: Submit REST reply -> reply stays only in repliesByPostId, never in for_you feed
-    fd67.resetCounts();
-    fd67.setHandler(async () => ({
+    restHandler67 = async () => ({
       ok: true,
       status: 200,
       url: 'https://www.threads.com/api/v1/media/configure_text_only_post/',
@@ -10524,58 +10598,161 @@ async function runAsyncFixtureTests() {
         media: {
           pk: '9987654321',
           id: '9987654321_44444',
-          code: 'SYN_DUP_REPLY',
+          code: 'SYN_NEW_REP',
           taken_at: 1735000080,
           caption: { text: 'syn reply body' },
           user: { username: 'syn_viewer' }
         }
       })
-    }));
-    const repRes67 = await fd67.vmTco.FeedAdapter.replyToPost('SYN_DUP_TOPIC', 'syn reply body');
+    });
+
+    const refetchCalls67 = [];
+    let resolveCall1 = null;
+    tco67.Extractor = {
+      replyToPost: tco67.FeedAdapter.replyToPost,
+      fetchPostDetailReplies: (post, opts) => {
+        refetchCalls67.push({ id: post?.id, opts });
+        if (refetchCalls67.length === 1) {
+          return new Promise((resolve) => { resolveCall1 = resolve; });
+        }
+        return Promise.resolve({
+          ok: true,
+          mainPost: tco67.Schema.createPostRecord({
+            id: '9912345678_55555',
+            pk: '9912345678',
+            timestamp: 1735000080000,
+            author: { username: 'syn_topic_author' },
+            content: { text: 'Synthetic topic body' },
+            metrics: { likes: 4, replies: 2, reposts: 0 }
+          }),
+          replies: [
+            tco67.Schema.createPostRecord({
+              id: 'SYN_OLD_REP',
+              pk: '9911111111',
+              timestamp: 1735000040000,
+              author: { username: 'syn_other' },
+              content: { text: 'Old top-level reply' },
+              thread: { depth: 0, parentReplyId: null }
+            }),
+            tco67.Schema.createPostRecord({
+              id: 'SYN_CHILD_REP',
+              pk: '9922222222',
+              timestamp: 1735000060000,
+              author: { username: 'syn_child' },
+              content: { text: 'Nested child reply' },
+              thread: { depth: 1, parentReplyId: 'SYN_OLD_REP' }
+            }),
+            tco67.Schema.createPostRecord({
+              id: 'SYN_NEW_REP',
+              pk: '9987654321',
+              timestamp: 1735000080000,
+              author: { username: 'syn_viewer' },
+              content: { text: 'syn reply body' },
+              thread: { depth: 0, parentReplyId: null }
+            })
+          ],
+          pageInfo: { endCursor: '', hasNextPage: false, loadingMore: false }
+        });
+      }
+    };
+
+    const renderedParts67 = [];
+    const toasts67 = [];
+    const ctx67 = {
+      store: store67,
+      root: null,
+      render: (parts) => renderedParts67.push(parts),
+      toast: (msg) => toasts67.push(msg)
+    };
+    const flushMicrotasks = async (n = 8) => {
+      for (let i = 0; i < n; i++) await Promise.resolve();
+    };
+
+    // 67a: Submit reply via FeedView.submitCompose -> immediate silent re-fetch, no optimistic insert, no blank clear
+    tco67.FeedView.submitCompose(ctx67);
+    await flushMicrotasks(12);
     assert(
-      repRes67?.ok === true &&
-      fd67.vmStore.getFeedPosts('for_you').length === 1 &&
-      fd67.vmStore.getFeedPosts('for_you')[0].id === 'SYN_DUP_TOPIC' &&
-      fd67.vmStore.getFeedPosts('for_you')[0].metrics.replies === 1 &&
-      fd67.vmStore.getReplies('SYN_DUP_TOPIC').length === 1 &&
-      fd67.vmStore.getReplies('SYN_DUP_TOPIC')[0].content.text === 'syn reply body' &&
-      !fd67.vmStore.getFeedIds('for_you').includes('SYN_DUP_REPLY') &&
-      !fd67.vmStore.postsById.has('SYN_DUP_REPLY'),
-      `67a post-reply feed state mismatch: feed=${JSON.stringify(fd67.vmStore.getFeedIds('for_you'))} replies=${fd67.vmStore.getReplies('SYN_DUP_TOPIC').length}`
+      refetchCalls67.length === 1 &&
+      refetchCalls67[0].id === 'SYN_DUP_TOPIC' &&
+      refetchCalls67[0].opts?.refresh === true &&
+      store67.getFeedPosts('for_you').length === 1 &&
+      store67.getReplies('SYN_DUP_TOPIC').map((r) => r.id).join(',') === 'SYN_OLD_REP' &&
+      !store67.postsById.has('SYN_NEW_REP') &&
+      toasts67.length === 1,
+      `67a pre-resolve state mismatch: calls=${refetchCalls67.length} feed=${JSON.stringify(store67.getFeedIds('for_you'))} replies=${JSON.stringify(store67.getReplies('SYN_DUP_TOPIC').map((r) => r.id))} toasts=${toasts67.length}`
     );
 
-    // Subsequent re-fetch brings same pk under compound & bare numeric IDs + reply under compound ID
-    const refetchCompound = fd67.vmTco.Schema.createPostRecord({
-      id: '9912345678_55555',
-      pk: '9912345678',
-      timestamp: 1735000080000,
-      author: { username: 'syn_topic_author' },
-      content: { text: 'Synthetic topic body' },
-      metrics: { likes: 4, replies: 2, reposts: 0 }
+    // Resolve call 1 without submitted reply (index lag) -> compound mainPost merges in place & 1x 700ms retry scheduled
+    resolveCall1({
+      ok: true,
+      mainPost: tco67.Schema.createPostRecord({
+        id: '9912345678_55555',
+        pk: '9912345678',
+        timestamp: 1735000080000,
+        author: { username: 'syn_topic_author' },
+        content: { text: 'Synthetic topic body' },
+        metrics: { likes: 3, replies: 1, reposts: 0 }
+      }),
+      replies: [oldRep67],
+      pageInfo: { endCursor: '', hasNextPage: false, loadingMore: false }
     });
-    const refetchBare = fd67.vmTco.Schema.createPostRecord({
-      id: '9912345678',
-      pk: '9912345678',
-      timestamp: 1735000140000,
-      author: { username: 'syn_topic_author' },
-      content: { text: 'Synthetic topic body' },
-      metrics: { likes: 5, replies: 2, reposts: 0 }
-    });
-    const replyCompound = fd67.vmTco.Schema.createPostRecord({
-      id: '9987654321_44444',
-      pk: '9987654321',
-      timestamp: 1735000080000,
-      author: { username: 'syn_viewer' },
-      content: { text: 'syn reply body' },
-      metrics: { likes: 0, replies: 0, reposts: 0 }
-    });
-    fd67.vmStore.ingestBatch({
-      schemaVersion: fd67.vmTco.Schema.SCHEMA_VERSION,
+    await flushMicrotasks(12);
+    const retryTimers67 = timers67.filter((t) => !t.cleared && t.ms === 700);
+    assert(
+      store67.getFeedPosts('for_you').length === 1 &&
+      store67.getFeedPosts('for_you')[0].id === 'SYN_DUP_TOPIC' &&
+      retryTimers67.length === 1,
+      `67a index-lag retry schedule mismatch: feed=${JSON.stringify(store67.getFeedIds('for_you'))} retryTimers=${retryTimers67.length}`
+    );
+
+    // Fire the 700ms retry timer -> server-authoritative reply tree applied, canonical pk dedupe preserved, no 3rd retry
+    retryTimers67[0].fn();
+    await flushMicrotasks(12);
+    const repTree67 = store67.getReplies('SYN_DUP_TOPIC');
+    const afterFeed67a = store67.getFeedPosts('for_you');
+    const extraRetryTimers67 = timers67.filter((t) => !t.cleared && t.ms === 700).slice(1);
+    assert(
+      refetchCalls67.length === 2 &&
+      afterFeed67a.length === 1 &&
+      afterFeed67a[0].id === 'SYN_DUP_TOPIC' &&
+      afterFeed67a[0].metrics.replies === 2 &&
+      afterFeed67a[0].metrics.likes === 4 &&
+      repTree67.map((r) => r.id).join(',') === 'SYN_OLD_REP,SYN_CHILD_REP,SYN_NEW_REP' &&
+      repTree67.map((r) => r.thread?.depth || 0).join(',') === '0,1,0' &&
+      repTree67.map((r) => r.thread?.parentReplyId || 'null').join(',') === 'null,SYN_OLD_REP,null' &&
+      !store67.getFeedIds('for_you').includes('SYN_NEW_REP') &&
+      extraRetryTimers67.length === 0,
+      `67a authoritative refetch mismatch: calls=${refetchCalls67.length} feedLen=${afterFeed67a.length} metrics=${JSON.stringify(afterFeed67a[0]?.metrics)} tree=${JSON.stringify(repTree67.map((r) => ({ id: r.id, d: r.thread?.depth, p: r.thread?.parentReplyId })))} extraRetries=${extraRetryTimers67.length}`
+    );
+
+    // 67b: Subsequent compound/bare numeric re-fetch & prepend dedupe + *Mutation tap guard on '/'
+    store67.ingestBatch({
+      schemaVersion: tco67.Schema.SCHEMA_VERSION,
       entities: {
         posts: {
-          '9912345678_55555': refetchCompound,
-          '9912345678': refetchBare,
-          '9987654321_44444': replyCompound
+          '9912345678_55555': tco67.Schema.createPostRecord({
+            id: '9912345678_55555',
+            pk: '9912345678',
+            timestamp: 1735000100000,
+            author: { username: 'syn_topic_author' },
+            content: { text: 'Synthetic topic body' },
+            metrics: { likes: 5, replies: 2, reposts: 0 }
+          }),
+          '9912345678': tco67.Schema.createPostRecord({
+            id: '9912345678',
+            pk: '9912345678',
+            timestamp: 1735000140000,
+            author: { username: 'syn_topic_author' },
+            content: { text: 'Synthetic topic body' },
+            metrics: { likes: 6, replies: 2, reposts: 0 }
+          }),
+          '9987654321_44444': tco67.Schema.createPostRecord({
+            id: '9987654321_44444',
+            pk: '9987654321',
+            timestamp: 1735000080000,
+            author: { username: 'syn_viewer' },
+            content: { text: 'syn reply body' }
+          })
         },
         users: {},
         dmThreads: {},
@@ -10587,28 +10764,26 @@ async function runAsyncFixtureTests() {
       }
     }, { commitFeed: true, append: true });
 
-    const afterFeed67 = fd67.vmStore.getFeedPosts('for_you');
+    const afterFeed67b = store67.getFeedPosts('for_you');
     assert(
-      afterFeed67.length === 1 &&
-      afterFeed67[0].id === 'SYN_DUP_TOPIC' &&
-      afterFeed67[0].metrics.replies === 2 &&
-      afterFeed67[0].metrics.likes === 5 &&
-      fd67.vmStore.getPost('9912345678_55555')?.id === 'SYN_DUP_TOPIC' &&
-      fd67.vmStore.getPost('9912345678')?.id === 'SYN_DUP_TOPIC' &&
-      !fd67.vmStore.postsById.has('9987654321_44444'),
-      `67a compound/numeric pk dedupe mismatch: len=${afterFeed67.length} ids=${JSON.stringify(afterFeed67.map((p) => p.id))} metrics=${JSON.stringify(afterFeed67[0]?.metrics)}`
+      afterFeed67b.length === 1 &&
+      afterFeed67b[0].id === 'SYN_DUP_TOPIC' &&
+      afterFeed67b[0].metrics.replies === 2 &&
+      afterFeed67b[0].metrics.likes === 6 &&
+      store67.getPost('9912345678_55555')?.id === 'SYN_DUP_TOPIC' &&
+      store67.getPost('9912345678')?.id === 'SYN_DUP_TOPIC' &&
+      !store67.postsById.has('9987654321_44444'),
+      `67b compound/numeric pk dedupe mismatch: len=${afterFeed67b.length} ids=${JSON.stringify(afterFeed67b.map((p) => p.id))} metrics=${JSON.stringify(afterFeed67b[0]?.metrics)}`
     );
 
-    // Prepend with compound alias + canonical ID still leaves only 1 entry
-    fd67.vmStore.commitFeed(['9912345678_55555', 'SYN_DUP_TOPIC'], { prepend: true, feedKind: 'for_you' });
+    store67.commitFeed(['9912345678_55555', 'SYN_DUP_TOPIC'], { prepend: true, feedKind: 'for_you' });
     assert(
-      fd67.vmStore.getFeedPosts('for_you').length === 1 &&
-      fd67.vmStore.getFeedPosts('for_you')[0].id === 'SYN_DUP_TOPIC',
-      `67a prepend dedupe mismatch: ids=${JSON.stringify(fd67.vmStore.getFeedIds('for_you'))}`
+      store67.getFeedPosts('for_you').length === 1 &&
+      store67.getFeedPosts('for_you')[0].id === 'SYN_DUP_TOPIC',
+      `67b prepend dedupe mismatch: ids=${JSON.stringify(store67.getFeedIds('for_you'))}`
     );
 
-    // 67b: Intercepted *Mutation tap while on '/' must NOT commit into feedsByKey.for_you
-    fd67.vmTco.FeedAdapter.handleRelayTapMessage({
+    tco67.FeedAdapter.handleRelayTapMessage({
       meta: {
         ok: true,
         friendlyName: 'BarcelonaCreateReplyMutation',
@@ -10629,9 +10804,9 @@ async function runAsyncFixtureTests() {
       }
     });
     assert(
-      fd67.vmStore.getFeedIds('for_you').length === 1 &&
-      !fd67.vmStore.getFeedIds('for_you').includes('SYN_MUT_LEAK'),
-      `67b *Mutation tap leaked into for_you feed: ids=${JSON.stringify(fd67.vmStore.getFeedIds('for_you'))}`
+      store67.getFeedIds('for_you').length === 1 &&
+      !store67.getFeedIds('for_you').includes('SYN_MUT_LEAK'),
+      `67b *Mutation tap leaked into for_you feed: ids=${JSON.stringify(store67.getFeedIds('for_you'))}`
     );
   }
 
