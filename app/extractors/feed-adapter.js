@@ -2624,7 +2624,8 @@
       const batch = TCO.RelayParser.normalizeRelayPayload(payload, meta, opts);
       const blockedOnSaved = (isSavedRoute || freshPendingKey === 'saved') && !allowSaved;
       const blockedOnLiked = (isLikedRoute || freshPendingKey === 'liked') && !allowLiked;
-      const shouldCommit = !isSidebarNoise &&
+      const shouldCommit = !isMutation &&
+        !isSidebarNoise &&
         !blockedOnSaved &&
         !blockedOnLiked &&
         (isOnHomeFeed() || isSearchPage || Boolean(freshPendingKey) || allowLiked || allowSaved);
