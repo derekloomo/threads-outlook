@@ -22,7 +22,7 @@
 
 ---
 
-## 功能亮點（v1.8.5）
+## 功能亮點（v1.8.6）
 
 - **雙介面主題自由切換**：
   - **Classic Mail**：熟悉的三欄式桌面郵件排版，支援「**為你推薦**」、「**追蹤中**」、「**已讚好**」、「**已儲存**」與搜尋分頁。
@@ -63,7 +63,7 @@
 
 ### 手動／開發人員安裝
 
-1. 前往 **[GitHub Releases](../../releases)** 下載最新版 `threads-outlook-v1.8.5.zip`（或直接複製儲存庫）。
+1. 前往 **[GitHub Releases](../../releases)** 下載最新版 `threads-outlook-v1.8.6.zip`（或直接複製儲存庫）。
 2. 將壓縮檔解壓縮至一個**不會刪除或移動的固定資料夾**（例如 `C:\Extensions\working-with-threads`）。
 3. 開啟 `chrome://extensions/`（Chrome）或 `edge://extensions/`（Edge），開啟「**開發人員模式**」。
 4. 點擊「**載入未封裝項目**」，選取解壓縮後的根目錄（包含 `manifest.json` 的資料夾），再於 [threads.com](https://www.threads.com/) 按 `F5` 啟用。

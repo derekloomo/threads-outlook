@@ -6,6 +6,14 @@ All notable changes to **Working with Threads** (`threads-outlook`) are document
 
 ## [Unreleased]
 
+## [1.8.6] - 2026-12-31
+
+- **修復 `Space` 鍵與 Hide Content 無法重新模糊單張解鎖媒體**：修正 `FeedView` 按下 `Space` 鍵及點擊 `reveal`（Hide Content / Download Pictures）時未同步清除 `store.unlockedMediaKeys` 的問題；當貼文或留言圖片先前經手動單張點開後，按 `Space` 會立即清除解鎖鍵並原地重新套用 `.blurred` 模糊遮罩（不再誤觸全篇解鎖），同步於 `tools/verify.mjs` 新增離線回歸測試（共 70 組）。
+
+---
+
+- **Fix Spacebar & Hide Content Re-Blur for Manually Unlocked Media**: Clears `store.unlockedMediaKeys` when pressing `Space` (including when only individual post/reply media items are temporarily unlocked) or clicking the `reveal` toolbar button in `FeedView`, ensuring manually unlocked post and reply images immediately re-blur in place instead of staying unblurred or revealing the entire thread; adds offline regression coverage in `tools/verify.mjs` (70 offline fixtures total).
+
 ## [1.8.5] - 2026-12-28
 
 - **Beta 開關雙語文案全面對齊**：將主介面 View 選單、說明彈窗、Ribbon 停用提示、DM 佔位頁與 Popup 設定面板中的 Beta 標籤與停用提示文字，從僅提及私訊更新為完整涵蓋所有受 `isBetaActive` 門控的功能（私訊、發文、回覆、草稿與 `R` / `N` 快捷鍵）。

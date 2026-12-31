@@ -22,7 +22,7 @@
 
 ---
 
-## Key Features (v1.8.5)
+## Key Features (v1.8.6)
 
 - **Dual Themes (Light & Dark)**:
   - **Classic Mail**: Familiar three-pane desktop mail layout supporting **For You**, **Following**, **Liked**, **Saved**, and search tabs.
@@ -63,7 +63,7 @@
 
 ### Manual / Developer Installation
 
-1. Download the latest `threads-outlook-v1.8.5.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
+1. Download the latest `threads-outlook-v1.8.6.zip` from **[GitHub Releases](../../releases)** (or clone this repository).
 2. Unzip the archive into a **permanent folder that you will not move or delete** (e.g., `C:\Extensions\working-with-threads`).
 3. Open `chrome://extensions/` (Chrome) or `edge://extensions/` (Edge) and enable **Developer mode**.
 4. Click **Load unpacked**, select the unzipped root folder (the folder containing `manifest.json`), and refresh [threads.com](https://www.threads.com/) (`F5`).
