@@ -6726,6 +6726,135 @@ function runOfflineFixtureTests(tco, errors, sandbox) {
     '52b reveal action must re-blur in place without rebuilding DOM or moving scrollTop'
   );
 
+  // 52b2: Spacebar & reveal re-blur must clear unlockedMediaKeys (including single-unlocked reply images)
+  casesRun++;
+  const store52b2 = new tco.Store({ ...tco.DEFAULT_CONFIG, blurMedia: true, hoverPeek: true, uiLang: 'en' });
+  const post52r = tco.Schema.createPostRecord({
+    id: 'P52R',
+    pk: '520090',
+    username: 'user52r',
+    text: 'Thread with reply image'
+  });
+  const reply52r = tco.Schema.createPostRecord({
+    id: 'R52_1',
+    pk: '520091',
+    username: 'replyuser52',
+    text: 'Reply photo',
+    hasMedia: true,
+    media: [
+      { type: 'image', url: 'https://cdn.example.com/52r-full.jpg', thumbUrl: 'https://cdn.example.com/52r-thumb.jpg', width: 800, height: 600 }
+    ]
+  });
+  store52b2.upsertEntities({ posts: [post52r, reply52r] });
+  store52b2.commitReplies(post52r.id, [reply52r.id], { merge: false, silent: true });
+  store52b2.selectedId = post52r.id;
+  store52b2.hasUserSelectedPost = true;
+  store52b2.repliesOpenIds.add(post52r.id);
+  const replyImgNode52 = mkEl52('img', {
+    attrs: {
+      src: 'https://cdn.example.com/52r-full.jpg',
+      'data-full-src': 'https://cdn.example.com/52r-full.jpg',
+      'data-thumb-src': 'https://cdn.example.com/52r-thumb.jpg'
+    }
+  });
+  const replyReblurBtn52 = mkEl52('button', {
+    classes: ['tco-media-reblur-btn'],
+    attrs: { 'data-act': 'unlock-media', 'data-mkey': 'R52_1:0' }
+  });
+  const replyImgBox52 = mkEl52('div', {
+    classes: ['tco-media-box'],
+    attrs: { 'data-act': 'lightbox', 'data-key': 'P52R', 'data-mkey': 'R52_1:0' },
+    children: [replyImgNode52, replyReblurBtn52]
+  });
+  const infoText52r = mkEl52('span', { textContent: 'blocked' });
+  const infoLeft52r = mkEl52('div', { classes: ['tco-info-left'], children: [infoText52r] });
+  const revealBtn52r = mkEl52('button', {
+    classes: ['tco-btn'],
+    attrs: { 'data-act': 'reveal', 'data-key': 'P52R' },
+    textContent: store52b2.t().reading.downloadPics
+  });
+  const infoBar52r = mkEl52('div', {
+    classes: ['tco-info-bar'],
+    attrs: { 'data-media-summary': '1 image(s)' },
+    children: [infoLeft52r, revealBtn52r]
+  });
+  const msgCard52r = mkEl52('div', {
+    classes: ['tco-msg-card'],
+    children: [infoBar52r, replyImgBox52]
+  });
+  const detailShell52r = mkEl52('div', {
+    classes: ['tco-detail-shell'],
+    attrs: { 'data-post-id': 'P52R' },
+    children: [msgCard52r]
+  });
+  const scroller52r = mkEl52('div', {
+    classes: ['tco-reading-scroll'],
+    children: [detailShell52r]
+  });
+  const readingPane52r = mkEl52('div', {
+    classes: ['tco-reading-pane'],
+    children: [scroller52r]
+  });
+  readingPane52r.id = 'tco-reading';
+  const root52r = mkEl52('div', { children: [readingPane52r] });
+  let renderCount52b2 = 0;
+  let prevented52b2 = false;
+  const ctx52b2 = {
+    store: store52b2,
+    root: root52r,
+    readingPane: readingPane52r,
+    render() { renderCount52b2++; }
+  };
+  // Sub-case 1: single-unlocked reply image + Space re-blur
+  store52b2.unlockedMediaKeys.add('R52_1:0');
+  const handled52b2 = tco.FeedView.module.onKeydown(
+    { key: ' ', preventDefault() { prevented52b2 = true; } },
+    ctx52b2
+  );
+  assert(
+    handled52b2 === true &&
+    prevented52b2 === true &&
+    renderCount52b2 === 0 &&
+    !store52b2.revealedIds.has('P52R') &&
+    !store52b2.unlockedMediaKeys.has('R52_1:0') &&
+    store52b2.unlockedMediaKeys.size === 0 &&
+    replyImgBox52.classList.contains('blurred') &&
+    replyImgBox52.getAttribute('data-act') === 'unlock-media' &&
+    replyImgNode52.src === 'https://cdn.example.com/52r-thumb.jpg',
+    `52b2 sub-case 1: Space re-blur must clear single-unlocked reply image key and re-blur box (revealed=${store52b2.revealedIds.has('P52R')}, keys=${Array.from(store52b2.unlockedMediaKeys).join(',')}, blurred=${replyImgBox52.classList.contains('blurred')}, act=${replyImgBox52.getAttribute('data-act')}, src=${replyImgNode52.src})`
+  );
+  // Sub-case 2: full reveal + lingering unlockedMediaKeys + Space re-blur
+  tco.FeedView.module.onKeydown({ key: ' ', preventDefault() {} }, ctx52b2);
+  assert(
+    store52b2.revealedIds.has('P52R') && !replyImgBox52.classList.contains('blurred'),
+    '52b2 sub-case 2 setup: Space must reveal post and reply image'
+  );
+  store52b2.unlockedMediaKeys.add('R52_1:0');
+  tco.FeedView.module.onKeydown({ key: ' ', preventDefault() {} }, ctx52b2);
+  assert(
+    renderCount52b2 === 0 &&
+    !store52b2.revealedIds.has('P52R') &&
+    store52b2.unlockedMediaKeys.size === 0 &&
+    replyImgBox52.classList.contains('blurred'),
+    '52b2 sub-case 2: Space re-blur from full reveal must clear lingering unlockedMediaKeys'
+  );
+  // Sub-case 3: actions.reveal Hide Content clears lingering unlockedMediaKeys
+  tco.FeedView.module.onKeydown({ key: ' ', preventDefault() {} }, ctx52b2);
+  assert(
+    store52b2.revealedIds.has('P52R') && !replyImgBox52.classList.contains('blurred'),
+    '52b2 sub-case 3 setup: Space must reveal post before clicking Hide Content'
+  );
+  store52b2.unlockedMediaKeys.add('R52_1:0');
+  tco.FeedView.module.actions.reveal(ctx52b2, revealBtn52r, null);
+  assert(
+    renderCount52b2 === 0 &&
+    !store52b2.revealedIds.has('P52R') &&
+    store52b2.unlockedMediaKeys.size === 0 &&
+    replyImgBox52.classList.contains('blurred') &&
+    replyImgBox52.getAttribute('data-act') === 'unlock-media',
+    '52b2 sub-case 3: reveal action Hide Content must clear lingering unlockedMediaKeys and re-blur box'
+  );
+
   // 52c: relay-parser preserves image/video width & height and renderMediaHtml emits aspect-ratio attrs
   const mediaBatch52 = tco.RelayParser.normalizeRelayPayload({
     data: {

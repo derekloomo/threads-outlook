@@ -2791,8 +2791,14 @@
           replies.some((r) => r.hasMedia || hasInlineStickers(r.content) || r.content.linkCards.some((c) => c.thumb));
         if (hasVisual) {
           e.preventDefault();
-          if (store.revealedIds.has(post.id)) store.revealedIds.delete(post.id);
-          else store.revealedIds.add(post.id);
+          const hasTempUnlocked = Boolean(store.unlockedMediaKeys?.size > 0);
+          if (store.revealedIds.has(post.id) || hasTempUnlocked) {
+            store.revealedIds.delete(post.id);
+            if (typeof store.clearUnlockedMedia === 'function') store.clearUnlockedMedia();
+            else store.unlockedMediaKeys?.clear?.();
+          } else {
+            store.revealedIds.add(post.id);
+          }
           const nextRevealed = store.revealedIds.has(post.id);
           if (!applyRevealStateInPlace(ctx, post.id, nextRevealed)) {
             preserveReadingScroll(ctx, post.id, () => {
@@ -3276,9 +3282,14 @@
         const key = el.dataset.key;
         if (!key) return;
         let isRevealed = false;
-        if (store.revealedIds.has(key)) store.revealedIds.delete(key);
-        else {
+        if (store.revealedIds.has(key)) {
+          store.revealedIds.delete(key);
+          if (typeof store.clearUnlockedMedia === 'function') store.clearUnlockedMedia();
+          else store.unlockedMediaKeys?.clear?.();
+        } else {
           store.revealedIds.add(key);
+          if (typeof store.clearUnlockedMedia === 'function') store.clearUnlockedMedia();
+          else store.unlockedMediaKeys?.clear?.();
           isRevealed = true;
         }
         const targetPostId = store.selectedId || key;
